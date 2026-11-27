@@ -23,6 +23,14 @@ pub mod linux;
 #[cfg(target_os = "linux")]
 pub mod gtk_sudo;
 
+#[cfg(all(feature = "flutter", any(target_os = "linux", target_os = "macos")))]
+#[path = "unix/approval.rs"]
+pub(crate) mod unix_approval;
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[path = "unix/service_config.rs"]
+pub mod unix_service_config;
+
 #[cfg(target_os = "android")]
 pub mod android_log;
 

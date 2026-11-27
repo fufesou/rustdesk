@@ -12,6 +12,9 @@ mod ipc_windows;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 #[path = "ipc/fs.rs"]
 mod ipc_fs;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[path = "ipc/unix_unlock_pin.rs"]
+pub(crate) mod unix_unlock_pin;
 // The DRM/KMS capture producer, the `_drm` channel and its SCM_RIGHTS framing live in their own
 // module, declared the same way as the other pieces of this file, so the opt-in feature adds a
 // bounded, self-contained surface here instead of ~1800 lines in the middle of the shared IPC.
@@ -392,7 +395,17 @@ pub enum Data {
     Socks(Option<config::Socks5Server>),
     FS(FS),
     Test,
-    SyncConfig(Option<Box<(Config, Config2)>>),
+    SyncConfig(
+        #[cfg_attr(
+            any(target_os = "linux", target_os = "macos"),
+            serde(with = "unix_unlock_pin::sync_config")
+        )]
+        Option<Box<(Config, Config2)>>,
+    ),
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    UnlockPin(unix_unlock_pin::Request),
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    UnlockPinResult(Result<bool, String>),
     #[cfg(target_os = "windows")]
     ClipboardFile(ClipboardFile),
     ClipboardFileEnabled(bool),
@@ -627,6 +640,14 @@ fn legacy_hot_measured() -> bool {
 #[tokio::main(flavor = "current_thread")]
 pub async fn start(postfix: &str) -> ResultType<()> {
     let incoming = new_listener(postfix).await?;
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    if postfix == crate::POSTFIX_SERVICE && crate::platform::is_installed() {
+        if let Err(err) =
+            crate::trusted_devices::config::update(unix_unlock_pin::preserve_legacy_root_pin).await
+        {
+            log::warn!("Could not initialize the root unlock PIN: {err}");
+        }
+    }
     start_with_listener(postfix, incoming).await;
     Ok(())
 }
@@ -666,19 +687,16 @@ pub(crate) async fn start_with_listener(postfix: &str, mut incoming: Incoming) {
                                     break;
                                 }
                                 Ok(Some(data)) => {
-                                    // On Linux/macOS, the protected `_service` channel is used only for
-                                    // syncing config between root service and the active user process.
-                                    //
-                                    // NOTE: `is_service_ipc_postfix()` also includes `_uinput_*`, but those
-                                    // channels are handled by the dedicated uinput listener/protocol in
-                                    // `src/server/uinput.rs` and therefore do not share this Data enum
-                                    // allowlist. The SyncConfig allowlist here is intentionally scoped to the
-                                    // `_service` channel only.
-                                    //
-                                    // Keep this explicit branch to avoid policy drift between `_service` and
-                                    // uinput IPC paths while still minimizing exposed message surface here.
                                     #[cfg(any(target_os = "linux", target_os = "macos"))]
                                     if postfix == crate::POSTFIX_SERVICE {
+                                        // Uinput has its own listener. This endpoint admits only PIN requests and full sync.
+                                        if let Data::UnlockPin(request) = data {
+                                            if let Err(err) = unix_unlock_pin::reply(request, &mut stream).await {
+                                                log::trace!("Failed to answer root PIN request: {err}");
+                                                break;
+                                            }
+                                            continue;
+                                        }
                                         if matches!(&data, Data::SyncConfig(_)) {
                                             if let Err(err) = unix_credentials::verify_sync_client(&stream).await {
                                                 ipc_auth::log_rejected_sync_client(err);
@@ -687,7 +705,7 @@ pub(crate) async fn start_with_listener(postfix: &str, mut incoming: Incoming) {
                                             handle(data, &mut stream).await;
                                         } else {
                                             log::warn!(
-                                                "Rejected non-sync data on protected _service IPC channel: postfix={}, data_kind={:?}, peer_uid={:?}",
+                                                "Rejected unexpected data on protected _service IPC channel: postfix={}, data_kind={:?}, peer_uid={:?}",
                                                 postfix,
                                                 std::mem::discriminant(&data),
                                                 stream.peer_uid()
@@ -777,8 +795,7 @@ pub async fn new_listener(postfix: &str) -> ResultType<Incoming> {
                 // NOTE: On Linux/macOS, some IPC sockets are intentionally world-connectable
                 // (0666) so the active (non-root) user process can connect. Authorization is
                 // enforced at accept-time for these channels, and the protected `_service`
-                // channel is further restricted by an explicit message allowlist (SyncConfig
-                // only).
+                // channel only accepts configuration sync and unlock PIN requests.
                 let socket_mode = if config::is_service_ipc_postfix(postfix) {
                     0o0666
                 } else {
@@ -979,6 +996,22 @@ async fn handle(data: Data, stream: &mut Connection) {
                 .count();
             allow_err!(stream.send(&Data::VideoConnCount(Some(n))).await);
         }
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        Data::Config((name, value)) if name == "unlock-pin" && crate::platform::is_installed() => {
+            let reply = match value {
+                #[cfg(target_os = "macos")]
+                Some(pin) if !unix_unlock_pin::service_manages_pin() => {
+                    match validate_unlock_pin(&pin, false)
+                        .and_then(|()| config::unix_unlock_pin::sync_user_pin(Some(&pin)))
+                    {
+                        Ok(()) => Data::Config((name, None)),
+                        Err(err) => Data::SecurityConfigError(err.to_string()),
+                    }
+                }
+                _ => Data::SecurityConfigError("Use the settings PIN interface".into()),
+            };
+            allow_err!(stream.send(&reply).await);
+        }
         Data::Config((name, value)) => match value {
             None => {
                 let value;
@@ -1145,6 +1178,11 @@ async fn handle(data: Data, stream: &mut Connection) {
             if let Err(error) = crate::trusted_devices::config::update(move || {
                 #[cfg(any(target_os = "linux", target_os = "macos"))]
                 {
+                    if unsafe { hbb_common::libc::geteuid() } == 0
+                        && crate::platform::is_installed()
+                    {
+                        unix_unlock_pin::preserve_legacy_root_pin()?;
+                    }
                     crate::trusted_devices::config::sync_config(config, config2)
                 }
                 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
@@ -1966,8 +2004,23 @@ async fn set_permanent_password_with_ack_async(v: String) -> ResultType<bool> {
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub fn set_unlock_pin(v: String, translate: bool) -> ResultType<()> {
     let v = v.trim().to_owned();
+    validate_unlock_pin(&v, translate)?;
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    if crate::platform::is_installed() {
+        return unix_unlock_pin::set(v);
+    }
+    Config::set_unlock_pin(&v);
+    set_config("unlock-pin", v)
+}
+
+#[cfg(any(
+    target_os = "linux",
+    target_os = "macos",
+    all(feature = "flutter", not(any(target_os = "android", target_os = "ios")))
+))]
+fn validate_unlock_pin(v: &str, translate: bool) -> ResultType<()> {
     let min_len = 4;
-    let max_len = crate::ui_interface::max_encrypt_len();
+    let max_len = hbb_common::config::ENCRYPT_MAX_LEN;
     let len = v.chars().count();
     if !v.is_empty() {
         if len < min_len {
@@ -1985,13 +2038,16 @@ pub fn set_unlock_pin(v: String, translate: bool) -> ResultType<()> {
             bail!("No more than {max_len} characters");
         }
     }
-    Config::set_unlock_pin(&v);
-    set_config("unlock-pin", v)
+    Ok(())
 }
 
 #[cfg(feature = "flutter")]
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub fn get_unlock_pin() -> String {
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    if crate::platform::is_installed() {
+        return String::new();
+    }
     if let Ok(Some(v)) = get_config("unlock-pin") {
         Config::set_unlock_pin(&v);
         v

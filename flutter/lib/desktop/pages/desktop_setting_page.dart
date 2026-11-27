@@ -1031,6 +1031,10 @@ class _SafetyState extends State<_Safety> with AutomaticKeepAliveClientMixin {
   bool locked = bind.mainIsInstalled();
   final scrollController = ScrollController();
 
+  void relock() {
+    if (mounted) setState(() => locked = true);
+  }
+
   @override
   Widget build(BuildContext context) {
     super.build(context);
@@ -1772,37 +1776,82 @@ class _SafetyState extends State<_Safety> with AutomaticKeepAliveClientMixin {
   }
 
   Widget unlockPin() {
-    bool enabled = !locked;
-    RxString unlockPin = bind.mainGetUnlockPin().obs;
-    update() async {
-      unlockPin.value = bind.mainGetUnlockPin();
+    final enabled = !locked;
+    if (usesUnixUnlockPin) {
+      return UnixUnlockPinCheckbox(enabled: enabled, onUnlockRequired: relock);
     }
-
-    onChanged(bool? checked) async {
-      changeUnlockPinDialog(unlockPin.value, update);
-    }
-
+    final unlockPin = bind.mainGetUnlockPin().obs;
     final isOptFixed = isOptionFixed(kOptionWhitelist);
-    return GestureDetector(
-      child: Obx(() => Row(
-            children: [
-              Checkbox(
-                      value: unlockPin.isNotEmpty,
-                      onChanged: enabled && !isOptFixed ? onChanged : null)
-                  .marginOnly(right: 5),
-              Expanded(
-                  child: Text(
-                translate('Unlock with PIN'),
-                style: TextStyle(color: disabledTextColor(context, enabled)),
-              ))
-            ],
-          )),
-      onTap: enabled
-          ? () {
-              onChanged(!unlockPin.isNotEmpty);
-            }
-          : null,
-    ).marginOnly(left: _kCheckBoxLeftMargin);
+    return Obx(() => _unlockPinRow(context, unlockPin.isNotEmpty,
+        enabled: enabled,
+        checkboxFixed: isOptFixed,
+        edit: () => changeUnlockPinDialog(unlockPin.value,
+            onSaved: () => unlockPin.value = bind.mainGetUnlockPin())));
+  }
+}
+
+Widget _unlockPinRow(BuildContext context, bool? value,
+    {required bool enabled,
+    required VoidCallback edit,
+    bool checkboxFixed = false,
+    String? error}) {
+  final label = Text(translate('Unlock with PIN'),
+      style: TextStyle(color: disabledTextColor(context, enabled)));
+  return GestureDetector(
+    child: Row(children: [
+      Checkbox(
+              value: value,
+              tristate: value == null,
+              onChanged: enabled && !checkboxFixed ? (_) => edit() : null)
+          .marginOnly(right: 5),
+      Expanded(
+        child: error == null
+            ? label
+            : Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  label,
+                  Text(error, style: Theme.of(context).textTheme.bodySmall),
+                ],
+              ),
+      ),
+    ]),
+    onTap: enabled ? edit : null,
+  ).marginOnly(left: _kCheckBoxLeftMargin);
+}
+
+class UnixUnlockPinCheckbox extends StatelessWidget {
+  const UnixUnlockPinCheckbox(
+      {super.key, required this.enabled, required this.onUnlockRequired});
+
+  final bool enabled;
+  final VoidCallback onUnlockRequired;
+
+  @override
+  Widget build(BuildContext context) {
+    return StatefulBuilder(builder: (context, refresh) {
+      void edit() => changeUnlockPinDialog(null,
+          onUnlockRequired: onUnlockRequired, onSaved: () {
+            if (context.mounted) refresh(() {});
+          });
+
+      return FutureBuilder<bool>(
+        future: unixPinRequest('configured'),
+        builder: (context, status) {
+          final error = status.error;
+          return MergeSemantics(
+            child: _unlockPinRow(context, status.data,
+                enabled: enabled,
+                edit: edit,
+                error: error == null
+                    ? null
+                    : translate(
+                        error is StateError ? error.message : error.toString())),
+          );
+        },
+      );
+    });
   }
 }
 
@@ -1827,7 +1876,7 @@ class _NetworkState extends State<_Network> with AutomaticKeepAliveClientMixin {
       _lock(locked, 'Unlock Network Settings', () {
         locked = false;
         setState(() => {});
-      }),
+      }, networkSettings: true),
       preventMouseKeyBuilder(
         block: locked,
         child: Column(children: [
@@ -3098,8 +3147,9 @@ Widget _SubLabeledWidget(BuildContext context, String label, Widget child,
 Widget _lock(
   bool locked,
   String label,
-  Function() onUnlock,
-) {
+  Function() onUnlock, {
+  bool networkSettings = false,
+}) {
   return Offstage(
       offstage: !locked,
       child: Row(
@@ -3121,6 +3171,13 @@ Widget _lock(
                             Text(translate(label)).marginOnly(left: 5),
                           ]).marginSymmetric(vertical: 2)),
                   onPressed: () async {
+                    if (usesUnixUnlockPin) {
+                      if (await authorizeUnixSettings(
+                          networkSettings: networkSettings)) {
+                        onUnlock();
+                      }
+                      return;
+                    }
                     final unlockPin = bind.mainGetUnlockPin();
                     if (unlockPin.isEmpty || isUnlockPinDisabled()) {
                       bool checked = await callMainCheckSuperUserPermission();
@@ -3128,7 +3185,9 @@ Widget _lock(
                         onUnlock();
                       }
                     } else {
-                      checkUnlockPinDialog(unlockPin, onUnlock);
+                      if (await checkUnlockPinDialog((pin) => pin == unlockPin)) {
+                        onUnlock();
+                      }
                     }
                   },
                 ).marginSymmetric(horizontal: 2, vertical: 4),
