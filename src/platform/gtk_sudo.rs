@@ -476,10 +476,13 @@ fn child(su_user: Option<String>, args: Vec<String>) -> ResultType<()> {
     params.push(CMD_SH.to_string());
     params.push("-c".to_string());
 
+    let literal_args = std::env::args().nth(2).as_deref() == Some("credential");
     let command = args
         .iter()
         .map(|s| {
-            if su_user.is_some() {
+            if literal_args {
+                base::platform::linux::shell_quote(s)
+            } else if su_user.is_some() {
                 s.to_string()
             } else {
                 quote_shell_arg(s, true)
@@ -507,7 +510,7 @@ fn child(su_user: Option<String>, args: Vec<String>) -> ResultType<()> {
         command.to_string()
     };
     if su_user.is_some() {
-        command = format!("'{}'", quote_shell_arg(&command, false));
+        command = base::platform::linux::shell_quote(&command);
     }
     params.push(command);
     std::env::set_var("LC_ALL", "C");

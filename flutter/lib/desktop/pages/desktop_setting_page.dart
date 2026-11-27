@@ -1031,6 +1031,10 @@ class _SafetyState extends State<_Safety> with AutomaticKeepAliveClientMixin {
   bool locked = bind.mainIsInstalled();
   final scrollController = ScrollController();
 
+  void relock() {
+    if (mounted) setState(() => locked = true);
+  }
+
   @override
   Widget build(BuildContext context) {
     super.build(context);
@@ -1773,13 +1777,17 @@ class _SafetyState extends State<_Safety> with AutomaticKeepAliveClientMixin {
 
   Widget unlockPin() {
     bool enabled = !locked;
+    if (usesRootUnlockPin) {
+      return _SubButton('Set PIN',
+          () => changeUnlockPinDialog(null, onUnlockRequired: relock), enabled);
+    }
     RxString unlockPin = bind.mainGetUnlockPin().obs;
     update() async {
       unlockPin.value = bind.mainGetUnlockPin();
     }
 
     onChanged(bool? checked) async {
-      changeUnlockPinDialog(unlockPin.value, update);
+      changeUnlockPinDialog(unlockPin.value, onSaved: update);
     }
 
     final isOptFixed = isOptionFixed(kOptionWhitelist);
@@ -1827,7 +1835,7 @@ class _NetworkState extends State<_Network> with AutomaticKeepAliveClientMixin {
       _lock(locked, 'Unlock Network Settings', () {
         locked = false;
         setState(() => {});
-      }),
+      }, networkSettings: true),
       preventMouseKeyBuilder(
         block: locked,
         child: Column(children: [
@@ -3098,8 +3106,9 @@ Widget _SubLabeledWidget(BuildContext context, String label, Widget child,
 Widget _lock(
   bool locked,
   String label,
-  Function() onUnlock,
-) {
+  Function() onUnlock, {
+  bool networkSettings = false,
+}) {
   return Offstage(
       offstage: !locked,
       child: Row(
@@ -3121,6 +3130,13 @@ Widget _lock(
                             Text(translate(label)).marginOnly(left: 5),
                           ]).marginSymmetric(vertical: 2)),
                   onPressed: () async {
+                    if (usesRootUnlockPin) {
+                      if (await authorizeUnixSettings(
+                          networkSettings: networkSettings)) {
+                        onUnlock();
+                      }
+                      return;
+                    }
                     final unlockPin = bind.mainGetUnlockPin();
                     if (unlockPin.isEmpty || isUnlockPinDisabled()) {
                       bool checked = await callMainCheckSuperUserPermission();
@@ -3128,7 +3144,9 @@ Widget _lock(
                         onUnlock();
                       }
                     } else {
-                      checkUnlockPinDialog(unlockPin, onUnlock);
+                      if (await checkUnlockPinDialog((pin) => pin == unlockPin)) {
+                        onUnlock();
+                      }
                     }
                   },
                 ).marginSymmetric(horizontal: 2, vertical: 4),

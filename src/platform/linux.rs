@@ -3098,6 +3098,21 @@ pub fn run_me_with(secs: u32) {
         .ok();
 }
 
+fn copy_service_settings(source: &str, name: &str) -> String {
+    let src = shell_quote(&format!("{source}/{name}"));
+    let unit = shell_quote(&format!("{}.service", name.to_lowercase()));
+    let uid = unsafe { hbb_common::libc::getuid() };
+    format!(
+        r#"(service_bin=$(systemctl show --property=ExecStart --value -- {unit} | sed -n 's/^{{ path=\(\/[^;]*\) ; argv\[\]=.*/\1/p')
+if [ -z "$service_bin" ] || [ ! -x "$service_bin" ]; then
+    echo "Could not find the installed service executable to import settings" >&2
+    exit 1
+fi
+unset HOME XDG_CONFIG_HOME
+exec "$service_bin" --install-daemon-config {uid} {src});"#
+    )
+}
+
 fn switch_service(stop: bool) -> String {
     // SECURITY: Use trusted home directory lookup via getpwuid instead of $HOME env var
     // to prevent confused-deputy attacks where an attacker manipulates environment variables.
@@ -3106,8 +3121,17 @@ fn switch_service(stop: bool) -> String {
         .unwrap_or_default();
     Config::set_option("stop-service".into(), if stop { "Y" } else { "" }.into());
     if !home.is_empty() && home != "/root" && !Config::get().is_empty() {
-        let app_name_lower = crate::get_app_name().to_lowercase();
         let app_name0 = crate::get_app_name();
+        if is_installed() {
+            let Some(project) = hbb_common::directories_next::ProjectDirs::from("", "", &app_name0)
+            else {
+                log::error!("Could not locate the service configuration directory");
+                return String::new();
+            };
+            let source = format!("{home}/.config/{}", project.project_path().display());
+            return copy_service_settings(&source, &app_name0);
+        }
+        let app_name_lower = app_name0.to_lowercase();
         let config_subdir = format!(".config/{}", app_name_lower);
 
         // SECURITY: Quote all paths to prevent shell injection from paths containing
@@ -3150,14 +3174,34 @@ pub fn install_service() -> bool {
         return false;
     }
     log::info!("Installing service...");
+    let previous_stop_service = Config::get_option("stop-service");
     let cp = switch_service(false);
     let app_name = crate::get_app_name().to_lowercase();
+    if is_installed() {
+        let started = run_cmds_privileged(&start_service_command(&cp, &app_name));
+        if !started {
+            Config::set_option("stop-service".into(), previous_stop_service);
+            log::error!("Could not confirm service startup with the requested configuration");
+        }
+        return started;
+    }
+    let unit = shell_quote(&app_name);
     if !run_cmds_privileged(&format!(
-        "{cp} systemctl enable {app_name}; systemctl start {app_name};"
+        "{cp} systemctl enable -- {unit}; systemctl start -- {unit};"
     )) {
         Config::set_option("stop-service".into(), "Y".into());
     }
     true
+}
+
+fn start_service_command(copy: &str, name: &str) -> String {
+    let unit = shell_quote(name);
+    // A retained stop-service flag can make the daemon stop after systemctl start returns.
+    format!(
+        r#"{copy} service_setup_status=$?
+systemctl enable -- {unit} || service_setup_status=1
+systemctl start -- {unit} && [ "$service_setup_status" -eq 0 ]"#
+    )
 }
 
 fn check_if_stop_service() {
@@ -3166,6 +3210,95 @@ fn check_if_stop_service() {
         allow_err!(run_cmds(&format!(
             "systemctl disable {app_name}; systemctl stop {app_name}"
         )));
+    }
+}
+
+#[cfg(test)]
+mod service_config_tests {
+    use super::{copy_service_settings, start_service_command};
+    use std::{fs, os::unix::fs::PermissionsExt, process::Command};
+
+    #[test]
+    fn missing_service_executable_keeps_settings_and_allows_stopping() {
+        let dir = std::env::temp_dir().join(format!("rustdesk-pin-switch-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        fs::create_dir(dir.join("user's settings")).unwrap();
+        fs::write(dir.join("user's settings/Client.toml"), "user identity").unwrap();
+        fs::write(dir.join("user's settings/Client2.toml"), "user settings").unwrap();
+        let cp = dir.join("cp");
+        fs::write(&cp, "#!/bin/sh\n: > copy-attempt\nexit 1\n").unwrap();
+        fs::set_permissions(cp, fs::Permissions::from_mode(0o700)).unwrap();
+        let copy = copy_service_settings("user's settings", "Client");
+        let script = format!(
+            r#"export PATH="$PWD:$PATH"
+systemctl() {{ [ "$1" = stop ] && echo stopped; }}
+{copy} [ "$?" -ne 0 ] && echo "import failed"
+systemctl stop Client"#
+        );
+        let result = Command::new("sh")
+            .args(["-c", &script])
+            .current_dir(&dir)
+            .output()
+            .unwrap();
+        assert!(result.status.success());
+        assert_eq!(result.stdout, b"import failed\nstopped\n");
+        assert!(!dir.join("copy-attempt").exists());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn service_start_reports_settings_import_result() -> hbb_common::ResultType<()> {
+        if let Ok(prefix) = std::env::var("RUSTDESK_TEST_CONFIG_PREFIX") {
+            let app = std::env::current_dir()?.join("root/Client");
+            *hbb_common::config::APP_NAME.write().unwrap() = app.to_string_lossy().into_owned();
+            let args = [unsafe { hbb_common::libc::getuid() }.to_string(), prefix];
+            return crate::platform::unix_service_config::install_linux_config(&args);
+        }
+        let dir = std::env::temp_dir().join(format!("rustdesk-pin-start-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        fs::create_dir(dir.join("root")).unwrap();
+        let service = dir.join("import-config");
+        let import = r#"#!/bin/sh
+echo import
+[ "$1" = --install-daemon-config ] && [ "$#" -eq 3 ] || exit 1
+[ ! -e "$3"2.toml ] || exit 1
+RUSTDESK_TEST_CONFIG_PREFIX="$3" exec "$TEST_BINARY" service_start_reports_settings_import_result >/dev/null"#;
+        fs::write(&service, import)?;
+        fs::set_permissions(&service, fs::Permissions::from_mode(0o700)).unwrap();
+        let systemctl = r#"systemctl() {
+            case "$1" in
+                show) echo "{ path=$PWD/import-config ; argv[]=service ; }" ;;
+                *) echo "$1" ;;
+            esac
+        }"#;
+        let start_ok = |source: &str| {
+            let copy = copy_service_settings(source, "Client");
+            let start = start_service_command(&copy, "Client");
+            let result = Command::new("sh")
+                .args(["-c", &format!("{systemctl}; {start}")])
+                .current_dir(&dir)
+                .env("TEST_BINARY", std::env::current_exe().unwrap())
+                .output()
+                .unwrap();
+            assert_eq!(result.stdout, b"import\nenable\nstart\n");
+            result.status.success()
+        };
+        assert!(start_ok("."));
+        let settings = dir.join("root/Client2.toml");
+        let ordinary = "[options]\nenable-audio = 'N'\n";
+        fs::write(&settings, ordinary)?;
+        assert!(start_ok("."));
+        assert!(start_ok("missing-user-config"));
+        assert_eq!(fs::read_to_string(&settings)?, ordinary);
+        let stopped = "[options]\nstop-service = 'Y'\n";
+        fs::write(&settings, stopped).unwrap();
+        assert!(!start_ok("."));
+        fs::write(dir.join("Client.toml"), "id = 'client'")?;
+        fs::write(dir.join("Client2.toml"), "unlock_pin = '1234'\n")?;
+        assert!(!start_ok("."));
+        assert_eq!(fs::read_to_string(settings).unwrap(), stopped);
+        fs::remove_dir_all(dir).unwrap();
+        Ok(())
     }
 }
 
