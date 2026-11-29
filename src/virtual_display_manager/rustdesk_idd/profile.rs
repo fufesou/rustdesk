@@ -157,19 +157,33 @@ impl Profile {
     }
 
     pub(super) fn wait_for_source(&self, size: Option<(u32, u32)>) -> ResultType<String> {
-        self.wait_for_source_while(size, || false)
+        self.wait_for_source_with(size, || self.source())
     }
 
-    pub(super) fn wait_for_source_while(
-        &self,
-        size: Option<(u32, u32)>,
-        cancelled: impl Fn() -> bool,
-    ) -> ResultType<String> {
-        wait_for_activation(|| {
+    pub(super) fn wait_for_new_source(&self, cancelled: impl Fn() -> bool) -> ResultType<String> {
+        let mut extended = false;
+        self.wait_for_source_with(None, || {
             if cancelled() {
                 bail!("Virtual display preparation cancelled");
             }
-            let Some(name) = self.source()? else {
+            let Some(target) = self.target()? else {
+                return Ok(None);
+            };
+            let source = display_target::active_source(target)?;
+            if source.is_none() && !extended {
+                extended = super::extend::extend_if_cloned(target)?;
+            }
+            Ok(source)
+        })
+    }
+
+    fn wait_for_source_with(
+        &self,
+        size: Option<(u32, u32)>,
+        mut query: impl FnMut() -> ResultType<Option<String>>,
+    ) -> ResultType<String> {
+        wait_for_activation(|| {
+            let Some(name) = query()? else {
                 return Ok(None);
             };
             let ready = match size {

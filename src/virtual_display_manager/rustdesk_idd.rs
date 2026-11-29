@@ -1,4 +1,5 @@
 pub(crate) mod display_target;
+mod extend;
 mod peer;
 pub(crate) mod privacy;
 mod profile;
@@ -92,7 +93,7 @@ impl Manager {
         let monitor = Monitor {
             profile: Arc::new(profile),
         };
-        if let Err(error) = monitor.profile.wait_for_source(None) {
+        if let Err(error) = monitor.profile.wait_for_new_source(|| false) {
             if let Err(cleanup) = monitor.profile.detach() {
                 self.monitors.insert(index, monitor);
                 bail!("{error:#}; detach connector {index}: {cleanup:#}");
