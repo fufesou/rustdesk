@@ -41,7 +41,11 @@ macro_rules! make_lib_wrapper {
 
         impl LibWrapper {
             fn new() -> Self {
-                let lib = match Library::open(get_lib_name()) {
+                #[cfg(windows)]
+                let library = open_bundled_controller();
+                #[cfg(not(windows))]
+                let library = Library::open(get_lib_name());
+                let lib = match library {
                     Ok(lib) => Some(lib),
                     Err(e) => {
                         log::warn!("Failed to load library {}, {}", LIB_NAME_VIRTUAL_DISPLAY, e);
@@ -96,9 +100,11 @@ lazy_static::lazy_static! {
     static ref MONITOR_INDICES: Mutex<HashSet<u32>> = Mutex::new(HashSet::new());
 }
 
-#[cfg(target_os = "windows")]
-fn get_lib_name() -> String {
-    format!("{}.dll", LIB_NAME_VIRTUAL_DISPLAY)
+#[cfg(windows)]
+fn open_bundled_controller() -> ResultType<Library> {
+    // Release builds exclude the executable directory from the DLL search path.
+    let path = std::env::current_exe()?.with_file_name(format!("{LIB_NAME_VIRTUAL_DISPLAY}.dll"));
+    Ok(Library::open(path)?)
 }
 
 #[cfg(target_os = "linux")]
