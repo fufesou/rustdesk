@@ -833,5 +833,6 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("Keyboard mode", "Mode papan ketik"),
         ("Enable Unicode input", "Aktifkan input Unicode"),
         ("unicode-input-tip", "Tangkap teks Unicode yang dikirim oleh alat seperti KeePassXC Auto-Type. Memerlukan sumber input 1."),
+        ("Clear synced clipboard on disconnect", "Kosongkan papan klip yang disinkronkan saat koneksi terputus"),
     ].iter().cloned().collect();
 }

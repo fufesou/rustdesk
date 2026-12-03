@@ -86,7 +86,7 @@ use scrap::{
 #[cfg(not(target_os = "ios"))]
 use crate::clipboard::CLIPBOARD_INTERVAL;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
-use crate::clipboard::{check_clipboard, ClipboardSide};
+use crate::clipboard::{check_clipboard, ClipboardRead, ClipboardSide};
 #[cfg(not(feature = "flutter"))]
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 use crate::ui_session_interface::SessionPermissionConfig;
@@ -1956,13 +1956,13 @@ impl Client {
                     break;
                 }
                 match rx_cb_result.recv_timeout(Duration::from_millis(CLIPBOARD_INTERVAL)) {
-                    Ok(ClipboardEvent::Changed) => {
-                        handler.check_clipboard(true);
+                    Ok(ClipboardEvent::Changed(read)) => {
+                        handler.check_clipboard(Some(read));
                     }
                     #[cfg(all(target_os = "linux", feature = "unix-file-copy-paste"))]
                     Ok(ClipboardEvent::InitialSelection) => {
                         // Preserve file startup sync without bypassing text initial-sync settings.
-                        handler.check_clipboard(false);
+                        handler.check_clipboard(None);
                     }
                     Ok(ClipboardEvent::Stop) => {
                         log::debug!("Clipboard listener stopped");
@@ -2070,10 +2070,10 @@ impl ClientClipboardHandler {
         }
     }
 
-    fn check_clipboard(&mut self, check_text: bool) {
+    fn check_clipboard(&mut self, text_read: Option<ClipboardRead>) {
         if CLIPBOARD_STATE.lock().unwrap().running {
             #[cfg(feature = "unix-file-copy-paste")]
-            if self.is_file_required() {
+            if !matches!(text_read, Some(ClipboardRead::Cleared(..))) && self.is_file_required() {
                 if let Some(urls) = check_clipboard_files(&mut self.ctx, ClipboardSide::Client) {
                     if !urls.is_empty() {
                         #[cfg(target_os = "macos")]
@@ -2096,8 +2096,8 @@ impl ClientClipboardHandler {
                 }
             }
 
-            if check_text && self.is_text_required() {
-                if let Some(msg) = check_clipboard(&mut self.ctx, ClipboardSide::Client) {
+            if let Some(read) = text_read.filter(|_| self.is_text_required()) {
+                if let Some(msg) = check_clipboard(&mut self.ctx, ClipboardSide::Client, read) {
                     self.send_msg(msg, false);
                 }
             }
@@ -2828,6 +2828,26 @@ struct ConnToken {
     session_id: u64,
 }
 
+#[cfg(test)]
+mod clipboard_option_tests {
+    use super::{keys, LoginConfigHandler};
+
+    #[test]
+    fn disconnect_clipboard_uses_each_peers_display_option() {
+        let key = keys::OPTION_CLEAR_CLIPBOARD_ON_DISCONNECT;
+        let mut first = LoginConfigHandler::default();
+        let mut second = LoginConfigHandler::default();
+        assert_eq!(
+            first.get_toggle_option(key),
+            hbb_common::config::UserDefaultConfig::load().get(key) == "Y"
+        );
+        first.config.options.insert(key.into(), "Y".into());
+        second.config.options.insert(key.into(), "N".into());
+        assert!(first.get_toggle_option(key));
+        assert!(!second.get_toggle_option(key));
+    }
+}
+
 /// Login config handler for [`Client`].
 #[derive(Default)]
 pub struct LoginConfigHandler {
@@ -3496,6 +3516,12 @@ impl LoginConfigHandler {
             self.config.disable_audio.v
         } else if name == "disable-clipboard" {
             self.config.disable_clipboard.v
+        } else if name == keys::OPTION_CLEAR_CLIPBOARD_ON_DISCONNECT {
+            match self.config.options.get(name).map(String::as_str) {
+                Some("Y") => true,
+                Some("N") => false,
+                _ => hbb_common::config::UserDefaultConfig::load().get(name) == "Y",
+            }
         } else if name == "show-quality-monitor" {
             self.config.show_quality_monitor.v
         } else if name == "allow_swap_key" {

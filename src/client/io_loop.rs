@@ -1,5 +1,5 @@
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
-use crate::clipboard::{clipboard_listener, update_clipboard, ClipboardSide};
+use crate::clipboard::{clipboard_listener, disconnect::Source as ClipboardSource, ClipboardSide};
 #[cfg(not(any(target_os = "ios")))]
 use crate::{audio_service, clipboard::CLIPBOARD_INTERVAL, ConnInner, CLIENT_SERVER};
 use crate::{
@@ -90,6 +90,8 @@ pub struct Remote<T: InvokeUiSession> {
     // The connection loop clears this when handling its result or a live clipboard update.
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     initial_clipboard_pending: bool,
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    clipboard_source: Option<Arc<ClipboardSource>>,
     first_frame: bool,
     #[cfg(any(target_os = "windows", feature = "unix-file-copy-paste"))]
     client_conn_id: i32, // used for file clipboard
@@ -142,6 +144,8 @@ impl<T: InvokeUiSession> Remote<T> {
             is_connected: false,
             #[cfg(not(any(target_os = "android", target_os = "ios")))]
             initial_clipboard_pending: false,
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            clipboard_source: None,
             first_frame: false,
             #[cfg(any(target_os = "windows", feature = "unix-file-copy-paste"))]
             client_conn_id: 0,
@@ -223,7 +227,7 @@ impl<T: InvokeUiSession> Remote<T> {
                     }
                     Err(error) => {
                         self.handler.on_error(&error.to_string());
-                        self.handle_disconnected(round);
+                        self.handle_disconnected(round).await;
                         return;
                     }
                 }
@@ -245,7 +249,7 @@ impl<T: InvokeUiSession> Remote<T> {
                     if kcp.is_some() {
                         tokio::time::sleep(KCP_CLOSE_REASON_FLUSH_DELAY).await;
                     }
-                    self.handle_disconnected(round);
+                    self.handle_disconnected(round).await;
                     return;
                 }
                 self.handler.update_direct(Some(direct));
@@ -447,7 +451,7 @@ impl<T: InvokeUiSession> Remote<T> {
                 self.handler.on_establish_connection_error(err.to_string());
             }
         }
-        self.handle_disconnected(round);
+        self.handle_disconnected(round).await;
         #[cfg(target_os = "android")]
         for job in &mut self.write_jobs {
             if let Err(error) = job.cancel_document().await {
@@ -463,7 +467,7 @@ impl<T: InvokeUiSession> Remote<T> {
         }
     }
 
-    fn handle_disconnected(&self, round: u32) {
+    async fn handle_disconnected(&self, round: u32) {
         // set_disconnected_ok is used to check if new connection round is started.
         let _set_disconnected_ok = self
             .handler
@@ -471,6 +475,17 @@ impl<T: InvokeUiSession> Remote<T> {
             .lock()
             .unwrap()
             .set_disconnected(round);
+
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        if let Some(source) = &self.clipboard_source {
+            let enabled = self
+                .handler
+                .lc
+                .read()
+                .unwrap()
+                .get_toggle_option(keys::OPTION_CLEAR_CLIPBOARD_ON_DISCONNECT);
+            source.finish(enabled);
+        }
 
         #[cfg(not(target_os = "ios"))]
         if self.handler.is_default() && _set_disconnected_ok {
@@ -480,6 +495,8 @@ impl<T: InvokeUiSession> Remote<T> {
             #[cfg(all(feature = "flutter", feature = "unix-file-copy-paste"))]
             crate::flutter::update_file_clipboard_required();
             Client::try_stop_clipboard();
+            #[cfg(not(target_os = "android"))]
+            crate::clipboard::disconnect::clear_after_last_session().await;
         }
 
         #[cfg(any(target_os = "windows", feature = "unix-file-copy-paste"))]
@@ -487,6 +504,17 @@ impl<T: InvokeUiSession> Remote<T> {
             // Linux client cleanup runs synchronously in try_stop_clipboard() before FUSE is
             // unmounted. Keep this async path for other file-clipboard platforms.
             crate::clipboard::try_empty_clipboard_files(ClipboardSide::Client, self.client_conn_id);
+        }
+    }
+
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    fn update_controller_clipboard(&mut self, clipboards: Vec<Clipboard>) {
+        if self.handler.is_default() {
+            self.clipboard_source
+                .get_or_insert_with(ClipboardSource::new)
+                .write(clipboards);
+        } else {
+            crate::clipboard::update_clipboard(clipboards, ClipboardSide::Client);
         }
     }
 
@@ -1876,7 +1904,7 @@ impl<T: InvokeUiSession> Remote<T> {
                         #[cfg(not(any(target_os = "android", target_os = "ios")))]
                         {
                             self.initial_clipboard_pending = false;
-                            update_clipboard(vec![cb], ClipboardSide::Client);
+                            self.update_controller_clipboard(vec![cb]);
                         }
                         #[cfg(target_os = "ios")]
                         {
@@ -1914,7 +1942,7 @@ impl<T: InvokeUiSession> Remote<T> {
                         #[cfg(not(any(target_os = "android", target_os = "ios")))]
                         {
                             self.initial_clipboard_pending = false;
-                            update_clipboard(_mcb.clipboards, ClipboardSide::Client);
+                            self.update_controller_clipboard(_mcb.clipboards);
                         }
                         #[cfg(target_os = "ios")]
                         {

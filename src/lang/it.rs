@@ -833,5 +833,6 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("Keyboard mode", ""),
         ("Enable Unicode input", ""),
         ("unicode-input-tip", ""),
+        ("Clear synced clipboard on disconnect", ""),
    ].iter().cloned().collect();
 }
