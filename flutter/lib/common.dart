@@ -2870,6 +2870,14 @@ Future<void> onActiveWindowChanged() async {
   print(
       "[MultiWindowHandler] active window changed: ${rustDeskWinManager.getActiveWindows()}");
   if (rustDeskWinManager.getActiveWindows().isEmpty) {
+    if (isWindows) {
+      // Keep the hidden session engines alive while their close requests finish.
+      await bind
+          .mainSetCommon(key: 'wait-for-clipboard-cleanup', value: '')
+          .catchError(
+              (Object e) => debugPrint('Clipboard cleanup on exit: $e'));
+      if (rustDeskWinManager.getActiveWindows().isNotEmpty) return;
+    }
     // close all sub windows
     try {
       if (isLinux) {

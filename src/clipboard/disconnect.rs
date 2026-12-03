@@ -8,6 +8,9 @@ use hbb_common::{log, ResultType};
 use std::sync::{Arc, OnceLock};
 use uuid::Uuid;
 
+#[cfg(all(windows, feature = "flutter"))]
+pub(crate) mod shutdown;
+
 const WRITE_ERROR_LOG_INTERVAL: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// A controller connection round. The native marker contains no peer identifiers.
