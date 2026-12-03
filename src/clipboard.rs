@@ -9,6 +9,13 @@ use std::{
     time::Duration,
 };
 
+#[cfg(not(target_os = "android"))]
+pub(crate) mod disconnect;
+#[cfg(not(target_os = "android"))]
+mod read;
+#[cfg(not(target_os = "android"))]
+pub(crate) use read::ClipboardRead;
+
 pub const CLIPBOARD_NAME: &'static str = "clipboard";
 #[cfg(feature = "unix-file-copy-paste")]
 pub const FILE_CLIPBOARD_NAME: &'static str = "file-clipboard";
@@ -72,14 +79,22 @@ const SUPPORTED_FORMATS: &[ClipboardFormat] = &[
 ];
 
 #[cfg(not(target_os = "android"))]
-pub fn check_clipboard(ctx: &mut Option<ClipboardContext>, side: ClipboardSide) -> Option<Message> {
-    let (msg, _) = read_clipboard_message(ctx, side, false)?;
+pub fn check_clipboard(
+    ctx: &mut Option<ClipboardContext>,
+    side: ClipboardSide,
+    read: ClipboardRead,
+) -> Option<Message> {
+    let (msg, _) = read_clipboard_message(ctx, side, read)?;
     Some(msg)
 }
 
 #[cfg(target_os = "linux")]
-pub fn peek_clipboard(ctx: &mut Option<ClipboardContext>, side: ClipboardSide) -> Option<Message> {
-    let (msg, _) = read_clipboard_message(ctx, side, false)?;
+pub fn peek_clipboard(
+    ctx: &mut Option<ClipboardContext>,
+    side: ClipboardSide,
+    read: ClipboardRead,
+) -> Option<Message> {
+    let (msg, _) = read_clipboard_message(ctx, side, read)?;
     Some(msg)
 }
 
@@ -87,17 +102,22 @@ pub fn peek_clipboard(ctx: &mut Option<ClipboardContext>, side: ClipboardSide) -
 fn read_clipboard_message(
     ctx: &mut Option<ClipboardContext>,
     side: ClipboardSide,
-    init_sync_read: bool,
+    read: ClipboardRead,
 ) -> Option<(Message, MultiClipboards)> {
     if ctx.is_none() {
         *ctx = ClipboardContext::new().ok();
     }
     let ctx2 = ctx.as_mut()?;
-    match ctx2.get(side, init_sync_read) {
+    let initial = matches!(read, ClipboardRead::Initial);
+    match ctx2.get(side, read) {
         Ok(content) => {
             if !content.is_empty() {
-                let mut msg = Message::new();
                 let clipboards = proto::create_multi_clipboards(content);
+                // Cleared rich formats can still be advertised with empty payloads.
+                if initial && clipboards.clipboards.iter().all(|c| c.content.is_empty()) {
+                    return None;
+                }
+                let mut msg = Message::new();
                 msg.set_multi_clipboards(clipboards.clone());
                 return Some((msg, clipboards));
             }
@@ -229,7 +249,7 @@ pub fn check_clipboard_cm() -> ResultType<MultiClipboards> {
         }
     }
     if let Some(ctx) = ctx.as_mut() {
-        let content = ctx.get(ClipboardSide::Host, false)?;
+        let content = ctx.get(ClipboardSide::Host, ClipboardRead::Changed)?;
         let clipboards = proto::create_multi_clipboards(content);
         Ok(clipboards)
     } else {
@@ -261,7 +281,7 @@ fn do_update_clipboard_(mut to_update_data: Vec<ClipboardData>, side: ClipboardS
         }
     }
     if let Some(ctx) = ctx.as_mut() {
-        to_update_data = append_owner_marker(to_update_data, side);
+        to_update_data = append_owner_marker(to_update_data, side.get_owner_data());
         if let Err(e) = ctx.set(&to_update_data) {
             log::debug!("Failed to set clipboard: {}", e);
         } else {
@@ -271,11 +291,8 @@ fn do_update_clipboard_(mut to_update_data: Vec<ClipboardData>, side: ClipboardS
 }
 
 #[cfg(not(target_os = "android"))]
-fn append_owner_marker(mut data: Vec<ClipboardData>, side: ClipboardSide) -> Vec<ClipboardData> {
-    let marker = ClipboardData::Special((
-        RUSTDESK_CLIPBOARD_OWNER_FORMAT.to_owned(),
-        side.get_owner_data(),
-    ));
+fn append_owner_marker(mut data: Vec<ClipboardData>, owner: Vec<u8>) -> Vec<ClipboardData> {
+    let marker = ClipboardData::Special((RUSTDESK_CLIPBOARD_OWNER_FORMAT.to_owned(), owner));
     // The Windows setter stops at the first format it fails to write, so a marker placed
     // last can be skipped, leaving content RustDesk no longer recognizes as its own.
     #[cfg(target_os = "windows")]
@@ -295,7 +312,10 @@ pub fn set_text_clipboard_with_owner_sync(text: &str, side: ClipboardSide) -> Re
         Some(ctx) => ctx,
         None => bail!("Failed to create clipboard context"),
     };
-    let data = append_owner_marker(vec![ClipboardData::Text(text.to_owned())], side);
+    let data = append_owner_marker(
+        vec![ClipboardData::Text(text.to_owned())],
+        side.get_owner_data(),
+    );
     clipboard_ctx.set_with_owner_marker_for_linux(&data)
 }
 
@@ -309,6 +329,9 @@ pub fn update_clipboard(multi_clipboards: Vec<Clipboard>, side: ClipboardSide) {
 #[cfg(not(target_os = "android"))]
 pub struct ClipboardContext {
     inner: arboard::Clipboard,
+    controller_owner: Option<Arc<disconnect::Source>>,
+    #[cfg(windows)]
+    pending_disconnect_clear: Option<Vec<u8>>,
 }
 
 #[cfg(not(target_os = "android"))]
@@ -344,7 +367,12 @@ impl ClipboardContext {
             }
         }
 
-        Ok(ClipboardContext { inner: board })
+        Ok(ClipboardContext {
+            inner: board,
+            controller_owner: None,
+            #[cfg(windows)]
+            pending_disconnect_clear: None,
+        })
     }
 
     fn get_formats(&mut self, formats: &[ClipboardFormat]) -> ResultType<Vec<ClipboardData>> {
@@ -383,9 +411,9 @@ impl ClipboardContext {
     pub fn get(
         &mut self,
         side: ClipboardSide,
-        init_sync_read: bool,
+        read: ClipboardRead,
     ) -> ResultType<Vec<ClipboardData>> {
-        let data = self.get_formats_filter(SUPPORTED_FORMATS, side, init_sync_read)?;
+        let data = self.get_formats_filter(SUPPORTED_FORMATS, side, read)?;
         // We have a separate service named `file-clipboard` to handle file copy-paste.
         // We need to read the file urls because file copy may set the other clipboard formats such as text.
         #[cfg(feature = "unix-file-copy-paste")]
@@ -401,7 +429,7 @@ impl ClipboardContext {
         &mut self,
         formats: &[ClipboardFormat],
         side: ClipboardSide,
-        init_sync_read: bool,
+        read: ClipboardRead,
     ) -> ResultType<Vec<ClipboardData>> {
         #[cfg(all(feature = "unix-file-copy-paste", target_os = "macos"))]
         {
@@ -411,22 +439,28 @@ impl ClipboardContext {
                 return Ok(vec![]);
             }
         }
+        #[cfg(windows)]
+        let pending_clear = match (&read, side) {
+            (ClipboardRead::Initial, ClipboardSide::Client) => disconnect::pending_clear_marker(),
+            _ => None,
+        };
         let _lock = ARBOARD_MTX.lock().unwrap();
-        let data = self.get_formats(formats)?;
-        if data.is_empty() {
-            #[cfg(target_os = "windows")]
-            if !init_sync_read
-                && formats
-                    .iter()
-                    .any(|format| matches!(format, ClipboardFormat::Text))
-                && crate::platform::windows::is_clipboard_empty()?
-            {
-                // An empty text entry clears the peer through the existing protocol.
-                return Ok(vec![ClipboardData::Text(String::new())]);
-            }
-            return Ok(data);
+        // A clear belongs to its originating selection. The default Wayland seat may be different.
+        if matches!(read, ClipboardRead::Cleared(..)) {
+            return read.empty_formats(formats, clipboard_listener::current_generation());
         }
-        if !init_sync_read {
+        let data = self.get_formats(formats)?;
+        #[cfg(windows)]
+        if pending_clear
+            .as_deref()
+            .is_some_and(|marker| disconnect::has_owner_marker(&data, marker))
+        {
+            return Ok(Vec::new());
+        }
+        if data.is_empty() {
+            return read.empty_formats(formats, clipboard_listener::current_generation());
+        }
+        if !matches!(read, ClipboardRead::Initial) {
             for c in data.iter() {
                 if let ClipboardData::Special((s, d)) = c {
                     if s == RUSTDESK_CLIPBOARD_OWNER_FORMAT && side.is_owner(d) {
@@ -440,7 +474,7 @@ impl ClipboardContext {
             .filter(|c| match c {
                 ClipboardData::Special((s, _)) => s != RUSTDESK_CLIPBOARD_OWNER_FORMAT,
                 // Initial snapshots must not clear the peer's clipboard.
-                ClipboardData::Text(text) => !init_sync_read || !text.is_empty(),
+                ClipboardData::Text(text) => !matches!(read, ClipboardRead::Initial) || !text.is_empty(),
                 _ => true,
             })
             .collect())
@@ -454,7 +488,7 @@ impl ClipboardContext {
                 ClipboardFormat::Special(RUSTDESK_CLIPBOARD_OWNER_FORMAT),
             ],
             side,
-            false,
+            ClipboardRead::Changed,
         )?;
         Ok(data.into_iter().find_map(|c| match c {
             ClipboardData::FileUrl(urls) => Some(urls),
@@ -604,10 +638,8 @@ pub fn get_current_clipboard_msg(
             return None;
         }
     };
-    let (msg, multi_clipboards) = read_clipboard_message(&mut Some(ctx), side, true)?;
-    if multi_clipboards.clipboards.is_empty() {
-        return None;
-    }
+    let (msg, multi_clipboards) =
+        read_clipboard_message(&mut Some(ctx), side, ClipboardRead::Initial)?;
 
     if is_support_multi_clipboard(peer_version, peer_platform) {
         Some(msg)
@@ -921,7 +953,8 @@ pub fn get_clipboards_msg(client: bool) -> Option<Message> {
 // https://github.com/rustdesk-org/clipboard-master/blob/4fb62e5b62fb6350d82b571ec7ba94b3cd466695/src/master/x11.rs#L226
 #[cfg(not(target_os = "android"))]
 pub mod clipboard_listener {
-    use clipboard_master::{CallbackResult, ClipboardHandler, Master, Shutdown};
+    use super::ClipboardRead;
+    use clipboard_master::{CallbackResult, ClipboardEmptyCheck, ClipboardHandler, Master, Shutdown};
     #[cfg(target_os = "linux")]
     use hbb_common::tokio::sync::watch;
     use hbb_common::{bail, log, ResultType};
@@ -941,7 +974,7 @@ pub mod clipboard_listener {
     static CLIPBOARD_GENERATION: AtomicUsize = AtomicUsize::new(0);
 
     pub enum ClipboardEvent {
-        Changed,
+        Changed(ClipboardRead),
         #[cfg(all(target_os = "linux", feature = "unix-file-copy-paste"))]
         InitialSelection,
         Stop,
@@ -986,6 +1019,23 @@ pub mod clipboard_listener {
         ready: Option<watch::Sender<bool>>,
     }
 
+    impl Handler {
+        fn notify_change(&self, still_empty: Option<ClipboardEmptyCheck>) -> CallbackResult {
+            let previous = CLIPBOARD_GENERATION.fetch_add(1, Ordering::SeqCst);
+            let read = if let Some(still_empty) = still_empty {
+                ClipboardRead::Cleared(previous.wrapping_add(1), still_empty)
+            } else {
+                ClipboardRead::Changed
+            };
+            for tx in self.subscribers.lock().unwrap().values() {
+                if let Err(error) = tx.send(ClipboardEvent::Changed(read.clone())) {
+                    log::trace!("Clipboard subscriber disconnected: {error}");
+                }
+            }
+            CallbackResult::Next
+        }
+    }
+
     impl ClipboardHandler for Handler {
         #[cfg(target_os = "linux")]
         fn on_clipboard_ready(&mut self) {
@@ -999,13 +1049,16 @@ pub mod clipboard_listener {
         }
 
         fn on_clipboard_change(&mut self) -> CallbackResult {
-            // Empty or unsupported contents still invalidate an initial snapshot.
+            self.notify_change(None)
+        }
+
+        #[cfg(target_os = "macos")]
+        fn on_clipboard_clear_pending(&mut self) {
             CLIPBOARD_GENERATION.fetch_add(1, Ordering::SeqCst);
-            let sub_lock = self.subscribers.lock().unwrap();
-            for tx in sub_lock.values() {
-                tx.send(ClipboardEvent::Changed).ok();
-            }
-            CallbackResult::Next
+        }
+
+        fn on_clipboard_cleared(&mut self, still_empty: ClipboardEmptyCheck) -> CallbackResult {
+            self.notify_change(Some(still_empty))
         }
 
         fn on_clipboard_initial_selection(&mut self) -> CallbackResult {
@@ -1156,5 +1209,22 @@ pub mod clipboard_listener {
             }
         });
         h
+    }
+
+    #[cfg(all(test, target_os = "macos"))]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn pending_clear_invalidates_the_snapshot_without_a_live_update() {
+            let (tx, rx) = channel();
+            let mut handler = Handler {
+                subscribers: Arc::new(Mutex::new(HashMap::from([("client".into(), tx)]))),
+            };
+            let snapshot = current_generation();
+            handler.on_clipboard_clear_pending();
+            assert_ne!(current_generation(), snapshot);
+            assert!(matches!(rx.try_recv(), Err(std::sync::mpsc::TryRecvError::Empty)));
+        }
     }
 }
