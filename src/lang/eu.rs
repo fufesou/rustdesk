@@ -834,5 +834,6 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("Enable Unicode input", "Gaitu Unicode sarrera"),
         ("unicode-input-tip", "Atzeman KeePassXC Auto-Type bezalako tresnek bidalitako Unicode testua. 1. sarrera-iturria behar du."),
         ("Clear synced clipboard on disconnect", ""),
+        ("Clear remote clipboard", ""),
     ].iter().cloned().collect();
 }

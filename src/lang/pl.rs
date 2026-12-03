@@ -834,5 +834,6 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("Enable Unicode input", "Włącz wprowadzanie Unicode"),
         ("unicode-input-tip", "Przechwytuj tekst Unicode wysyłany przez narzędzia takie jak KeePassXC Auto-Type. Wymaga źródła wejścia 1."),
         ("Clear synced clipboard on disconnect", "Wyczyść zsynchronizowany schowek po rozłączeniu"),
+        ("Clear remote clipboard", "Wyczyść zdalny schowek"),
     ].iter().cloned().collect();
 }

@@ -834,5 +834,6 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("Enable Unicode input", "Ota Unicode-syöte käyttöön"),
         ("unicode-input-tip", "Sieppaa työkalujen (esimerkiksi KeePassXC Auto-Type) lähettämää Unicode-tekstiä. Vaatii syötelähteen 1."),
         ("Clear synced clipboard on disconnect", "Tyhjennä synkronoitu leikepöytä yhteyden päättyessä"),
+        ("Clear remote clipboard", "Tyhjennä etälaitteen leikepöytä"),
     ].iter().cloned().collect();
 }

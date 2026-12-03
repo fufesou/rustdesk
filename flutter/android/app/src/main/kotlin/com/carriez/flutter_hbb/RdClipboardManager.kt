@@ -7,6 +7,7 @@ import java.util.TimerTask
 import android.content.ClipData
 import android.content.ClipDescription
 import android.content.ClipboardManager
+import android.os.Build
 import android.os.Parcel
 import android.util.Log
 import androidx.annotation.Keep
@@ -209,10 +210,15 @@ class RdClipboardManager(private val clipboardManager: ClipboardManager) {
         }
 
         try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && clips.clipboardsCount == 1 && text.isEmpty()) {
+                clipboardManager.clearPrimaryClip()
+                lastUpdatedClipData = null
+                return
+            }
             clipboardManager.setPrimaryClip(clipData)
             lastUpdatedClipData = clipData
         } catch (e: Exception) {
-            Log.e(logTag, "Failed to set primary clip", e)
+            Log.e(logTag, "Failed to update primary clip", e)
         }
     }
 }

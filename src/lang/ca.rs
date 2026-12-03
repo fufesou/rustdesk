@@ -834,5 +834,6 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("Enable Unicode input", "Habilita l'entrada Unicode"),
         ("unicode-input-tip", "Captura el text Unicode enviat per eines com ara KeePassXC Auto-Type. Requereix la font d'entrada 1."),
         ("Clear synced clipboard on disconnect", ""),
+        ("Clear remote clipboard", "Buida el porta-retalls remot"),
     ].iter().cloned().collect();
 }

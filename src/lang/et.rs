@@ -834,5 +834,6 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("Enable Unicode input", "Luba Unicode'i sisestus"),
         ("unicode-input-tip", "Püüa kinni selliste tööriistade nagu KeePassXC Auto-Type saadetud Unicode'i tekst. Nõuab sisendallikat 1."),
         ("Clear synced clipboard on disconnect", ""),
+        ("Clear remote clipboard", "Tühjenda kaugseadme lõikelaud"),
     ].iter().cloned().collect();
 }
