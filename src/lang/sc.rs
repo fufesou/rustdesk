@@ -835,5 +835,6 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("unicode-input-tip", "Catura su testu Unicode imbiadu dae ainas comente KeePassXC Auto-Type. Bisòngiat sa mitza de intrada 1."),
         ("Remote terminal access requires an active desktop session", "Pro acèdere a su terminale dae tesu serbit una sessione de iscrivania ativa"),
         ("Clear synced clipboard on disconnect", ""),
+        ("Clear remote clipboard", ""),
     ].iter().cloned().collect();
 }

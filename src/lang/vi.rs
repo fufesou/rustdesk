@@ -835,5 +835,6 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("unicode-input-tip", "Thu nhận văn bản Unicode do các công cụ như KeePassXC Auto-Type gửi đến. Yêu cầu nguồn đầu vào 1."),
         ("Remote terminal access requires an active desktop session", "Cần có một phiên màn hình nền đang hoạt động để truy cập terminal từ xa"),
         ("Clear synced clipboard on disconnect", ""),
+        ("Clear remote clipboard", "Xóa bảng nhớ tạm từ xa"),
     ].iter().cloned().collect();
 }

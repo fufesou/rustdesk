@@ -835,5 +835,6 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("unicode-input-tip", "Zachytávat text Unicode odesílaný nástroji, jako je KeePassXC Auto-Type. Vyžaduje zdroj vstupu 1."),
         ("Remote terminal access requires an active desktop session", "Pro vzdálený přístup k terminálu je potřeba aktivní relace pracovní plochy"),
         ("Clear synced clipboard on disconnect", "Při odpojení vymazat synchronizovanou schránku"),
+        ("Clear remote clipboard", "Vymazat vzdálenou schránku"),
     ].iter().cloned().collect();
 }

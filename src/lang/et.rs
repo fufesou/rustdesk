@@ -835,5 +835,6 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("unicode-input-tip", "Püüa kinni selliste tööriistade nagu KeePassXC Auto-Type saadetud Unicode'i tekst. Nõuab sisendallikat 1."),
         ("Remote terminal access requires an active desktop session", "Kaugjuurdepääs terminalile nõuab aktiivset töölauaseanssi"),
         ("Clear synced clipboard on disconnect", ""),
+        ("Clear remote clipboard", "Tühjenda kaugseadme lõikelaud"),
     ].iter().cloned().collect();
 }
