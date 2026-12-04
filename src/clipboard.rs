@@ -850,11 +850,14 @@ mod proto {
             return None;
         }
 
-        // Find the first text clipboard and send it.
+        // A single empty text entry is a clear. Rich content can have an empty text alternative.
         multi_clipboards
             .clipboards
             .iter()
-            .find(|c| c.format.enum_value() == Ok(ClipboardFormat::Text))
+            .find(|c| {
+                c.format.enum_value() == Ok(ClipboardFormat::Text)
+                    && (multi_clipboards.clipboards.len() == 1 || !c.content.is_empty())
+            })
             .map(|c| {
                 let mut msg = Message::new();
                 msg.set_clipboard(c.clone());
@@ -866,6 +869,29 @@ mod proto {
     mod tests {
         use super::{from_clipboard, special_to_proto};
         use arboard::ClipboardData;
+
+        #[test]
+        fn legacy_peer_receives_a_clear_only_for_an_empty_text_copy() {
+            use super::{create_multi_clipboards, get_msg_if_not_support_multi_clip};
+            use base::message_proto::message;
+
+            let legacy_text = |formats| {
+                let clips = create_multi_clipboards(formats);
+                let msg = get_msg_if_not_support_multi_clip("1.2.7", "Linux", &clips)?;
+                match msg.union? {
+                    message::Union::Clipboard(clip) => Some(clip.content),
+                    _ => None,
+                }
+            };
+            let text = ClipboardData::Text(String::new());
+            let html = ClipboardData::Html("<b>copy</b>".into());
+            assert_eq!(legacy_text(vec![text.clone(), html.clone()]), None);
+            assert_eq!(legacy_text(vec![text]).as_deref(), Some(&b""[..]));
+            assert_eq!(
+                legacy_text(vec![html, ClipboardData::Text("copy".into())]).as_deref(),
+                Some(&b"copy"[..])
+            );
+        }
 
         #[test]
         fn preserves_uncompressed_special_clipboard_data() {
