@@ -2125,7 +2125,9 @@ impl ClientClipboardHandler {
             if let Some(pi) = pi.as_ref() {
                 if let Some(message::Union::MultiClipboards(multi_clipboards)) = &msg.union {
                     if !crate::clipboard::is_support_multi_clipboard(&pi.version, &pi.platform) {
-                        if let Some(text) = crate::clipboard::plain_text_clipboard_message(multi_clipboards) {
+                        if let Some(text) =
+                            crate::clipboard::plain_text_clipboard_message(multi_clipboards)
+                        {
                             let _ = ctx.tx.send(Data::Message(text));
                         }
                         return;
