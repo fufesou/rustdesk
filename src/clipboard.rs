@@ -1248,14 +1248,20 @@ pub mod clipboard_listener {
         use super::*;
 
         #[test]
-        fn pending_clear_invalidates_the_snapshot_without_a_live_update() {
+        fn pending_clear_suppresses_an_older_clear_without_sending_an_update() {
             let (tx, rx) = channel();
             let mut handler = Handler {
                 subscribers: Arc::new(Mutex::new(HashMap::from([("client".into(), tx)]))),
             };
-            let snapshot = current_generation();
+            handler.on_clipboard_cleared(Arc::new(|| Ok(true)));
+            let ClipboardEvent::Changed(earlier) = rx.try_recv().unwrap() else {
+                panic!("Expected the earlier clipboard change");
+            };
             handler.on_clipboard_clear_pending();
-            assert_ne!(current_generation(), snapshot);
+            assert!(earlier
+                .empty_formats(&[arboard::ClipboardFormat::Text], current_generation())
+                .unwrap()
+                .is_empty());
             assert!(matches!(rx.try_recv(), Err(std::sync::mpsc::TryRecvError::Empty)));
         }
     }
