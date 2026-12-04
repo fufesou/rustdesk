@@ -103,8 +103,8 @@ enigo = { path = "libs/enigo", features = [ "with_serde" ] }
 clipboard = { path = "libs/clipboard" }
 ctrlc = "3.2"
 # arboard = { version = "3.4", features = ["wayland-data-control"] }
-arboard = { git = "https://github.com/fufesou/arboard", branch = "fix/owned-clipboard-cleanup", features = ["wayland-data-control"] }
-clipboard-master = { git = "https://github.com/fufesou/clipboard-master", branch = "fix/clipboard-clear-sync" }
+arboard = { git = "https://github.com/fufesou/arboard", rev = "74f30bce3cba5615bb109fb7d5f97f5bccd43b4a", features = ["wayland-data-control"] }
+clipboard-master = { git = "https://github.com/fufesou/clipboard-master", rev = "370904c072593b63e3f5ae0c6a45525694699e1a" }
 portable-pty = { git = "https://github.com/rustdesk-org/wezterm", branch = "rustdesk/pty_based_0.8.1", package = "portable-pty" }
 
 system_shutdown = "4.0"
