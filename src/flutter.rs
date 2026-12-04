@@ -1500,14 +1500,14 @@ fn send_clipboard_msg_impl(msg: Message, _is_file: bool, except_session_id: Opti
         if s.is_text_clipboard_required() {
             // Check if the client supports multi clipboards
             if let Some(message::Union::MultiClipboards(multi_clipboards)) = &msg.union {
-                let version = s.ui_handler.peer_info.read().unwrap().version.clone();
-                let platform = s.ui_handler.peer_info.read().unwrap().platform.clone();
-                if let Some(msg_out) = crate::clipboard::get_msg_if_not_support_multi_clip(
-                    &version,
-                    &platform,
-                    multi_clipboards,
-                ) {
-                    s.send(Data::Message(msg_out));
+                let supports_multi = {
+                    let pi = s.ui_handler.peer_info.read().unwrap();
+                    crate::clipboard::is_support_multi_clipboard(&pi.version, &pi.platform)
+                };
+                if !supports_multi {
+                    if let Some(text) = crate::clipboard::plain_text_clipboard_message(multi_clipboards) {
+                        s.send(Data::Message(text));
+                    }
                     continue;
                 }
             }
