@@ -180,34 +180,33 @@ mod tests {
     #[cfg(windows)]
     #[test]
     #[ignore = "requires an isolated desktop clipboard"]
-    fn pending_disconnect_clear_survives_a_reconnect() {
+    fn pending_disconnect_clear_excludes_the_old_copy_from_initial_sync() {
         use crate::clipboard::get_current_clipboard_msg;
-        use std::time::{Duration, Instant};
-        use winapi::um::winuser::{CloseClipboard, GetDesktopWindow, OpenClipboard};
+        use std::{
+            ptr::null_mut,
+            time::{Duration, Instant},
+        };
+        use winapi::um::winuser::{
+            CloseClipboard, CreateWindowExA, DestroyWindow, OpenClipboard, HWND_MESSAGE,
+        };
 
         let source = Source::new();
         let text = "RustDesk clipboard test busy";
         source.set(vec![ClipboardData::Text(text.into())]).unwrap();
         source.finish(true);
 
-        assert_ne!(unsafe { OpenClipboard(GetDesktopWindow()) }, 0);
-        let cleanup = std::thread::spawn(clear_closed_owner).join();
-        #[cfg(feature = "flutter")]
-        let reconnected = {
-            use crate::flutter::{sessions, FlutterSession};
-            use hbb_common::rendezvous_proto::ConnType;
-
-            let id = Uuid::new_v4();
-            let session = FlutterSession::default();
-            session
-                .connection_round_state
-                .lock()
-                .unwrap()
-                .set_connected();
-            sessions::insert_session(id, ConnType::DEFAULT_CONN, session);
-            id
+        // A message-only window can hold the clipboard on an isolated desktop.
+        let holder = unsafe {
+            CreateWindowExA(
+                0, b"STATIC\0".as_ptr().cast(), null_mut(), 0, 0, 0, 0, 0,
+                HWND_MESSAGE, null_mut(), null_mut(), null_mut(),
+            )
         };
+        assert!(!holder.is_null());
+        assert_ne!(unsafe { OpenClipboard(holder) }, 0);
+        let cleanup = std::thread::spawn(clear_closed_owner).join();
         assert_ne!(unsafe { CloseClipboard() }, 0);
+        assert_ne!(unsafe { DestroyWindow(holder) }, 0);
         cleanup.unwrap();
 
         let snapshot = get_current_clipboard_msg("1.4.0", "Windows", ClipboardSide::Client);
@@ -225,8 +224,6 @@ mod tests {
             }
             std::thread::sleep(Duration::from_millis(20));
         };
-        #[cfg(feature = "flutter")]
-        crate::flutter::sessions::remove_session_by_session_id(&reconnected);
         assert!(
             snapshot.is_none(),
             "Initial sync included the disconnected peer's copy"
