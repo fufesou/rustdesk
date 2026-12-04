@@ -3028,6 +3028,18 @@ pub fn main_set_common(_key: String, _value: String) {
 
 pub fn session_set_common(session_id: SessionID, key: String, value: String) {
     if let Some(s) = sessions::get_session_by_session_id(&session_id) {
+        #[cfg(target_os = "android")]
+        if key == "clear-remote-clipboard" && s.is_default() && s.is_text_clipboard_required() {
+            use crate::client::{Data, Interface};
+            use base::message_proto::{Clipboard, Message};
+            if let Err(err) = scrap::android::ffi::remember_clipboard_for_remote_clear() {
+                log::warn!("Failed to remember the Android clipboard before clearing the peer: {err}");
+            }
+            let mut msg = Message::new();
+            msg.set_clipboard(Clipboard::new());
+            s.send(Data::Message(msg));
+            return;
+        }
         if key == "continue-insecure-connection"
         {
             s.continue_insecure_connection(value == "Y");

@@ -7,6 +7,7 @@ import java.util.TimerTask
 import android.content.ClipData
 import android.content.ClipDescription
 import android.content.ClipboardManager
+import android.os.Build
 import android.os.Parcel
 import android.util.Log
 import androidx.annotation.Keep
@@ -40,6 +41,7 @@ class RdClipboardManager(private val clipboardManager: ClipboardManager) {
     // It's okay to that `rustEnableClientClipboard(false)` is called after `rustUpdateClipboard`,
     // though the `lastUpdatedClipData` will be set to null once.
     private var lastUpdatedClipData: ClipData? = null
+    @Volatile private var clipAtRemoteClear: ClipData? = null
     private var isClientEnabled = true;
     private var _isCaptureStarted = false;
 
@@ -54,6 +56,10 @@ class RdClipboardManager(private val clipboardManager: ClipboardManager) {
             // Ignore the `isClipboardDataEqual()` check if it's a host operation.
             // Because it's an action manually triggered by the user.
             if (isClient) {
+                clipAtRemoteClear?.let { previous ->
+                    if (isSameCopyAfterRemoteClear(clipData, previous)) return
+                    clipAtRemoteClear = null
+                }
                 if (lastUpdatedClipData != null && isClipboardDataEqual(clipData, lastUpdatedClipData!!)) {
                     Log.d(logTag, "Clipboard data is the same as last update, ignore")
                     return
@@ -145,6 +151,29 @@ class RdClipboardManager(private val clipboardManager: ClipboardManager) {
         lastUpdatedClipData = null
     }
 
+    @Keep
+    fun rustRememberClipboardForRemoteClear() {
+        lastUpdatedClipData = null
+        clipAtRemoteClear = try {
+            clipboardManager.primaryClip
+        } catch (e: Exception) {
+            Log.e(logTag, "Failed to read the local clipboard before a remote clear", e)
+            null
+        }
+    }
+
+    private fun isSameCopyAfterRemoteClear(current: ClipData, previous: ClipData): Boolean {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            return current.description.timestamp == previous.description.timestamp
+        }
+        if (previous.itemCount == 0) return false
+        // Older Android releases have no copy timestamp. Only the first item is synced.
+        val currentItem = current.getItemAt(0)
+        val previousItem = previous.getItemAt(0)
+        return currentItem.text?.toString() == previousItem.text?.toString() &&
+                currentItem.htmlText == previousItem.htmlText
+    }
+
     fun syncClipboard(isClient: Boolean) {
         Log.d(logTag, "syncClipboard: isClient: $isClient, isClientEnabled: $isClientEnabled")
         if (isClient && !isClientEnabled) {
@@ -179,6 +208,9 @@ class RdClipboardManager(private val clipboardManager: ClipboardManager) {
             }
         }
 
+        if (clips.clipboardsCount > 1 && text?.isEmpty() == true && html.isNullOrEmpty()) {
+            return
+        }
         val clipDescription = ClipDescription("clipboard", mimeTypes.toTypedArray())
         var item: ClipData.Item? = null
         if (text == null) {
@@ -209,10 +241,15 @@ class RdClipboardManager(private val clipboardManager: ClipboardManager) {
         }
 
         try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && clips.clipboardsCount == 1 && text.isEmpty()) {
+                clipboardManager.clearPrimaryClip()
+                lastUpdatedClipData = null
+                return
+            }
             clipboardManager.setPrimaryClip(clipData)
             lastUpdatedClipData = clipData
         } catch (e: Exception) {
-            Log.e(logTag, "Failed to set primary clip", e)
+            Log.e(logTag, "Failed to update primary clip", e)
         }
     }
 }

@@ -537,6 +537,18 @@ List<TTextMenu> toolbarControls(BuildContext context, String id, FFI ffi) {
         },
         actionId: kShortcutActionSendClipboardKeystrokes));
   }
+  if ((isAndroid || isWeb) &&
+      isDefaultConn &&
+      ffiModel.keyboard &&
+      perms['clipboard'] != false &&
+      !ffiModel.viewOnly &&
+      !bind.sessionGetToggleOptionSync(sessionId: sessionId, arg: 'disable-clipboard')) {
+    v.add(TTextMenu(
+      child: Text(translate('Clear remote clipboard')),
+      onPressed: () => bind.sessionSetCommon(
+          sessionId: sessionId, key: 'clear-remote-clipboard', value: 'Y'),
+    ));
+  }
   if (isDefaultConn &&
       isWaylandPeer &&
       (mainGetPeerBoolOptionSync(id, kPeerOptionAllowWaylandKeyboard) ||
@@ -1144,6 +1156,16 @@ Future<List<TToggleMenu>> toolbarDisplayToggle(
               }
             : null,
         child: Text(translate('Disable clipboard'))));
+  }
+  if (isDesktop && isDefaultConn) {
+    const option = kOptionClearClipboardOnDisconnect;
+    v.add(TToggleMenu(
+        value: bind.sessionGetToggleOptionSync(sessionId: sessionId, arg: option),
+        onChanged: (value) {
+          if (value == null) return;
+          bind.sessionToggleOption(sessionId: sessionId, value: option);
+        },
+        child: Text(translate('Clear remote clipboard on disconnect'))));
   }
   // lock after session end
   if (isDefaultConn && ffiModel.keyboard && !ffiModel.isPeerAndroid) {

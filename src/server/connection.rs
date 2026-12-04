@@ -395,6 +395,7 @@ pub struct Connection {
     last_test_delay: Option<Instant>,
     network_delay: u32,
     lock_after_session_end: bool,
+    clear_clipboard_on_disconnect: bool,
     show_remote_cursor: bool,
     // by peer
     ip: String,
@@ -612,6 +613,7 @@ impl Connection {
             last_test_delay: None,
             network_delay: 0,
             lock_after_session_end: false,
+            clear_clipboard_on_disconnect: false,
             show_remote_cursor: false,
             follow_remote_cursor: false,
             follow_remote_window: false,
@@ -1150,7 +1152,8 @@ impl Connection {
                         }
                         Some(message::Union::MultiClipboards(_multi_clipboards)) => {
                             #[cfg(not(target_os = "ios"))]
-                            if let Some(msg_out) = crate::clipboard::get_msg_if_not_support_multi_clip(&conn.lr.version, &conn.lr.my_platform, _multi_clipboards) {
+                            if !crate::clipboard::is_support_multi_clipboard(&conn.lr.version, &conn.lr.my_platform) {
+                                let Some(msg_out) = crate::clipboard::plain_text_clipboard_message(_multi_clipboards) else { continue };
                                 if let Err(err) = conn.stream.send(&msg_out).await {
                                     conn.on_close(&err.to_string(), false).await;
                                     break;
@@ -5032,6 +5035,11 @@ impl Connection {
                 self.lock_after_session_end = q == BoolOption::Yes;
             }
         }
+        if let Ok(value @ (BoolOption::Yes | BoolOption::No)) =
+            o.clear_clipboard_on_disconnect.enum_value()
+        {
+            self.clear_clipboard_on_disconnect = value == BoolOption::Yes;
+        }
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
         if let Ok(q) = o.show_remote_cursor.enum_value() {
             if q != BoolOption::NotSet {
@@ -5466,6 +5474,12 @@ impl Connection {
         // But it's not necessary now and we have to consider two audio services(client, server).
         crate::audio_service::set_voice_call_input_device(None, true);
         log::info!("#{} Connection closed: {}", self.inner.id(), reason);
+        #[cfg(not(target_os = "ios"))]
+        if self.clear_clipboard_on_disconnect && self.clipboard && self.is_authed_remote_conn() {
+            if let Err(error) = crate::clipboard::disconnect::clear_host().await {
+                log::warn!("Failed to clear the host clipboard on disconnect: {error}");
+            }
+        }
         if lock
             && self.lock_after_session_end
             && self.keyboard
@@ -6147,6 +6161,7 @@ impl Connection {
             && option.custom_image_quality == 0
             && option.custom_fps == 0
             && Self::is_bool_option_not_set(option.lock_after_session_end)
+            && Self::is_bool_option_not_set(option.clear_clipboard_on_disconnect)
             && Self::is_bool_option_not_set(option.show_remote_cursor)
             && Self::is_bool_option_not_set(option.privacy_mode)
             && Self::is_bool_option_not_set(option.block_input)
@@ -6290,6 +6305,7 @@ impl Connection {
 
     fn option_has_non_view_camera_login_field(option: &OptionMessage) -> bool {
         !(Self::is_bool_option_not_set(option.lock_after_session_end)
+            && Self::is_bool_option_not_set(option.clear_clipboard_on_disconnect)
             && Self::is_bool_option_not_set(option.show_remote_cursor)
             && Self::is_bool_option_not_set(option.privacy_mode)
             && Self::is_bool_option_not_set(option.block_input)
@@ -6309,6 +6325,7 @@ impl Connection {
             || option.custom_fps != 0
             || option.supported_decoding.is_some()
             || !Self::is_bool_option_not_set(option.lock_after_session_end)
+            || !Self::is_bool_option_not_set(option.clear_clipboard_on_disconnect)
             || !Self::is_bool_option_not_set(option.show_remote_cursor)
             || !Self::is_bool_option_not_set(option.privacy_mode)
             || !Self::is_bool_option_not_set(option.block_input)

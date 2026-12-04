@@ -1305,7 +1305,7 @@ dependencies = [
 [[package]]
 name = "clipboard-master"
 version = "4.0.0-beta.6"
-source = "git+https://github.com/rustdesk-org/clipboard-master#522fafb65edfe7939cf63fa797f916569ecab595"
+source = "git+https://github.com/fufesou/clipboard-master?rev=370904c072593b63e3f5ae0c6a45525694699e1a#370904c072593b63e3f5ae0c6a45525694699e1a"
 dependencies = [
  "objc",
  "objc-foundation",
