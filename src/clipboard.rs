@@ -9,7 +9,6 @@ use std::{
     time::Duration,
 };
 
-#[cfg(not(target_os = "android"))]
 pub(crate) mod disconnect;
 #[cfg(not(target_os = "android"))]
 mod read;
@@ -281,7 +280,7 @@ fn do_update_clipboard_(mut to_update_data: Vec<ClipboardData>, side: ClipboardS
         }
     }
     if let Some(ctx) = ctx.as_mut() {
-        to_update_data = append_owner_marker(to_update_data, side.get_owner_data());
+        to_update_data = append_owner_marker(to_update_data, side);
         if let Err(e) = ctx.set(&to_update_data) {
             log::debug!("Failed to set clipboard: {}", e);
         } else {
@@ -291,8 +290,11 @@ fn do_update_clipboard_(mut to_update_data: Vec<ClipboardData>, side: ClipboardS
 }
 
 #[cfg(not(target_os = "android"))]
-fn append_owner_marker(mut data: Vec<ClipboardData>, owner: Vec<u8>) -> Vec<ClipboardData> {
-    let marker = ClipboardData::Special((RUSTDESK_CLIPBOARD_OWNER_FORMAT.to_owned(), owner));
+fn append_owner_marker(mut data: Vec<ClipboardData>, side: ClipboardSide) -> Vec<ClipboardData> {
+    let marker = ClipboardData::Special((
+        RUSTDESK_CLIPBOARD_OWNER_FORMAT.to_owned(),
+        side.get_owner_data(),
+    ));
     // The Windows setter stops at the first format it fails to write, so a marker placed
     // last can be skipped, leaving content RustDesk no longer recognizes as its own.
     #[cfg(target_os = "windows")]
@@ -312,10 +314,7 @@ pub fn set_text_clipboard_with_owner_sync(text: &str, side: ClipboardSide) -> Re
         Some(ctx) => ctx,
         None => bail!("Failed to create clipboard context"),
     };
-    let data = append_owner_marker(
-        vec![ClipboardData::Text(text.to_owned())],
-        side.get_owner_data(),
-    );
+    let data = append_owner_marker(vec![ClipboardData::Text(text.to_owned())], side);
     clipboard_ctx.set_with_owner_marker_for_linux(&data)
 }
 
@@ -329,15 +328,6 @@ pub fn update_clipboard(multi_clipboards: Vec<Clipboard>, side: ClipboardSide) {
 #[cfg(not(target_os = "android"))]
 pub struct ClipboardContext {
     inner: arboard::Clipboard,
-    controller_owner: Option<Arc<disconnect::Source>>,
-    #[cfg(windows)]
-    pending_disconnect_clear: Option<DisconnectClear>,
-}
-
-#[cfg(windows)]
-struct DisconnectClear {
-    marker: Vec<u8>,
-    retrying: bool,
 }
 
 #[cfg(not(target_os = "android"))]
@@ -373,12 +363,7 @@ impl ClipboardContext {
             }
         }
 
-        Ok(ClipboardContext {
-            inner: board,
-            controller_owner: None,
-            #[cfg(windows)]
-            pending_disconnect_clear: None,
-        })
+        Ok(ClipboardContext { inner: board })
     }
 
     fn get_formats(&mut self, formats: &[ClipboardFormat]) -> ResultType<Vec<ClipboardData>> {
@@ -445,24 +430,12 @@ impl ClipboardContext {
                 return Ok(vec![]);
             }
         }
-        #[cfg(windows)]
-        let pending_clear = match (&read, side) {
-            (ClipboardRead::Initial, ClipboardSide::Client) => disconnect::pending_clear_marker(),
-            _ => None,
-        };
         let _lock = ARBOARD_MTX.lock().unwrap();
         // A clear belongs to its originating selection. The default Wayland seat may be different.
         if matches!(read, ClipboardRead::Cleared(..)) {
             return read.empty_formats(formats, clipboard_listener::current_generation());
         }
         let data = self.get_formats(formats)?;
-        #[cfg(windows)]
-        if pending_clear
-            .as_deref()
-            .is_some_and(|marker| disconnect::has_owner_marker(&data, marker))
-        {
-            return Ok(Vec::new());
-        }
         if data.is_empty() {
             return read.empty_formats(formats, clipboard_listener::current_generation());
         }

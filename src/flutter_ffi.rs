@@ -2869,13 +2869,6 @@ fn verified_update_artifact_for_release_page_url(
 }
 
 pub fn main_set_common(_key: String, _value: String) {
-    #[cfg(windows)]
-    if _key == "wait-for-clipboard-cleanup" {
-        if let Err(error) = crate::clipboard::disconnect::shutdown::wait_for_cleanup() {
-            log::warn!("Closing the Windows controller: {error}");
-        }
-        return;
-    }
     #[cfg(target_os = "windows")]
     if _key == "install-printer" && crate::platform::is_win_10_or_greater() {
         std::thread::spawn(move || {

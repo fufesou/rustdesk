@@ -406,6 +406,7 @@ pub struct Connection<'a> {
     last_test_delay: Option<Instant>,
     network_delay: u32,
     lock_after_session_end: bool,
+    clear_clipboard_on_disconnect: bool,
     show_remote_cursor: bool,
     // by peer
     ip: String,
@@ -647,6 +648,7 @@ impl Connection<'_> {
             last_test_delay: None,
             network_delay: 0,
             lock_after_session_end: false,
+            clear_clipboard_on_disconnect: false,
             show_remote_cursor: false,
             follow_remote_cursor: false,
             follow_remote_window: false,
@@ -5111,6 +5113,11 @@ impl Connection<'_> {
                 self.lock_after_session_end = q == BoolOption::Yes;
             }
         }
+        if let Ok(value @ (BoolOption::Yes | BoolOption::No)) =
+            o.clear_clipboard_on_disconnect.enum_value()
+        {
+            self.clear_clipboard_on_disconnect = value == BoolOption::Yes;
+        }
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
         if let Ok(q) = o.show_remote_cursor.enum_value() {
             if q != BoolOption::NotSet {
@@ -5545,6 +5552,12 @@ impl Connection<'_> {
         // But it's not necessary now and we have to consider two audio services(client, server).
         crate::audio_service::set_voice_call_input_device(None, true);
         log::info!("#{} Connection closed: {}", self.inner.id(), reason);
+        #[cfg(not(target_os = "ios"))]
+        if self.clear_clipboard_on_disconnect && self.clipboard && self.is_authed_remote_conn() {
+            if let Err(error) = crate::clipboard::disconnect::clear_host().await {
+                log::warn!("Failed to clear the host clipboard on disconnect: {error}");
+            }
+        }
         if lock
             && self.lock_after_session_end
             && self.keyboard
@@ -6238,6 +6251,7 @@ impl Connection<'_> {
             && option.custom_image_quality == 0
             && option.custom_fps == 0
             && Self::is_bool_option_not_set(option.lock_after_session_end)
+            && Self::is_bool_option_not_set(option.clear_clipboard_on_disconnect)
             && Self::is_bool_option_not_set(option.show_remote_cursor)
             && Self::is_bool_option_not_set(option.privacy_mode)
             && Self::is_bool_option_not_set(option.block_input)
@@ -6381,6 +6395,7 @@ impl Connection<'_> {
 
     fn option_has_non_view_camera_login_field(option: &OptionMessage) -> bool {
         !(Self::is_bool_option_not_set(option.lock_after_session_end)
+            && Self::is_bool_option_not_set(option.clear_clipboard_on_disconnect)
             && Self::is_bool_option_not_set(option.show_remote_cursor)
             && Self::is_bool_option_not_set(option.privacy_mode)
             && Self::is_bool_option_not_set(option.block_input)
@@ -6400,6 +6415,7 @@ impl Connection<'_> {
             || option.custom_fps != 0
             || option.supported_decoding.is_some()
             || !Self::is_bool_option_not_set(option.lock_after_session_end)
+            || !Self::is_bool_option_not_set(option.clear_clipboard_on_disconnect)
             || !Self::is_bool_option_not_set(option.show_remote_cursor)
             || !Self::is_bool_option_not_set(option.privacy_mode)
             || !Self::is_bool_option_not_set(option.block_input)

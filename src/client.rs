@@ -2830,7 +2830,7 @@ struct ConnToken {
 
 #[cfg(test)]
 mod clipboard_option_tests {
-    use super::{keys, LoginConfigHandler};
+    use super::{keys, BoolOption, LoginConfigHandler};
 
     #[test]
     fn disconnect_clipboard_uses_each_peers_display_option() {
@@ -2843,8 +2843,14 @@ mod clipboard_option_tests {
         );
         first.config.options.insert(key.into(), "Y".into());
         second.config.options.insert(key.into(), "N".into());
-        assert!(first.get_toggle_option(key));
-        assert!(!second.get_toggle_option(key));
+        let login_option = |login: &LoginConfigHandler| {
+            login.get_option_message(false)
+                .unwrap()
+                .clear_clipboard_on_disconnect
+                .enum_value()
+        };
+        assert_eq!(login_option(&first), Ok(BoolOption::Yes));
+        assert_eq!(login_option(&second), Ok(BoolOption::NotSet));
     }
 }
 
@@ -3277,6 +3283,13 @@ impl LoginConfigHandler {
                 BoolOption::No
             })
             .into();
+        } else if name == keys::OPTION_CLEAR_CLIPBOARD_ON_DISCONNECT {
+            let enabled = !self.get_toggle_option(&name);
+            config
+                .options
+                .insert(name.clone(), (if enabled { "Y" } else { "N" }).into());
+            option.clear_clipboard_on_disconnect =
+                (if enabled { BoolOption::Yes } else { BoolOption::No }).into();
         } else if name == keys::OPTION_TERMINAL_PERSISTENT {
             config.terminal_persistent.v = !config.terminal_persistent.v;
             option.terminal_persistent = (if config.terminal_persistent.v {
@@ -3446,6 +3459,11 @@ impl LoginConfigHandler {
         }
         if !view_only && self.get_toggle_option("lock-after-session-end") {
             msg.lock_after_session_end = BoolOption::Yes.into();
+        }
+        if self.conn_type == ConnType::DEFAULT_CONN
+            && self.get_toggle_option(keys::OPTION_CLEAR_CLIPBOARD_ON_DISCONNECT)
+        {
+            msg.clear_clipboard_on_disconnect = BoolOption::Yes.into();
         }
         if self.get_toggle_option("disable-audio") {
             msg.disable_audio = BoolOption::Yes.into();
