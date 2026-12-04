@@ -292,7 +292,7 @@ checksum = "e16d2d3311acee920a9eb8d33b8cbc1787ce4a264e85f964c2404b969bdcd487"
 [[package]]
 name = "arboard"
 version = "3.4.0"
-source = "git+https://github.com/fufesou/arboard?branch=fix/owned-clipboard-cleanup#74f30bce3cba5615bb109fb7d5f97f5bccd43b4a"
+source = "git+https://github.com/fufesou/arboard?rev=74f30bce3cba5615bb109fb7d5f97f5bccd43b4a#74f30bce3cba5615bb109fb7d5f97f5bccd43b4a"
 dependencies = [
  "clipboard-win",
  "core-graphics 0.23.2",
@@ -1305,7 +1305,7 @@ dependencies = [
 [[package]]
 name = "clipboard-master"
 version = "4.0.0-beta.6"
-source = "git+https://github.com/fufesou/clipboard-master?branch=fix/clipboard-clear-sync#370904c072593b63e3f5ae0c6a45525694699e1a"
+source = "git+https://github.com/fufesou/clipboard-master?rev=370904c072593b63e3f5ae0c6a45525694699e1a#370904c072593b63e3f5ae0c6a45525694699e1a"
 dependencies = [
  "objc",
  "objc-foundation",
