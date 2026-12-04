@@ -229,7 +229,7 @@ List<(String, String)> otherDefaultSettings() {
     if (isDesktop) ('Enable file copy and paste', kOptionEnableFileCopyPaste),
     ('Disable clipboard', kOptionDisableClipboard),
     if (isDesktop)
-      ('Clear synced clipboard on disconnect', kOptionClearClipboardOnDisconnect),
+      ('Clear remote clipboard on disconnect', kOptionClearClipboardOnDisconnect),
     ('Lock after session end', kOptionLockAfterSessionEnd),
     ('Privacy mode', kOptionPrivacyMode),
     ('True color (4:4:4)', kOptionI444),

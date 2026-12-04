@@ -833,7 +833,7 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("Keyboard mode", "وضع لوحة المفاتيح"),
         ("Enable Unicode input", "تفعيل إدخال Unicode"),
         ("unicode-input-tip", "التقاط نص Unicode الذي ترسله أدوات مثل KeePassXC Auto-Type. يتطلب استخدام مصدر الإدخال 1."),
-        ("Clear synced clipboard on disconnect", ""),
+        ("Clear remote clipboard on disconnect", ""),
         ("Clear remote clipboard", "مسح حافظة الجهاز البعيد"),
     ].iter().cloned().collect();
 }

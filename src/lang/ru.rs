@@ -833,7 +833,7 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("Keyboard mode", "Режим клавиатуры"),
         ("Enable Unicode input", "Включить ввод Unicode"),
         ("unicode-input-tip", "Перехватывать текст Unicode, отправляемый такими инструментами, как KeePassXC Auto-Type. Требуется источник ввода 1."),
-        ("Clear synced clipboard on disconnect", "Очищать синхронизированный буфер обмена при отключении"),
+        ("Clear remote clipboard on disconnect", "Очищать удалённый буфер обмена при отключении"),
         ("Clear remote clipboard", "Очистить удалённый буфер обмена"),
     ].iter().cloned().collect();
 }

@@ -1161,12 +1161,11 @@ Future<List<TToggleMenu>> toolbarDisplayToggle(
     const option = kOptionClearClipboardOnDisconnect;
     v.add(TToggleMenu(
         value: bind.sessionGetToggleOptionSync(sessionId: sessionId, arg: option),
-        onChanged: (value) async {
+        onChanged: (value) {
           if (value == null) return;
-          await bind.sessionPeerOption(
-              sessionId: sessionId, name: option, value: value ? 'Y' : 'N');
+          bind.sessionToggleOption(sessionId: sessionId, value: option);
         },
-        child: Text(translate('Clear synced clipboard on disconnect'))));
+        child: Text(translate('Clear remote clipboard on disconnect'))));
   }
   // lock after session end
   if (isDefaultConn && ffiModel.keyboard && !ffiModel.isPeerAndroid) {

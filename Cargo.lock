@@ -292,7 +292,7 @@ checksum = "e16d2d3311acee920a9eb8d33b8cbc1787ce4a264e85f964c2404b969bdcd487"
 [[package]]
 name = "arboard"
 version = "3.4.0"
-source = "git+https://github.com/fufesou/arboard?rev=74f30bce3cba5615bb109fb7d5f97f5bccd43b4a#74f30bce3cba5615bb109fb7d5f97f5bccd43b4a"
+source = "git+https://github.com/rustdesk-org/arboard#c7d5781f563176df9efd8df6287e823fb1b9bed5"
 dependencies = [
  "clipboard-win",
  "core-graphics 0.23.2",
@@ -10550,7 +10550,8 @@ dependencies = [
 [[package]]
 name = "wl-clipboard-rs"
 version = "0.9.3"
-source = "git+https://github.com/fufesou/wl-clipboard-rs?rev=31ee6cc73be9a85fa34cacc18cfea7e4ba9f0b13#31ee6cc73be9a85fa34cacc18cfea7e4ba9f0b13"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e9651471a32e87d96ef3a127715382b2d11cc7c8bb9822ded8a7cc94072eb0a3"
 dependencies = [
  "libc",
  "log",

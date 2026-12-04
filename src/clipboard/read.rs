@@ -72,16 +72,13 @@ mod tests {
     fn cleared_rich_formats_do_not_produce_an_initial_message() {
         use crate::clipboard::{read_clipboard_message, ClipboardContext, ClipboardSide};
 
-        let format = RUSTDESK_CLIPBOARD_OWNER_FORMAT;
-        let marker = ClipboardSide::Client.get_owner_data();
         let mut ctx = Some(ClipboardContext::new().unwrap());
         ctx.as_mut()
             .unwrap()
             .inner
-            .set_owned_formats(&[
+            .set_formats(&[
                 ClipboardData::Text(String::new()),
                 ClipboardData::Html("<b>RustDesk clipboard test</b>".into()),
-                ClipboardData::Special((format.into(), marker.clone())),
             ])
             .unwrap();
         let initial = |ctx: &mut _| {
@@ -91,7 +88,10 @@ mod tests {
         ctx.as_mut()
             .unwrap()
             .inner
-            .clear_owned(format, &marker)
+            .set_formats(&[
+                ClipboardData::Text(String::new()),
+                ClipboardData::Html(String::new()),
+            ])
             .unwrap();
         assert!(initial(&mut ctx).is_none());
     }

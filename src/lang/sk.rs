@@ -833,7 +833,7 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("Keyboard mode", "Režim klávesnice"),
         ("Enable Unicode input", "Povoliť vstup Unicode"),
         ("unicode-input-tip", "Zachytávať text Unicode odosielaný nástrojmi, ako je KeePassXC Auto-Type. Vyžaduje sa zdroj vstupu 1."),
-        ("Clear synced clipboard on disconnect", ""),
+        ("Clear remote clipboard on disconnect", ""),
         ("Clear remote clipboard", "Vymazať vzdialenú schránku"),
     ].iter().cloned().collect();
 }
