@@ -687,6 +687,8 @@ impl std::fmt::Display for ClipboardSide {
     }
 }
 
+#[cfg(all(feature = "flutter", not(target_os = "android")))]
+pub(crate) use proto::omit_empty_text_alternative;
 pub use proto::plain_text_clipboard_message;
 mod proto {
     #[cfg(not(target_os = "android"))]
@@ -788,12 +790,29 @@ mod proto {
 
     #[cfg(not(target_os = "android"))]
     pub fn create_multi_clipboards(vec_data: Vec<ClipboardData>) -> MultiClipboards {
-        MultiClipboards {
+        let mut clips = MultiClipboards {
             clipboards: vec_data
                 .into_iter()
                 .filter_map(clipboard_data_to_proto)
                 .collect(),
             ..Default::default()
+        };
+        omit_empty_text_alternative(&mut clips);
+        clips
+    }
+
+    #[cfg(not(target_os = "android"))]
+    pub(crate) fn omit_empty_text_alternative(clips: &mut MultiClipboards) {
+        // Android uses the plain-text item to paste HTML, but older clients paste an empty
+        // string when it accompanies only unsupported formats such as RTF or an image.
+        if clips.clipboards.len() > 1
+            && !clips.clipboards.iter().any(|c| {
+                c.format.enum_value() == Ok(ClipboardFormat::Html) && !c.content.is_empty()
+            })
+        {
+            clips.clipboards.retain(|c| {
+                c.format.enum_value() != Ok(ClipboardFormat::Text) || !c.content.is_empty()
+            });
         }
     }
 
@@ -879,6 +898,27 @@ mod proto {
             assert_eq!(
                 legacy_text(vec![html, ClipboardData::Text("copy".into())]).as_deref(),
                 Some(&b"copy"[..])
+            );
+        }
+
+        #[test]
+        fn rich_copy_only_keeps_an_empty_text_alternative_for_html() {
+            use super::{create_multi_clipboards, ClipboardFormat};
+
+            let formats = |rich| {
+                create_multi_clipboards(vec![ClipboardData::Text(String::new()), rich])
+                    .clipboards
+                    .into_iter()
+                    .map(|clip| clip.format.enum_value().unwrap())
+                    .collect::<Vec<_>>()
+            };
+            assert_eq!(
+                formats(ClipboardData::Rtf("copy".into())),
+                [ClipboardFormat::Rtf]
+            );
+            assert_eq!(
+                formats(ClipboardData::Html("<b>copy</b>".into())),
+                [ClipboardFormat::Text, ClipboardFormat::Html]
             );
         }
 
