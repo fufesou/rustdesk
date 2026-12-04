@@ -485,19 +485,27 @@ impl<T: InvokeUiSession> Remote<T> {
                 .unwrap()
                 .get_toggle_option(keys::OPTION_CLEAR_CLIPBOARD_ON_DISCONNECT);
             source.finish(enabled);
+            // A failed reconnect may have checked for cleanup before this source finished.
+            if !_set_disconnected_ok
+                && self
+                    .handler
+                    .connection_round_state
+                    .lock()
+                    .unwrap()
+                    .is_disconnected()
+            {
+                crate::clipboard::disconnect::clear_after_last_session().await;
+            }
         }
 
         #[cfg(not(target_os = "ios"))]
-        if self.handler.is_default() {
-            if _set_disconnected_ok {
-                // Other sessions may keep the listener running after this one disconnects.
-                #[cfg(feature = "flutter")]
-                crate::flutter::update_text_clipboard_required();
-                #[cfg(all(feature = "flutter", feature = "unix-file-copy-paste"))]
-                crate::flutter::update_file_clipboard_required();
-                Client::try_stop_clipboard();
-            }
-            // A superseded round can finish recording its clipboard preference after a failed retry.
+        if self.handler.is_default() && _set_disconnected_ok {
+            // Other sessions may keep the listener running after this one disconnects.
+            #[cfg(feature = "flutter")]
+            crate::flutter::update_text_clipboard_required();
+            #[cfg(all(feature = "flutter", feature = "unix-file-copy-paste"))]
+            crate::flutter::update_file_clipboard_required();
+            Client::try_stop_clipboard();
             #[cfg(not(target_os = "android"))]
             crate::clipboard::disconnect::clear_after_last_session().await;
         }
