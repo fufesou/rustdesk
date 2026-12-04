@@ -22,7 +22,11 @@ pub(crate) fn wait_for_cleanup() -> ResultType<()> {
                     .controller_owner
                     .as_ref()
                     .is_some_and(|source| source.clear_on_close.get() != Some(&false));
-                if !owner_pending && ctx.pending_disconnect_clear.is_none() {
+                let retrying = ctx
+                    .pending_disconnect_clear
+                    .as_ref()
+                    .is_some_and(|clear| clear.retrying);
+                if !owner_pending && !retrying {
                     return Ok(());
                 }
             }

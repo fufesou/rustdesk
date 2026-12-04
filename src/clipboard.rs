@@ -331,7 +331,13 @@ pub struct ClipboardContext {
     inner: arboard::Clipboard,
     controller_owner: Option<Arc<disconnect::Source>>,
     #[cfg(windows)]
-    pending_disconnect_clear: Option<Vec<u8>>,
+    pending_disconnect_clear: Option<DisconnectClear>,
+}
+
+#[cfg(windows)]
+struct DisconnectClear {
+    marker: Vec<u8>,
+    retrying: bool,
 }
 
 #[cfg(not(target_os = "android"))]

@@ -66,6 +66,8 @@ impl Source {
             .set_owned_formats(&append_owner_marker(data, self.marker()));
         if matches!(result, Ok(()) | Err(arboard::Error::PartialWrite(_))) {
             ctx.controller_owner = Some(Arc::clone(self));
+            #[cfg(windows)]
+            ctx.pending_disconnect_clear.take();
         }
         Ok(result?)
     }
@@ -86,9 +88,15 @@ fn clear_closed_owner() {
     let Some(ctx) = context.as_mut() else { return };
     if let Err(error) = try_clear_closed_owner(ctx) {
         #[cfg(windows)]
-        if matches!(error, arboard::Error::ClipboardOccupied) {
-            retry_after_unlock(ctx);
-            return;
+        if let Some(source) = ctx.controller_owner.take() {
+            let marker = source.marker();
+            let retrying = matches!(error, arboard::Error::ClipboardOccupied)
+                && retry_after_unlock(marker.clone());
+            // Keep an uncleared copy out of initial sync even if no worker can finish it.
+            ctx.pending_disconnect_clear = Some(super::DisconnectClear { marker, retrying });
+            if retrying {
+                return;
+            }
         }
         log::warn!("Failed to clear the controller clipboard on disconnect: {error}");
     }
@@ -117,47 +125,38 @@ fn try_clear_closed_owner(ctx: &mut ClipboardContext) -> Result<(), arboard::Err
 }
 
 #[cfg(windows)]
-fn retry_after_unlock(ctx: &mut ClipboardContext) {
-    let Some(source) = ctx.controller_owner.clone() else {
-        return;
-    };
-    let marker = source.marker();
-    ctx.pending_disconnect_clear = Some(marker.clone());
+fn retry_after_unlock(marker: Vec<u8>) -> bool {
     // Closing a clipboard handle does not notify listeners. Retry outside the session runtime.
-    match std::thread::Builder::new().spawn(move || loop {
+    let worker = std::thread::Builder::new().spawn(move || loop {
         std::thread::sleep(std::time::Duration::from_millis(super::CLIPBOARD_INTERVAL));
         let mut context = CLIPBOARD_CTX.lock().unwrap();
         let Some(ctx) = context.as_mut() else { return };
-        if ctx.pending_disconnect_clear.as_ref() != Some(&marker) {
+        let Some(pending) = ctx.pending_disconnect_clear.as_mut() else { return };
+        if pending.marker != marker {
             return;
         }
         let _lock = ARBOARD_MTX.lock().unwrap();
-        match ctx
-            .inner
-            .clear_owned(RUSTDESK_CLIPBOARD_OWNER_FORMAT, &marker)
-        {
+        match ctx.inner.clear_owned(RUSTDESK_CLIPBOARD_OWNER_FORMAT, &marker) {
             Err(arboard::Error::ClipboardOccupied) => continue,
             Err(error) => {
                 log::warn!("Failed to retry controller clipboard cleanup: {error}");
-                if ctx.controller_owner.is_none() {
-                    ctx.controller_owner = Some(source);
-                }
-                return;
+                pending.retrying = false;
             }
-            Ok(()) => (),
+            Ok(()) => ctx.pending_disconnect_clear = None,
         }
-        ctx.pending_disconnect_clear = None;
         return;
-    }) {
-        Ok(_) => ctx.controller_owner = None,
-        Err(error) => log::error!("Failed to start controller clipboard cleanup retry: {error}"),
+    });
+    if let Err(error) = &worker {
+        log::error!("Failed to start controller clipboard cleanup retry: {error}");
     }
+    worker.is_ok()
 }
 
 #[cfg(windows)]
 pub(super) fn pending_clear_marker() -> Option<Vec<u8>> {
     let context = CLIPBOARD_CTX.lock().unwrap();
-    context.as_ref()?.pending_disconnect_clear.clone()
+    let pending = context.as_ref()?.pending_disconnect_clear.as_ref()?;
+    Some(pending.marker.clone())
 }
 
 #[cfg(windows)]
