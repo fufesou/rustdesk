@@ -41,6 +41,7 @@ class RdClipboardManager(private val clipboardManager: ClipboardManager) {
     // It's okay to that `rustEnableClientClipboard(false)` is called after `rustUpdateClipboard`,
     // though the `lastUpdatedClipData` will be set to null once.
     private var lastUpdatedClipData: ClipData? = null
+    @Volatile private var clipAtRemoteClear: ClipData? = null
     private var isClientEnabled = true;
     private var _isCaptureStarted = false;
 
@@ -55,6 +56,10 @@ class RdClipboardManager(private val clipboardManager: ClipboardManager) {
             // Ignore the `isClipboardDataEqual()` check if it's a host operation.
             // Because it's an action manually triggered by the user.
             if (isClient) {
+                clipAtRemoteClear?.let { previous ->
+                    if (isSameCopyAfterRemoteClear(clipData, previous)) return
+                    clipAtRemoteClear = null
+                }
                 if (lastUpdatedClipData != null && isClipboardDataEqual(clipData, lastUpdatedClipData!!)) {
                     Log.d(logTag, "Clipboard data is the same as last update, ignore")
                     return
@@ -144,6 +149,24 @@ class RdClipboardManager(private val clipboardManager: ClipboardManager) {
         Log.d(logTag, "rustEnableClientClipboard: enable: $enable")
         isClientEnabled = enable
         lastUpdatedClipData = null
+    }
+
+    @Keep
+    fun rustRememberClipboardForRemoteClear() {
+        lastUpdatedClipData = null
+        clipAtRemoteClear = clipboardManager.primaryClip
+    }
+
+    private fun isSameCopyAfterRemoteClear(current: ClipData, previous: ClipData): Boolean {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            return current.description.timestamp == previous.description.timestamp
+        }
+        if (previous.itemCount == 0) return false
+        // Older Android releases have no copy timestamp. Only the first item is synced.
+        val currentItem = current.getItemAt(0)
+        val previousItem = previous.getItemAt(0)
+        return currentItem.text?.toString() == previousItem.text?.toString() &&
+                currentItem.htmlText == previousItem.htmlText
     }
 
     fun syncClipboard(isClient: Boolean) {
