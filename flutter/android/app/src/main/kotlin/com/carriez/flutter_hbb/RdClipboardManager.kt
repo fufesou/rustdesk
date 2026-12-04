@@ -154,7 +154,12 @@ class RdClipboardManager(private val clipboardManager: ClipboardManager) {
     @Keep
     fun rustRememberClipboardForRemoteClear() {
         lastUpdatedClipData = null
-        clipAtRemoteClear = clipboardManager.primaryClip
+        clipAtRemoteClear = try {
+            clipboardManager.primaryClip
+        } catch (e: Exception) {
+            Log.e(logTag, "Failed to read the local clipboard before a remote clear", e)
+            null
+        }
     }
 
     private fun isSameCopyAfterRemoteClear(current: ClipData, previous: ClipData): Boolean {
@@ -203,6 +208,9 @@ class RdClipboardManager(private val clipboardManager: ClipboardManager) {
             }
         }
 
+        if (clips.clipboardsCount > 1 && text?.isEmpty() == true && html.isNullOrEmpty()) {
+            return
+        }
         val clipDescription = ClipDescription("clipboard", mimeTypes.toTypedArray())
         var item: ClipData.Item? = null
         if (text == null) {
