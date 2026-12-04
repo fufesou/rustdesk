@@ -1150,7 +1150,8 @@ impl Connection {
                         }
                         Some(message::Union::MultiClipboards(_multi_clipboards)) => {
                             #[cfg(not(target_os = "ios"))]
-                            if let Some(msg_out) = crate::clipboard::get_msg_if_not_support_multi_clip(&conn.lr.version, &conn.lr.my_platform, _multi_clipboards) {
+                            if !crate::clipboard::is_support_multi_clipboard(&conn.lr.version, &conn.lr.my_platform) {
+                                let Some(msg_out) = crate::clipboard::plain_text_clipboard_message(_multi_clipboards) else { continue };
                                 if let Err(err) = conn.stream.send(&msg_out).await {
                                     conn.on_close(&err.to_string(), false).await;
                                     break;

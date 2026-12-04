@@ -696,7 +696,7 @@ impl std::fmt::Display for ClipboardSide {
     }
 }
 
-pub use proto::get_msg_if_not_support_multi_clip;
+pub use proto::{get_msg_if_not_support_multi_clip, plain_text_clipboard_message};
 mod proto {
     #[cfg(not(target_os = "android"))]
     use arboard::ClipboardData;
@@ -855,7 +855,10 @@ mod proto {
         if crate::clipboard::is_support_multi_clipboard(version, platform) {
             return None;
         }
+        plain_text_clipboard_message(multi_clipboards)
+    }
 
+    pub fn plain_text_clipboard_message(multi_clipboards: &MultiClipboards) -> Option<Message> {
         // A single empty text entry is a clear. Rich content can have an empty text alternative.
         multi_clipboards
             .clipboards
