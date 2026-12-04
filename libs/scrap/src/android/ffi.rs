@@ -369,6 +369,10 @@ pub fn call_clipboard_manager_enable_client_clipboard(enable: bool) -> JniResult
     )
 }
 
+pub fn remember_clipboard_for_remote_clear() -> JniResult<()> {
+    _call_clipboard_manager("rustRememberClipboardForRemoteClear", "()V", &[])
+}
+
 pub fn call_main_service_get_by_name(name: &str) -> JniResult<String> {
     if let (Some(jvm), Some(ctx)) = (
         JVM.read().unwrap().as_ref(),
