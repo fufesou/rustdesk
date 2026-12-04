@@ -2124,12 +2124,10 @@ impl ClientClipboardHandler {
             let pi = ctx.cfg.lc.read().unwrap().peer_info.clone();
             if let Some(pi) = pi.as_ref() {
                 if let Some(message::Union::MultiClipboards(multi_clipboards)) = &msg.union {
-                    if let Some(msg_out) = crate::clipboard::get_msg_if_not_support_multi_clip(
-                        &pi.version,
-                        &pi.platform,
-                        multi_clipboards,
-                    ) {
-                        let _ = ctx.tx.send(Data::Message(msg_out));
+                    if !crate::clipboard::is_support_multi_clipboard(&pi.version, &pi.platform) {
+                        if let Some(text) = crate::clipboard::plain_text_clipboard_message(multi_clipboards) {
+                            let _ = ctx.tx.send(Data::Message(text));
+                        }
                         return;
                     }
                 }
