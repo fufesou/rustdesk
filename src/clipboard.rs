@@ -650,16 +650,7 @@ pub fn get_current_clipboard_msg(
     if is_support_multi_clipboard(peer_version, peer_platform) {
         Some(msg)
     } else {
-        // Find the first text clipboard and send it.
-        multi_clipboards
-            .clipboards
-            .iter()
-            .find(|c| c.format.enum_value() == Ok(base::message_proto::ClipboardFormat::Text))
-            .map(|c| {
-                let mut msg = Message::new();
-                msg.set_clipboard(c.clone());
-                msg
-            })
+        plain_text_clipboard_message(&multi_clipboards)
     }
 }
 
@@ -696,7 +687,7 @@ impl std::fmt::Display for ClipboardSide {
     }
 }
 
-pub use proto::{get_msg_if_not_support_multi_clip, plain_text_clipboard_message};
+pub use proto::plain_text_clipboard_message;
 mod proto {
     #[cfg(not(target_os = "android"))]
     use arboard::ClipboardData;
@@ -847,17 +838,6 @@ mod proto {
             .collect()
     }
 
-    pub fn get_msg_if_not_support_multi_clip(
-        version: &str,
-        platform: &str,
-        multi_clipboards: &MultiClipboards,
-    ) -> Option<Message> {
-        if crate::clipboard::is_support_multi_clipboard(version, platform) {
-            return None;
-        }
-        plain_text_clipboard_message(multi_clipboards)
-    }
-
     pub fn plain_text_clipboard_message(multi_clipboards: &MultiClipboards) -> Option<Message> {
         // A single empty text entry is a clear. Rich content can have an empty text alternative.
         multi_clipboards
@@ -881,12 +861,12 @@ mod proto {
 
         #[test]
         fn legacy_peer_receives_a_clear_only_for_an_empty_text_copy() {
-            use super::{create_multi_clipboards, get_msg_if_not_support_multi_clip};
+            use super::{create_multi_clipboards, plain_text_clipboard_message};
             use base::message_proto::message;
 
             let legacy_text = |formats| {
                 let clips = create_multi_clipboards(formats);
-                let msg = get_msg_if_not_support_multi_clip("1.2.7", "Linux", &clips)?;
+                let msg = plain_text_clipboard_message(&clips)?;
                 match msg.union? {
                     message::Union::Clipboard(clip) => Some(clip.content),
                     _ => None,
