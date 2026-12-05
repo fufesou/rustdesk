@@ -4,6 +4,12 @@ mod ipc_auth;
 #[path = "ipc/config_tests.rs"]
 pub(crate) mod config_tests;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
+#[path = "ipc/credential_grants.rs"]
+pub(crate) mod credential_grants;
+#[cfg(any(target_os = "linux", target_os = "macos", test))]
+#[path = "ipc/credentials.rs"]
+mod credentials;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 #[path = "ipc/unix_credentials.rs"]
 pub(crate) mod unix_credentials;
 #[cfg(windows)]
@@ -393,6 +399,10 @@ pub enum Data {
     FS(FS),
     Test,
     SyncConfig(Option<Box<(Config, Config2)>>),
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    CredentialGrant(credential_grants::Request),
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    CredentialGrantResult(Result<bool, String>),
     #[cfg(target_os = "windows")]
     ClipboardFile(ClipboardFile),
     ClipboardFileEnabled(bool),
@@ -659,6 +669,9 @@ pub(crate) async fn start_with_listener(postfix: &str, mut incoming: Incoming) {
                         }
                     }
                     tokio::spawn(async move {
+                        #[cfg(any(target_os = "linux", target_os = "macos"))]
+                        let mut credentials = (postfix.is_empty() && crate::platform::is_installed())
+                            .then(|| unix_credentials::Session::new(&stream));
                         loop {
                             match stream.next().await {
                                 Err(err) => {
@@ -697,6 +710,12 @@ pub(crate) async fn start_with_listener(postfix: &str, mut incoming: Incoming) {
                                             break;
                                         }
                                         continue;
+                                    }
+                                    #[cfg(any(target_os = "linux", target_os = "macos"))]
+                                    if let Some(session) = credentials.as_mut() {
+                                        if session.handle(&data, &mut stream).await {
+                                            continue;
+                                        }
                                     }
                                     handle(data, &mut stream).await;
                                 }
@@ -1086,9 +1105,32 @@ async fn handle(data: Data, stream: &mut Connection) {
                         );
                         return;
                     }
+                    #[cfg(any(target_os = "linux", target_os = "macos"))]
+                    if crate::platform::is_installed() {
+                        allow_err!(stream.send_config(&name, "Y".into()).await);
+                    }
                 } else if name == "voice-call-input" {
                     crate::audio_service::set_voice_call_input_device(Some(value), true);
                 } else if name == "unlock-pin" {
+                    #[cfg(any(target_os = "linux", target_os = "macos"))]
+                    if crate::platform::is_installed() {
+                        let result = crate::trusted_devices::config::update(move || {
+                            Config::try_set_unlock_pin(&value)
+                        })
+                        .await;
+                        if let Err(err) = result {
+                            allow_err!(
+                                stream
+                                    .send(&Data::SecurityConfigError(err.to_string()))
+                                    .await
+                            );
+                            return;
+                        }
+                        allow_err!(stream.send_config(&name, "Y".into()).await);
+                    } else {
+                        Config::set_unlock_pin(&value);
+                    }
+                    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
                     Config::set_unlock_pin(&value);
                 } else {
                     return;
@@ -1828,6 +1870,18 @@ pub async fn get_config(name: &str) -> ResultType<Option<String>> {
 }
 
 async fn get_config_async(name: &str, ms_timeout: u64) -> ResultType<Option<String>> {
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    let mut c = match name {
+        "unlock-pin" if crate::platform::is_installed() => {
+            let connection = unix_credentials::for_write().await?;
+            return unix_credentials::read_unlock_pin(connection, ms_timeout).await;
+        }
+        "permanent-password-storage-and-salt" if crate::platform::is_installed() => {
+            unix_credentials::for_read(ms_timeout).await?
+        }
+        _ => connect(ms_timeout, "").await?,
+    };
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     let mut c = connect(ms_timeout, "").await?;
     c.send(&Data::Config((name.to_owned(), None))).await?;
     if let Some(Data::Config((name2, value))) = c.next_timeout(ms_timeout).await? {
@@ -1838,7 +1892,26 @@ async fn get_config_async(name: &str, ms_timeout: u64) -> ResultType<Option<Stri
     return Ok(None);
 }
 
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+pub(super) async fn request_main_snapshot(
+    connection: &mut ConnectionTmpl<ConnClient>,
+) -> ResultType<()> {
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    if crate::platform::is_installed() && unsafe { hbb_common::libc::geteuid() } != 0 {
+        let result = unix_credentials::request_snapshot(connection).await;
+        if let Err(err) = &result {
+            crate::trusted_devices::config::log_sync_error(err);
+        }
+        return result;
+    }
+    connection.send(&Data::SyncConfig(None)).await
+}
+
 pub async fn set_config_async(name: &str, value: String) -> ResultType<()> {
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    if crate::platform::is_installed() && credentials::is_credential_key(name) {
+        return unix_credentials::set_credential(name, value).await;
+    }
     set_data_async(&Data::Config((name.to_owned(), Some(value)))).await
 }
 
@@ -1940,6 +2013,13 @@ pub async fn set_permanent_password_with_ack(v: String) -> ResultType<bool> {
 async fn set_permanent_password_with_ack_async(v: String) -> ResultType<bool> {
     // The daemon ACK/NACK is expected quickly since it applies the config in-process.
     let ms_timeout = 1_000;
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    let mut c = if crate::platform::is_installed() {
+        unix_credentials::for_write().await?
+    } else {
+        connect(ms_timeout, "").await?
+    };
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     let mut c = connect(ms_timeout, "").await?;
     c.send_config("permanent-password", v).await?;
     if let Some(Data::Config((name2, Some(v)))) = c.next_timeout(ms_timeout).await? {
@@ -1947,10 +2027,12 @@ async fn set_permanent_password_with_ack_async(v: String) -> ResultType<bool> {
             let v = v.trim();
             let ok = v == "Y";
             if ok {
-                #[cfg(target_os = "windows")]
-                sync_security_config_from_server(&mut c).await?;
                 // Ensure the hashed permanent password storage is written to the user config file.
                 // This sync must not affect the daemon ACK outcome.
+                #[cfg(target_os = "windows")]
+                if let Err(err) = sync_security_config_from_server(&mut c).await {
+                    log::warn!("{err:#}");
+                }
                 #[cfg(not(target_os = "windows"))]
                 if let Err(err) = sync_permanent_password_storage_from_daemon_async().await {
                     log::warn!("Failed to sync permanent password storage from daemon: {err}");
@@ -1985,6 +2067,13 @@ pub fn set_unlock_pin(v: String, translate: bool) -> ResultType<()> {
             bail!("No more than {max_len} characters");
         }
     }
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    if crate::platform::is_installed() {
+        if unsafe { hbb_common::libc::geteuid() } == 0 && Config2::root_owns_profile()? {
+            Config::try_set_unlock_pin(&v)?;
+        }
+        return set_config("unlock-pin", v);
+    }
     Config::set_unlock_pin(&v);
     set_config("unlock-pin", v)
 }
@@ -1993,6 +2082,10 @@ pub fn set_unlock_pin(v: String, translate: bool) -> ResultType<()> {
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub fn get_unlock_pin() -> String {
     if let Ok(Some(v)) = get_config("unlock-pin") {
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        if crate::platform::is_installed() {
+            return v;
+        }
         Config::set_unlock_pin(&v);
         v
     } else {
@@ -2059,6 +2152,11 @@ pub fn get_id() -> String {
     // otherwise the empty id is adopted below and wipes the local one.
     if let Ok(Some(v)) = get_config("id") {
         if !v.is_empty() {
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            if crate::platform::is_installed() {
+                Config::cache_host_id(&v);
+                return v;
+            }
             // update salt also, so that next time reinstallation not causing first-time auto-login failure
             if let Ok(Some(v2)) = get_config("salt") {
                 Config::set_salt(&v2);
