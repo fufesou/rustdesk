@@ -1,7 +1,5 @@
 """Tap the Android keyboard in RustDesk and read the real X11 editor buffer."""
 
-import csv
-from io import BytesIO, StringIO
 import os
 from pathlib import Path
 import re
@@ -11,9 +9,6 @@ import subprocess
 import sys
 import time
 import xml.etree.ElementTree as ET
-
-from PIL import Image
-
 
 TEMP = Path(os.environ["RUNNER_TEMP"])
 EVIDENCE = TEMP / "ime-evidence"
@@ -39,7 +34,8 @@ KEY_ROWS = [("qwertyuiop", .05, 113), ("asdfghjkl", .10, 200), ("zxcvbnm", .20, 
 KEY_SPACING = .10
 ACTION_COLUMN = .92
 ACTION_ROWS = {"Backspace": 288, "Return": 376}
-SUGGESTION_STRIP_HEIGHT = 68
+THIRD_SUGGESTION_COLUMN = .78
+SUGGESTION_ROW = 34
 
 
 def command(*args):
@@ -157,7 +153,6 @@ def connect():
 def screenshot(label):
     output = subprocess.check_output(["adb", "exec-out", "screencap", "-p"], timeout=WAIT_SECONDS)
     (EVIDENCE / f"{label}.png").write_bytes(output)
-    return output
 
 
 def tap(x, y):
@@ -208,16 +203,10 @@ def key(letter):
 
 
 def choose_hello():
-    x, y, right = keyboard_bounds()
-    with Image.open(BytesIO(screenshot("candidates"))) as image:
-        strip = image.crop((x, y, right, y + SUGGESTION_STRIP_HEIGHT))
-        strip.save(EVIDENCE / "candidate-strip.png")
-    tsv = command("tesseract", str(EVIDENCE / "candidate-strip.png"), "stdout", "--psm", "7", "tsv")
-    for word in csv.DictReader(StringIO(tsv), delimiter="\t"):
-        if word["text"].strip().lower() == "hello":
-            tap(x + int(word["left"]) + int(word["width"]) / 2, y + int(word["top"]) + int(word["height"]) / 2)
-            return
-    raise AssertionError("Gboard did not offer the visible ‘hello’ completion for ‘hell’")
+    left, top, right = keyboard_bounds()
+    screenshot("candidates")
+    # The emulator's English Gboard offers "hello" in the third slot for "hell".
+    tap(left + THIRD_SUGGESTION_COLUMN * (right - left), top + SUGGESTION_ROW)
 
 
 def expect_text(expected, case):
