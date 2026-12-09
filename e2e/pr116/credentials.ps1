@@ -38,20 +38,34 @@ $WaitSeconds = 30
 $Executable = Join-Path $CaseRoot 'app\rustdesk.exe'
 $WindowTree = [Windows.Automation.AutomationElement]::RootElement
 
-function Get-ControlInStagedWindow([Windows.Automation.Condition] $Condition) {
+function Get-StagedWindows {
     $staged = Get-CimInstance Win32_Process -Filter "Name = 'rustdesk.exe'" |
         Where-Object { $_.ExecutablePath -eq $Executable }
     foreach ($process in $staged) {
         $owner = [Windows.Automation.PropertyCondition]::new(
             [Windows.Automation.AutomationElement]::ProcessIdProperty, [int]$process.ProcessId)
-        $windows = $WindowTree.FindAll([Windows.Automation.TreeScope]::Children, $owner)
-        foreach ($window in $windows) {
-            $controls = $window.FindAll([Windows.Automation.TreeScope]::Descendants, $Condition)
-            foreach ($control in $controls) {
-                if (-not $control.Current.IsOffscreen -and $control.Current.IsEnabled) { return $control }
-            }
+        $WindowTree.FindAll([Windows.Automation.TreeScope]::Children, $owner)
+    }
+}
+
+function Get-ControlInStagedWindow([Windows.Automation.Condition] $Condition) {
+    foreach ($window in Get-StagedWindows) {
+        $controls = $window.FindAll([Windows.Automation.TreeScope]::Descendants, $Condition)
+        foreach ($control in $controls) {
+            if (-not $control.Current.IsOffscreen -and $control.Current.IsEnabled) { return $control }
         }
     }
+}
+
+function Get-ControlDiagnostics {
+    $windows = @(Get-StagedWindows)
+    $knownLabels = '^(RustDesk|Connect|Remote Desktop|Connecting\.\.\.|Control Actions|Request Elevation|Password|Ready|Not ready)$'
+    $known = foreach ($window in $windows) {
+        $controls = $window.FindAll([Windows.Automation.TreeScope]::Descendants,
+            [Windows.Automation.Condition]::TrueCondition)
+        $controls | ForEach-Object { $_.Current.Name } | Where-Object { $_ -match $knownLabels }
+    }
+    "Top-level test windows: $($windows.Count). Known UI labels: $(($known | Sort-Object -Unique) -join ', ')."
 }
 
 function Wait-ForControl([string] $Description, [Windows.Automation.Condition] $Condition) {
@@ -61,7 +75,7 @@ function Wait-ForControl([string] $Description, [Windows.Automation.Condition] $
         if ($control) { return $control }
         Start-Sleep -Milliseconds 500
     } while ([DateTime]::UtcNow -lt $deadline)
-    throw "The RustDesk controller did not show $Description"
+    throw "The RustDesk controller did not show $Description. $(Get-ControlDiagnostics)"
 }
 
 function Click-Control([Windows.Automation.AutomationElement] $Control) {

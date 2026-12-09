@@ -166,8 +166,9 @@ function Start-StandardHost([string] $Exe) {
     Write-Host 'Launching the portable host as the standard user.'
     $hostOutput = Join-Path $CaseRoot 'host-output.txt'
     $hostErrors = Join-Path $CaseRoot 'host-errors.txt'
+    $windowStyle = if ($env:RD_E2E_SUITE -eq 'credential-dialog') { 'Normal' } else { 'Hidden' }
     Start-Process -FilePath $Exe -WorkingDirectory (Split-Path $Exe) -Credential $credential `
-        -LoadUserProfile -WindowStyle Hidden -PassThru `
+        -LoadUserProfile -WindowStyle $windowStyle -PassThru `
         -RedirectStandardOutput $hostOutput -RedirectStandardError $hostErrors
 }
 
