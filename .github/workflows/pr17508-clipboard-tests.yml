@@ -9,11 +9,6 @@ on:
       source:
         type: string
         required: true
-    secrets:
-      rendezvous:
-        required: false
-      server_key:
-        required: false
 
 permissions:
   actions: read
@@ -232,6 +227,3 @@ jobs:
       controller_build: ${{ needs.native-producers.outputs[matrix.controller_build] }}
       controller_artifact: ${{ matrix.controller_artifact }}
       source: ${{ inputs.source }}
-    secrets:
-      rendezvous: ${{ secrets.rendezvous }}
-      server_key: ${{ secrets.server_key }}

@@ -27,11 +27,6 @@ on:
       source:
         type: string
         required: true
-    secrets:
-      rendezvous:
-        required: true
-      server_key:
-        required: true
 
 permissions:
   actions: read
@@ -41,8 +36,6 @@ env:
   PAIR_NAME: ${{ inputs.pair }}
   SOURCE: ${{ inputs.source }}
   GH_TOKEN: ${{ github.token }}
-  CLIPBOARD_TEST_RENDEZVOUS: ${{ secrets.rendezvous }}
-  CLIPBOARD_TEST_SERVER_KEY: ${{ secrets.server_key }}
 
 jobs:
   host:
@@ -64,7 +57,7 @@ jobs:
         shell: bash
         run: |
           set -eu
-          echo "RustDesk source $SOURCE, runner $ImageOS $ImageVersion" >> "$GITHUB_STEP_SUMMARY"
+          echo "RustDesk source $SOURCE, runner $ImageOS $ImageVersion, public RustDesk relay" >> "$GITHUB_STEP_SUMMARY"
           python e2e/pr17508/native-session.py prepare-host
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
@@ -112,7 +105,7 @@ jobs:
         shell: bash
         run: |
           set -eu
-          echo "RustDesk source $SOURCE, runner $ImageOS $ImageVersion" >> "$GITHUB_STEP_SUMMARY"
+          echo "RustDesk source $SOURCE, runner $ImageOS $ImageVersion, public RustDesk relay" >> "$GITHUB_STEP_SUMMARY"
           python e2e/pr17508/native-session.py controller
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         if: always()
