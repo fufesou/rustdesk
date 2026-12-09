@@ -107,18 +107,19 @@ def listening():
 
 
 def configure_phone():
-    adb("root")
     adb("wait-for-device")
     adb("install", "--no-incremental", "-g", str(TEMP / "rustdesk.apk"))
     app_data = f"/data/user/0/{APP}"
     config = f"{app_data}/app_flutter"
-    uid = int(shell("stat", "-c", "%u", app_data))
+    uid = int(shell("su", "0", "stat", "-c", "%u", app_data))
     fixture = TEMP / "RustDesk2.toml"
     fixture.write_text(f"[options]\n{OFFLINE_OPTIONS}")
-    shell("mkdir", "-p", config)
-    adb("push", str(fixture), config + "/RustDesk2.toml")
-    shell("chown", "-R", f"{uid}:{uid}", config)
-    shell("restorecon", "-R", config)
+    staged = "/data/local/tmp/pr17002-RustDesk2.toml"
+    adb("push", str(fixture), staged)
+    shell("su", "0", "mkdir", "-p", config)
+    shell("su", "0", "cp", staged, f"{config}/RustDesk2.toml")
+    shell("su", "0", "chown", "-R", f"{uid}:{uid}", config)
+    shell("su", "0", "restorecon", "-R", config)
     shell("wm", "size", f"{WIDTH}x{HEIGHT}")
     shell("wm", "density", str(DENSITY))
     shell("settings", "put", "secure", "immersive_mode_confirmations", "confirmed")
