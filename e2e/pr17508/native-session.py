@@ -28,7 +28,10 @@ ARTIFACT = f"clipboard-{os.environ['PAIR_NAME']}"
 
 
 def command(args, *, data=None, timeout=30):
-    result = subprocess.run(args, input=data, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=timeout)
+    try:
+        result = subprocess.run(args, input=data, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        raise RuntimeError(f"{Path(args[0]).name} did not finish in {timeout} seconds") from None
     if result.returncode:
         raise RuntimeError(f"{Path(args[0]).name} failed with exit status {result.returncode}")
     return result.stdout
@@ -114,7 +117,10 @@ def install_windows_host(binary):
                        stdout=log, stderr=subprocess.STDOUT, timeout=WINDOWS_INSTALL_TIMEOUT, check=True)
     service = "if ((Get-Service RustDesk).Status -ne 'Running') { throw 'RustDesk service is not running' }"
     command(["powershell.exe", "-NoProfile", "-Command", "$ErrorActionPreference='Stop'; " + service])
-    return Path(os.environ["ProgramFiles"]) / "RustDesk/rustdesk.exe"
+    installed = Path(os.environ["ProgramFiles"]) / "RustDesk/rustdesk.exe"
+    if b"Done!" not in command([installed, "--password", PASSWORD]).splitlines():
+        raise RuntimeError("The Windows host service did not accept its temporary password")
+    return installed
 
 
 def prepare_host(*, download_key=True):
@@ -219,6 +225,12 @@ def check_session(action):
         summary()
 
 
+def windows_authentications():
+    logs = config_dir().parent / "log/flutter_ffi"
+    return sum(path.read_text(encoding="utf-8", errors="replace").count("handle_peer_info :")
+               for path in logs.glob("*.log"))
+
+
 def file_controller():
     configure()
     local = config_dir() / "RustDesk_local.toml"
@@ -232,8 +244,11 @@ def file_controller():
         path = config_dir() / "peers" / peer_name(peer["id"])
         path.parent.mkdir(exist_ok=True)
         path.write_text(peer_profile(False, platform="Windows"), encoding="utf-8")
+        previous = windows_authentications()
         process = start_app(binary, "--connect", peer["id"], "--password", peer["password"], "--relay")
         processes.append(process)
+        wait_for("The Windows controller did not authenticate to the test host",
+                 lambda: windows_authentications() > previous, SESSION_TIMEOUT)
         return process
 
     try:
