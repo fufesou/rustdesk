@@ -92,7 +92,7 @@ def controller_started(process, output):
 
 def controller(profile):
     target = CONFIG / "peers" / peer_name(DESKTOP_CONTROLLER_TARGET)
-    target.parent.mkdir(exist_ok=True)
+    target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(profile)
     output = TEMP / "desktop-controller.log"
     with output.open("w") as log:
