@@ -14,6 +14,7 @@ import windows_files
 
 SESSION_TIMEOUT = 90
 ARTIFACT_TIMEOUT = 600
+ARTIFACT_POLL_SECONDS = 5
 RETENTION_SECONDS = 3
 WINDOWS_INSTALL_TIMEOUT = 240
 FIXTURE = TEMP / "native-session"
@@ -52,9 +53,9 @@ def configure(*, service=False):
         (dest / name).write_text(content, encoding="utf-8")
 
 
-def fetch_artifact(name, *, prefix=ARTIFACT, directory=FIXTURE):
+def fetch_artifact(name):
     args = ["gh", "run", "download", os.environ["GITHUB_RUN_ID"], "-R", os.environ["GITHUB_REPOSITORY"],
-            "-n", prefix + "-" + name, "-D", str(directory)]
+            "-n", ARTIFACT + "-" + name, "-D", str(FIXTURE)]
     deadline = time.monotonic() + ARTIFACT_TIMEOUT
     while time.monotonic() < deadline:
         result = subprocess.run(args, capture_output=True, timeout=60)
@@ -62,8 +63,21 @@ def fetch_artifact(name, *, prefix=ARTIFACT, directory=FIXTURE):
             return
         if not any(message in result.stderr for message in PENDING_ARTIFACT_MESSAGES):
             raise RuntimeError(f"Unable to download the {name} fixture")
-        time.sleep(5)
+        time.sleep(ARTIFACT_POLL_SECONDS)
     raise TimeoutError(f"The other runner did not upload {name}")
+
+
+def wait_artifact(name):
+    repo = os.environ["GITHUB_REPOSITORY"]
+    run = os.environ["GITHUB_RUN_ID"]
+    endpoint = f"repos/{repo}/actions/runs/{run}/artifacts?per_page=100"
+    deadline = time.monotonic() + ARTIFACT_TIMEOUT
+    while time.monotonic() < deadline:
+        artifacts = json.loads(command(["gh", "api", endpoint]))["artifacts"]
+        if any(item["name"] == name and not item["expired"] for item in artifacts):
+            return
+        time.sleep(ARTIFACT_POLL_SECONDS)
+    raise TimeoutError(f"The other runner did not publish {name}")
 
 
 def create_key():
@@ -100,8 +114,9 @@ def install_windows_host(binary):
     return Path(os.environ["ProgramFiles"]) / "RustDesk/rustdesk.exe"
 
 
-def prepare_host():
-    fetch_artifact("key")
+def prepare_host(*, download_key=True):
+    if download_key:
+        fetch_artifact("key")
     configure()
     binary = app_binary()
     clipboard("clear")
@@ -118,7 +133,6 @@ def prepare_host():
 
 def host_connection(prefix=ARTIFACT):
     directory = FIXTURE if prefix == ARTIFACT else FIXTURE / prefix
-    fetch_artifact("peer", prefix=prefix, directory=directory)
     data = command(["openssl", "pkeyutl", "-decrypt", "-inkey", FIXTURE / "secret.pem", "-in", directory / "peer.enc",
                     "-pkeyopt", "rsa_padding_mode:oaep"])
     peer = json.loads(data)
@@ -179,6 +193,7 @@ def controller_clipboard(process):
 
 def run_controller():
     configure()
+    fetch_artifact("peer")
     peer = host_connection()
     path = config_dir() / "peers" / peer_name(peer["id"])
     path.parent.mkdir(exist_ok=True)
@@ -228,7 +243,7 @@ def file_controller():
 
 def file_source():
     windows_files.source()
-    fetch_artifact("complete", prefix=windows_files.SOURCE)
+    wait_artifact(windows_files.SOURCE + "-complete")
 
 
 if __name__ == "__main__":
@@ -236,6 +251,8 @@ if __name__ == "__main__":
     {
         "key": create_key,
         "prepare-host": prepare_host,
+        "prepare-file-host": lambda: prepare_host(download_key=False),
+        "wait-artifact": lambda: wait_artifact(sys.argv[2]),
         "host": lambda: check_session(host_clipboard),
         "controller": lambda: check_session(run_controller),
         "file-controller": lambda: check_session(file_controller),

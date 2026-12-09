@@ -52,8 +52,14 @@ jobs:
           path: ${{ runner.temp }}/native-clipboard-app
           github-token: ${{ github.token }}
           run-id: ${{ needs.producer.outputs.run }}
+      - name: Wait for the controller's public key
+        run: python e2e/pr17508/native-session.py wait-artifact clipboard-windows-file-${{ matrix.host }}-key
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: clipboard-windows-file-${{ matrix.host }}-key
+          path: ${{ runner.temp }}/native-session
       - name: Prepare the disposable Windows host
-        run: python e2e/pr17508/native-session.py prepare-host
+        run: python e2e/pr17508/native-session.py prepare-file-host
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
           name: clipboard-windows-file-${{ matrix.host }}-peer
@@ -106,6 +112,19 @@ jobs:
           path: ${{ runner.temp }}/native-clipboard-app
           github-token: ${{ github.token }}
           run-id: ${{ needs.producer.outputs.run }}
+      - name: Wait for both disposable hosts
+        run: |
+          python e2e/pr17508/native-session.py wait-artifact clipboard-windows-file-source-peer
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python e2e/pr17508/native-session.py wait-artifact clipboard-windows-file-observer-peer
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: clipboard-windows-file-source-peer
+          path: ${{ runner.temp }}/native-session
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: clipboard-windows-file-observer-peer
+          path: ${{ runner.temp }}/native-session/clipboard-windows-file-observer
       - name: Paste a remote file and verify teardown with the other connection active
         shell: bash
         run: |
