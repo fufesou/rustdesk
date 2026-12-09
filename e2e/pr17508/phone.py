@@ -136,8 +136,9 @@ def confirm_close():
 
 
 def input_bound():
-    return any("Bound services:" in line and "label=RustDesk Input" in line
-               for line in shell("dumpsys", "accessibility").splitlines())
+    services = shell("dumpsys", "accessibility").splitlines()
+    return any(line.lstrip().startswith(("Bound services:", "services:{"))
+               and "label=RustDesk Input" in line for line in services)
 
 
 def grant_input():

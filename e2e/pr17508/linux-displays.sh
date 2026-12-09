@@ -40,11 +40,13 @@ export XDG_SESSION_TYPE=x11 GDK_BACKEND=x11 RUSTDESK_FORCED_DISPLAY_SERVER=x11
 export NO_AT_BRIDGE=1 LIBGL_ALWAYS_SOFTWARE=1
 
 sudo -u rdclipboard -- install -d -m 700 "$wayland_home/session"
+sudo install -m 700 -o rdclipboard "$script" "$wayland_home/wayland-session.sh"
+sudo -u rdclipboard -- test -x "$RUNNER_TEMP/desktop/usr/share/rustdesk/rustdesk"
 sudo -H -u rdclipboard -- env XDG_RUNTIME_DIR="$wayland_home/session" \
   XDG_CONFIG_HOME="$wayland_home/.config" XDG_CURRENT_DESKTOP=sway XDG_SESSION_TYPE=wayland \
-  dbus-run-session -- bash "$script" wayland > "$RUNNER_TEMP/sway.log" 2>&1 &
+  dbus-run-session -- bash "$wayland_home/wayland-session.sh" wayland > "$RUNNER_TEMP/sway.log" 2>&1 &
 session=$!
-trap 'kill "$session"' EXIT
+trap 'status=$?; if ((status)); then cat "$RUNNER_TEMP/sway.log" >&2; fi; kill "$session" 2>/dev/null || true' EXIT
 cd "$suite"
 dbus-run-session -- xvfb-run -a -s '-screen 0 1280x800x24 -nolisten tcp' \
   bash -c 'openbox >"$RUNNER_TEMP/linux-openbox.log" 2>&1 & exec /usr/bin/python3 -u linux-cases.py'

@@ -69,7 +69,7 @@ class Peer:
         result = subprocess.run(args, capture_output=True, text=True, timeout=10)
         if result.returncode == 0:
             return result.stdout
-        if result.stderr.strip() == "No selection":
+        if result.stderr.strip() == "Nothing is copied":
             return ""
         raise RuntimeError(f"Wayland native paste failed: {result.stderr.strip()}")
 
