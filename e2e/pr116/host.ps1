@@ -1,0 +1,173 @@
+param(
+    [ValidateSet('Run', 'Prepare', 'Marker', 'CheckService', 'WaitExit')]
+    [string] $Phase = 'Run',
+    [string] $CaseRoot
+)
+
+$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+$WaitSeconds = 40
+$DirectPort = 21118
+$SystemSid = 'S-1-5-18'
+$Utf8 = [Text.UTF8Encoding]::new($false)
+
+function Wait-For([string] $Description, [scriptblock] $Check) {
+    $deadline = [DateTime]::UtcNow.AddSeconds($WaitSeconds)
+    do {
+        if (& $Check) { return }
+        Start-Sleep -Milliseconds 500
+    } while ([DateTime]::UtcNow -lt $deadline)
+    throw "Timed out waiting for $Description"
+}
+
+function Initialize-HostProfile {
+    $appData = [Environment]::GetFolderPath('ApplicationData')
+    $appRoot = Join-Path $appData 'RustDesk'
+    $config = Join-Path $appRoot 'config'
+    if (Test-Path -LiteralPath $config) { throw 'Expected a fresh RustDesk profile' }
+    New-Item -ItemType Directory -Path $config | Out-Null
+    $password = [IO.File]::ReadAllText((Join-Path $CaseRoot 'session-password.txt'))
+    [IO.File]::WriteAllText((Join-Path $config 'RustDesk.toml'), "password = '$password'`n", $Utf8)
+    $options = @"
+[options]
+direct-server = 'Y'
+direct-access-port = '$DirectPort'
+custom-rendezvous-server = '127.0.0.1'
+verification-method = 'use-permanent-password'
+approve-mode = 'password'
+"@
+    [IO.File]::WriteAllText((Join-Path $config 'RustDesk2.toml'), $options, $Utf8)
+    [IO.File]::WriteAllText((Join-Path $CaseRoot 'log-path.txt'), (Join-Path $appRoot 'log'), $Utf8)
+}
+
+function Show-TestMarker {
+    Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+    $form = [Windows.Forms.Form]::new()
+    $form.Text = 'RustDesk E2E desktop marker'
+    $form.WindowState = [Windows.Forms.FormWindowState]::Maximized
+    $form.FormBorderStyle = [Windows.Forms.FormBorderStyle]::None
+    $form.TopMost = $true
+    $form.KeyPreview = $true
+    $form.BackColor = [Drawing.Color]::Lime
+    $form.Add_Shown({
+        param($sender, $event)
+        $sender.Activate()
+        $sender.Refresh()
+        [IO.File]::WriteAllText((Join-Path $CaseRoot 'marker-ready'), 'ready')
+    })
+    $form.Add_KeyDown({
+        param($sender, $key)
+        if ($key.KeyCode -eq [Windows.Forms.Keys]::F8) {
+            $sender.BackColor = [Drawing.Color]::Magenta
+            $sender.Refresh()
+            [IO.File]::WriteAllText((Join-Path $CaseRoot 'marker-changed'), 'F8')
+        }
+    })
+    [Windows.Forms.Application]::Run($form)
+}
+
+function Get-PortableService {
+    $exe = Join-Path $CaseRoot 'app\rustdesk.exe'
+    Get-CimInstance -ClassName Win32_Process -Filter "Name = 'rustdesk.exe'" |
+        Where-Object { $_.ExecutablePath -eq $exe -and $_.CommandLine -match '\s--run-as-system\s' }
+}
+
+function Confirm-PortableService {
+    $service = @(Get-PortableService)
+    if ($service.Count -ne 1) { throw "Expected one portable service process, saw $($service.Count)" }
+    $owner = Invoke-CimMethod -InputObject $service[0] -MethodName GetOwnerSid
+    if ($owner.ReturnValue -ne 0 -or $owner.Sid -ne $SystemSid) {
+        throw 'Portable service process did not run as SYSTEM'
+    }
+    $logRoot = [IO.File]::ReadAllText((Join-Path $CaseRoot 'log-path.txt'))
+    Wait-For 'the shared-memory capturer' {
+        Get-ChildItem -LiteralPath $logRoot -Recurse -Filter '*.log' -File |
+            Select-String -SimpleMatch -Quiet 'Create shared memory capturer'
+    }
+    $handoff = Join-Path $env:ProgramData 'RustDesk\portable_service_shmem'
+    $hasLegacyDirectory = Test-Path -LiteralPath $handoff
+    if ($hasLegacyDirectory -ne ($env:RD_E2E_BUILD -eq 'master')) {
+        throw "Unexpected legacy shared-memory handoff directory presence: $hasLegacyDirectory"
+    }
+    Write-Output "PASS: SYSTEM portable service with shared-memory capture. Legacy handoff directory present: $hasLegacyDirectory."
+}
+
+function Start-StandardHost([string] $Exe) {
+    $userPassword = ConvertTo-SecureString ('Aa1!' + [guid]::NewGuid().ToString('N')) -AsPlainText -Force
+    $standardUser = New-LocalUser -Name 'RdE2eStd' -Password $userPassword
+    $credential = [pscredential]::new("$env:COMPUTERNAME\$($standardUser.Name)", $userPassword)
+    $permissions = "*$($standardUser.SID):(OI)(CI)F"
+    icacls.exe $CaseRoot /grant $permissions | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw 'Could not grant the test account access to its staged bundle' }
+
+    $env:RD_E2E_ADMIN_PASSWORD = 'Aa1!' + [guid]::NewGuid().ToString('N')
+    $adminPassword = ConvertTo-SecureString $env:RD_E2E_ADMIN_PASSWORD -AsPlainText -Force
+    $admin = New-LocalUser -Name 'RdE2eAdmin' -Password $adminPassword
+    Add-LocalGroupMember -SID 'S-1-5-32-544' -Member $admin
+    $env:RD_E2E_ADMIN = "$env:COMPUTERNAME\$($admin.Name)"
+
+    $setupArgs = "-NoProfile -File `"$CaseRoot\host.ps1`" -Phase Prepare -CaseRoot `"$CaseRoot`""
+    # Start-Process with credentials loads the test user's profile through CreateProcessWithLogonW.
+    $setup = Start-Process powershell.exe -ArgumentList $setupArgs -Credential $credential `
+        -LoadUserProfile -WorkingDirectory $CaseRoot -WindowStyle Hidden -PassThru
+    if (-not $setup.WaitForExit($WaitSeconds * 1000) -or $setup.ExitCode -ne 0) {
+        throw 'Could not initialize RustDesk as the standard test user'
+    }
+    Start-Process -FilePath $Exe -WorkingDirectory (Split-Path $Exe) -Credential $credential `
+        -LoadUserProfile -WindowStyle Hidden -PassThru
+}
+
+function Start-E2eHost {
+    $bundle = Join-Path $env:RUNNER_TEMP 'portable-app'
+    $source = (Get-Content -LiteralPath (Join-Path $bundle 'source-sha.txt') -Raw).Trim()
+    if ($source -ne $env:RD_E2E_SOURCE) { throw 'The downloaded RustDesk bundle has the wrong source commit' }
+    Write-Host "RustDesk source $source, Windows image $env:ImageOS $env:ImageVersion, case $env:RD_E2E_CASE"
+    $app = Join-Path $CaseRoot 'app'
+    New-Item -ItemType Directory -Path $app -Force | Out-Null
+    Copy-Item -Path "$bundle\*" -Destination $app -Recurse
+    Copy-Item -LiteralPath $PSCommandPath -Destination (Join-Path $CaseRoot 'host.ps1')
+    $env:RD_E2E_PASSWORD = 'Aa1!' + [guid]::NewGuid().ToString('N')
+    [IO.File]::WriteAllText((Join-Path $CaseRoot 'session-password.txt'), $env:RD_E2E_PASSWORD, $Utf8)
+    $exe = Join-Path $app 'rustdesk.exe'
+    if ($env:RD_E2E_CASE -eq 'standard') {
+        return Start-StandardHost -Exe $exe
+    }
+    Initialize-HostProfile
+    Start-Process -FilePath $exe -WorkingDirectory $app -WindowStyle Hidden -PassThru
+}
+
+function Invoke-SessionTest {
+    Wait-For 'RustDesk direct access to listen' {
+        [Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpListeners() |
+            Where-Object Port -eq $DirectPort
+    }
+    $markerArgs = "-NoProfile -File `"$CaseRoot\host.ps1`" -Phase Marker -CaseRoot `"$CaseRoot`""
+    $marker = Start-Process powershell.exe -ArgumentList $markerArgs -WindowStyle Hidden -PassThru
+    try {
+        Wait-For 'the desktop marker' { Test-Path -LiteralPath (Join-Path $CaseRoot 'marker-ready') }
+        python -u (Join-Path $PSScriptRoot 'controller.py')
+        if ($LASTEXITCODE -ne 0) { throw 'RustDesk session verification failed' }
+    } finally {
+        if (-not $marker.HasExited) { Stop-Process -Id $marker.Id }
+    }
+}
+
+switch ($Phase) {
+    'Prepare' { Initialize-HostProfile }
+    'Marker' { Show-TestMarker }
+    'CheckService' { Confirm-PortableService }
+    'WaitExit' {
+        Wait-For 'the portable service to close after disconnect' { -not (Get-PortableService) }
+        Write-Output 'PASS: Portable service exited after the standard-user session disconnected.'
+    }
+    'Run' {
+        $CaseRoot = Join-Path $env:ProgramData "rustdesk-e2e-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
+        $env:RD_E2E_CASE_ROOT = $CaseRoot
+        $hostProcess = Start-E2eHost
+        try {
+            Invoke-SessionTest
+        } finally {
+            if (-not $hostProcess.HasExited) { Stop-Process -Id $hostProcess.Id }
+        }
+    }
+}

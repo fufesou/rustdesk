@@ -1,28 +1,25 @@
-name: PR 116 Windows portable builds
+name: PR 116 Windows portable E2E
 
 on:
   push:
     branches: [e2e/pr116-windows-portable]
-    paths: [.github/workflows/pr116-windows-portable.yml]
+    paths: [.github/workflows/pr116-windows-portable.yml, e2e/pr116/**]
 
 permissions:
   actions: read
   contents: read
 
-env:
-  FLUTTER_VERSION: '3.24.5'
-  VCPKG_COMMIT_ID: 9e593bb18ea69cc5095e012465dcd675a822ed0d
-  VCPKG_DEFAULT_HOST_TRIPLET: x64-windows-static
-
 jobs:
   windows:
     if: github.repository == 'fufesou/rustdesk'
-    name: Windows x64 ${{ matrix.build }}
+    name: Windows x64 ${{ matrix.build }} / ${{ matrix.account }}
     runs-on: windows-2022
-    timeout-minutes: 100
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
+        build: [master, pr116]
+        account: [administrator, standard]
         include:
           - build: master
             source: 3f009d166548db8110cd890c8582ee4dc919b9b4
@@ -31,84 +28,49 @@ jobs:
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
         with:
-          ref: ${{ matrix.source }}
           persist-credentials: false
-          submodules: recursive
 
-      # The production diff leaves the Android, desktop, and native bridge APIs intact.
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
           github-token: ${{ github.token }}
-          run-id: 48286282066
-          name: bridge-artifact
-
-      - uses: KyleMayes/install-llvm-action@ebc0426251bc40c7cd31162802432c68818ab8f0
-        with:
-          version: '15.0.6'
-
-      - uses: subosito/flutter-action@2783a3f08e1baf891508463f8c6653c258246225
-        with:
-          channel: stable
-          flutter-version: ${{ env.FLUTTER_VERSION }}
-          architecture: x64
-
-      - name: Set up the RustDesk Flutter engine
-        run: |
-          flutter precache --windows
-          if ($LASTEXITCODE -ne 0) { throw 'Flutter precache failed' }
-          Invoke-WebRequest -Uri https://github.com/rustdesk/engine/releases/download/main/windows-x64-release.zip -OutFile windows-x64-release.zip
-          if ((Get-FileHash windows-x64-release.zip -Algorithm SHA256).Hash -ne 'ec8cabf36ee4ff24c8d98de25b00e70781eb03876265aee84d0fe554a110036e') {
-            throw 'Windows Flutter engine SHA-256 mismatch'
-          }
-          Expand-Archive -Path windows-x64-release.zip -DestinationPath windows-x64-release
-          Move-Item -Force windows-x64-release/* "C:/hostedtoolcache/windows/flutter/stable-$env:FLUTTER_VERSION-x64/bin/cache/artifacts/engine/windows-x64-release/"
-
-      - name: Apply the Flutter patch
-        shell: bash
-        run: git -C "$(dirname "$(dirname "$(which flutter)")")" apply "$PWD/.github/patches/flutter_3.24.4_dropdown_menu_enableFilter.diff"
-
-      - name: Get Flutter packages
-        working-directory: flutter
-        run: flutter pub get --enforce-lockfile
-
-      - uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9
-        with:
-          toolchain: '1.75'
-          targets: x86_64-pc-windows-msvc
-
-      - uses: lukka/run-vcpkg@b1a0dd252f06b9e25b3c022a9a03bd7a427fb6a2
-        with:
-          vcpkgDirectory: C:\vcpkg
-          vcpkgGitCommitId: ${{ env.VCPKG_COMMIT_ID }}
-
-      - uses: ./.github/actions/vcpkg-cache-restore
-        id: vcpkg-cache
-        with:
-          name: x86_64-pc-windows-msvc
-
-      - name: Install Windows dependencies
-        shell: bash
-        env:
-          VCPKG_BINARY_SOURCES: ${{ steps.vcpkg-cache.outputs.binary-sources }}
-        run: '"$VCPKG_ROOT/vcpkg" install --triplet "$VCPKG_DEFAULT_HOST_TRIPLET" --x-install-root="$VCPKG_ROOT/installed"'
-
-      - name: Build the portable Flutter bundle
-        env:
-          APP_SOURCE: ${{ matrix.source }}
-        run: |
-          $source = git rev-parse HEAD
-          if ($source -ne $env:APP_SOURCE) { throw 'Unexpected RustDesk source' }
-          python3 .\build.py --portable --flutter --skip-portable-pack --hwcodec --vram
-          if ($LASTEXITCODE -ne 0) { throw 'RustDesk build failed' }
-          $bundle = 'flutter/build/windows/x64/runner/Release'
-          Get-Item -LiteralPath "$bundle/rustdesk.exe" | Out-Null
-          Set-Content -LiteralPath "$bundle/source-sha.txt" -Value $source
-          Get-FileHash -Algorithm SHA256 -LiteralPath "$bundle/rustdesk.exe", "$bundle/librustdesk.dll" |
-            Select-Object Hash, Path | Format-List
-
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
-        with:
+          run-id: 48301164276
           name: portable-${{ matrix.build }}
-          path: flutter/build/windows/x64/runner/Release/
-          if-no-files-found: error
+          path: ${{ runner.temp }}/portable-app
+
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+
+      - name: Set up the loopback controller
+        run: |
+          $deps = Join-Path $env:RUNNER_TEMP 'pr116-python'
+          python -m pip install --only-binary=:all: --disable-pip-version-check --target $deps grpcio-tools==1.76.0 imageio-ffmpeg==0.6.0
+          if ($LASTEXITCODE -ne 0) { throw 'Failed to install the controller dependencies' }
+          $env:PYTHONPATH = $deps
+          python -m grpc_tools.protoc -Ilibs/base/protos "--python_out=$deps" libs/base/protos/message.proto
+          if ($LASTEXITCODE -ne 0) { throw 'Failed to generate the controller messages' }
+          "PYTHONPATH=$deps" | Add-Content -LiteralPath $env:GITHUB_ENV
+
+      - name: Exercise the portable desktop session
+        env:
+          RD_E2E_SOURCE: ${{ matrix.source }}
+          RD_E2E_BUILD: ${{ matrix.build }}
+          RD_E2E_CASE: ${{ matrix.account }}
+        run: |
+          $result = Join-Path $env:RUNNER_TEMP 'portable-result.txt'
+          powershell.exe -NoProfile -File .\e2e\pr116\host.ps1 *> $result
+          $testExit = $LASTEXITCODE
+          Get-Content -LiteralPath $result
+          Get-Content -LiteralPath $result | Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY
+          if ($testExit -ne 0) {
+            $context = (Get-Content -LiteralPath $result | Select-Object -Last 20) -join ' '
+            Write-Output "::error title=Portable session failed::$context"
+            exit $testExit
+          }
+
+      - if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: portable-result-${{ matrix.build }}-${{ matrix.account }}
+          path: ${{ runner.temp }}/portable-result.txt
           retention-days: 7
