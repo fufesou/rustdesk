@@ -86,3 +86,42 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
           overwrite: true
+
+  linux-desktops:
+    name: X11 and native Sway Wayland
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          path: harness
+          persist-credentials: false
+          sparse-checkout: e2e/pr17508
+      - name: Prepare separate desktop sessions from the verified build
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PACKAGE_RUN: ${{ inputs.package_run }}
+          SOURCE: ${{ inputs.source }}
+        run: |
+          set -euo pipefail
+          gh run download "$PACKAGE_RUN" -R "$GITHUB_REPOSITORY" -n clipboard-peers -D packages
+          (cd packages && sha256sum -c SHA256SUMS && jq -e --arg source "$SOURCE" '.source == $source' source.json)
+          echo "RustDesk source $SOURCE, package run $PACKAGE_RUN, runner $ImageOS $ImageVersion" >> "$GITHUB_STEP_SUMMARY"
+          deb=$(ls packages/*.deb)
+          sudo apt-get update -qq
+          sudo apt-get -y -qq satisfy "$(dpkg-deb -f "$deb" Depends)"
+          sudo apt-get install -y -qq sway wl-clipboard pipewire wireplumber xdg-desktop-portal-wlr \
+            gstreamer1.0-pipewire gstreamer1.0-plugins-base gstreamer1.0-plugins-good \
+            xvfb xauth xclip wmctrl openbox dbus-x11 python3-gi python3-xlib gir1.2-gtk-3.0 libegl1 libgl1-mesa-dri
+          sudo useradd -m -s /bin/bash rdclipboard
+          dpkg-deb -x "$deb" "$RUNNER_TEMP/desktop"
+      - name: Run authenticated clipboard cases in both roles
+        run: bash harness/e2e/pr17508/linux-displays.sh
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always()
+        with:
+          name: clipboard-assertions-linux-desktops
+          path: ${{ runner.temp }}/clipboard-results.json
+          if-no-files-found: ignore
+          retention-days: 7
+          overwrite: true

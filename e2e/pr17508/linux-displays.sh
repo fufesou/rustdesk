@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+set -euo pipefail
+script=$(realpath "$0")
+suite=$(dirname "$script")
+
+if [[ ${1:-} == wayland ]]; then
+  mkdir -m 700 -p "$XDG_RUNTIME_DIR" "$XDG_CONFIG_HOME/xdg-desktop-portal" "$XDG_CONFIG_HOME/xdg-desktop-portal-wlr"
+  printf '[preferred]\norg.freedesktop.impl.portal.ScreenCast=wlr\n' > "$XDG_CONFIG_HOME/xdg-desktop-portal/sway-portals.conf"
+  printf '[screencast]\nchooser_type=none\n' > "$XDG_CONFIG_HOME/xdg-desktop-portal-wlr/config"
+  printf 'xwayland disable\noutput * resolution 1280x800\n' > "$XDG_CONFIG_HOME/sway.conf"
+  WLR_BACKENDS=headless WLR_RENDERER=pixman WLR_LIBINPUT_NO_DEVICES=1 sway -c "$XDG_CONFIG_HOME/sway.conf" &
+  compositor=$!
+  trap 'kill "$compositor"' EXIT
+  for ((attempt=0; attempt<100; attempt++)); do
+    kill -0 "$compositor"
+    if [[ -S "$XDG_RUNTIME_DIR/wayland-1" ]] && compgen -G "$XDG_RUNTIME_DIR/sway-ipc.*.sock" > /dev/null; then
+      break
+    fi
+    sleep .1
+  done
+  export WAYLAND_DISPLAY=wayland-1
+  sockets=("$XDG_RUNTIME_DIR"/sway-ipc.*.sock)
+  export SWAYSOCK=${sockets[0]}
+  test -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY"
+  test -S "$SWAYSOCK"
+  dbus-update-activation-environment WAYLAND_DISPLAY SWAYSOCK XDG_CURRENT_DESKTOP XDG_RUNTIME_DIR XDG_CONFIG_HOME
+  pipewire &
+  wireplumber &
+  printf '%s\n%s\n' "$DBUS_SESSION_BUS_ADDRESS" "$SWAYSOCK" > "$HOME/session-ready"
+  wait "$compositor"
+  exit
+fi
+
+wayland_home=$(getent passwd rdclipboard | cut -d: -f6)
+export CLIPBOARD_WAYLAND_HOME="$wayland_home"
+export CLIPBOARD_X11_HOME="$RUNNER_TEMP/x11-home"
+export XDG_CONFIG_HOME="$CLIPBOARD_X11_HOME/.config" XDG_RUNTIME_DIR="$CLIPBOARD_X11_HOME/session"
+mkdir -m 700 -p "$XDG_CONFIG_HOME" "$XDG_RUNTIME_DIR"
+export XDG_SESSION_TYPE=x11 GDK_BACKEND=x11 RUSTDESK_FORCED_DISPLAY_SERVER=x11
+export NO_AT_BRIDGE=1 LIBGL_ALWAYS_SOFTWARE=1
+
+sudo -H -u rdclipboard -- env XDG_RUNTIME_DIR="$wayland_home/session" \
+  XDG_CONFIG_HOME="$wayland_home/.config" XDG_CURRENT_DESKTOP=sway XDG_SESSION_TYPE=wayland \
+  dbus-run-session -- bash "$script" wayland > "$RUNNER_TEMP/sway.log" 2>&1 &
+session=$!
+trap 'kill "$session"' EXIT
+cd "$suite"
+dbus-run-session -- xvfb-run -a -s '-screen 0 1280x800x24 -nolisten tcp' \
+  bash -c 'openbox >"$RUNNER_TEMP/linux-openbox.log" 2>&1 & exec /usr/bin/python3 -u linux-cases.py'

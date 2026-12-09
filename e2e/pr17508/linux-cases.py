@@ -1,0 +1,188 @@
+"""Exercise the packaged Linux peers in separate native X11 and Wayland sessions."""
+import json
+import os
+import subprocess
+from dataclasses import dataclass
+from pathlib import Path
+
+import desktop
+from common import PASSWORD, PORT, TEMP, cmd, host_configs, peer_name, peer_profile, record, summary, wait_for
+
+TARGET = f"127.0.0.1:{PORT}"
+WAYLAND_ACCOUNT = "rdclipboard"
+WINDOW_TIMEOUT = 65
+X11_READ = "from desktop import Gdk, Gtk; print(Gtk.Clipboard.get(Gdk.SELECTION_{}).wait_for_text() or '')"
+CLIPBOARD = "clipboard"
+PRIMARY = "primary"
+
+
+def tree_nodes(root):
+    yield root
+    for key in ("nodes", "floating_nodes"):
+        for child in root[key]:
+            yield from tree_nodes(child)
+
+
+@dataclass(frozen=True)
+class Peer:
+    name: str
+    home: Path
+    prefix: tuple = ()
+
+    def run(self, *args, data=None):
+        return cmd([*self.prefix, *args], data=data)
+
+    def write(self, path, content):
+        dest = self.home / ".config/rustdesk" / path
+        self.run("mkdir", "-p", dest.parent)
+        self.run("sh", "-c", "umask 077; cat > \"$1\"", "sh", dest, data=content)
+
+    def app(self, *args):
+        with (TEMP / f"{self.name}-{args[0][2:]}.log").open("a") as log:
+            return subprocess.Popen([*self.prefix, desktop.BINARY, *args], stdout=log, stderr=log)
+
+    def put(self, value, selection=CLIPBOARD):
+        if self.name == "Wayland":
+            args = ("wl-copy", "--primary") if selection == PRIMARY else ("wl-copy",)
+            self.run(*args, "--", value)
+        else:
+            self.run("xclip", "-selection", selection, "-in", data=value)
+        self.expect(value, selection)
+
+    def paste(self, selection):
+        if self.name == "X11":
+            return self.run("/usr/bin/python3", "-c", X11_READ.format(selection.upper()))
+        args = [*self.prefix, "wl-paste", "--no-newline", "--type", "text"]
+        if selection == PRIMARY:
+            args.append("--primary")
+        result = subprocess.run(args, capture_output=True, text=True, timeout=10)
+        if result.returncode == 0:
+            return result.stdout
+        if result.stderr.strip() == "No selection":
+            return ""
+        raise RuntimeError(f"Wayland native paste failed: {result.stderr.strip()}")
+
+    def expect(self, value, selection=CLIPBOARD):
+        wait_for(f"{self.name} {selection} failed to paste {value!r}", lambda: self.paste(selection) == value)
+
+    def clear(self):
+        if self.name == "Wayland":
+            self.run("wl-copy", "--clear")
+        else:
+            desktop.clear()
+        self.expect("")
+
+    def windows(self):
+        if self.name == "Wayland":
+            tree = json.loads(self.run("swaymsg", "-t", "get_tree", "-r"))
+            return [str(node["id"]) for node in tree_nodes(tree) if TARGET in (node["name"] or "")]
+        return [line.split()[0] for line in self.run("wmctrl", "-l").splitlines() if TARGET in line]
+
+    def close(self):
+        window, = self.windows()
+        if self.name == "Wayland":
+            self.run("swaymsg", f"[con_id={window}] kill")
+        else:
+            self.run("wmctrl", "-ic", window)
+        wait_for("Controller did not close the direct session", lambda: not desktop.established(PORT))
+
+
+def stop(process):
+    if process.poll() is None:
+        process.terminate()
+        process.wait(timeout=12)
+
+
+def wayland_peer():
+    home = Path(os.environ["CLIPBOARD_WAYLAND_HOME"])
+    command = ("sudo", "-H", "-u", WAYLAND_ACCOUNT, "--")
+    ready = home / "session-ready"
+    wait_for("Native Wayland session did not start",
+             lambda: subprocess.run([*command, "test", "-s", ready], check=False).returncode == 0)
+    bus, socket = cmd([*command, "cat", ready]).splitlines()
+    env = {
+        "XDG_CONFIG_HOME": str(home / ".config"),
+        "XDG_RUNTIME_DIR": str(home / "session"),
+        "XDG_CURRENT_DESKTOP": "sway",
+        "XDG_SESSION_TYPE": "wayland",
+        "RUSTDESK_FORCED_DISPLAY_SERVER": "wayland",
+        "GDK_BACKEND": "wayland",
+        "WAYLAND_DISPLAY": "wayland-1",
+        "SWAYSOCK": socket,
+        "DBUS_SESSION_BUS_ADDRESS": bus,
+        "LIBGL_ALWAYS_SOFTWARE": "1",
+    }
+    settings = tuple(f"{name}={value}" for name, value in env.items())
+    return Peer("Wayland", home, (*command, "env", "-u", "DISPLAY", *settings))
+
+
+def connect(controller, profile):
+    controller.write("peers/" + peer_name(TARGET), profile)
+    process = controller.app("--connect", TARGET, "--password", PASSWORD)
+    try:
+        wait_for(f"{controller.name} did not open an authenticated clipboard session",
+                 lambda: bool(controller.windows()) and desktop.established(PORT), WINDOW_TIMEOUT)
+    except BaseException:
+        stop(process)
+        raise
+    return process
+
+
+def live_clears(controller, host):
+    process = connect(controller, peer_profile(None, platform="Linux"))
+    try:
+        for source, target in ((controller, host), (host, controller)):
+            source.put("RD-QA-" + source.name)
+            target.expect("RD-QA-" + source.name)
+            source.clear()
+            target.expect("")
+            source.put("RD-QA-after-clear-" + source.name)
+            target.expect("RD-QA-after-clear-" + source.name)
+            record(f"{source.name} live clear and recopy reach {target.name} with {host.name} hosting")
+        controller.close()
+    finally:
+        stop(process)
+
+
+def cleanup(controller, host, enabled):
+    process = connect(controller, peer_profile(enabled, platform="Linux", sync=False))
+    try:
+        host.put("RD-QA-host-clipboard")
+        host.put("RD-QA-host-primary", PRIMARY)
+        controller.put("RD-QA-controller-clipboard")
+        host.expect("RD-QA-host-clipboard")
+        controller.close()
+        host.expect("" if enabled else "RD-QA-host-clipboard")
+        host.expect("" if enabled else "RD-QA-host-primary", PRIMARY)
+        controller.expect("RD-QA-controller-clipboard")
+        record(f"{host.name} host disconnect, cleanup {enabled}: verified CLIPBOARD, PRIMARY and controller copy")
+    finally:
+        stop(process)
+
+
+def pair(controller, host):
+    for name, content in host_configs().items():
+        host.write(name, content)
+    server = host.app("--server")
+    try:
+        wait_for(f"{host.name} did not start its direct listener", desktop.listening, WINDOW_TIMEOUT)
+        live_clears(controller, host)
+        cleanup(controller, host, False)
+        cleanup(controller, host, True)
+    finally:
+        stop(server)
+
+
+def run():
+    print(f"::add-mask::{PASSWORD}", flush=True)
+    try:
+        x11 = Peer("X11", Path(os.environ["CLIPBOARD_X11_HOME"]))
+        wayland = wayland_peer()
+        pair(wayland, x11)
+        pair(x11, wayland)
+    finally:
+        summary()
+
+
+if __name__ == "__main__":
+    run()
