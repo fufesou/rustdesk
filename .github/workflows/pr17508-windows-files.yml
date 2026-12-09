@@ -1,0 +1,122 @@
+name: PR 17508 Windows file clipboard
+
+on:
+  workflow_call:
+    inputs:
+      source:
+        type: string
+        required: true
+
+permissions:
+  actions: read
+  contents: read
+
+env:
+  GH_TOKEN: ${{ github.token }}
+  SOURCE: ${{ inputs.source }}
+
+jobs:
+  producer:
+    name: Verify the Windows build for file clipboard
+    runs-on: ubuntu-24.04
+    timeout-minutes: 100
+    outputs:
+      run: ${{ steps.windows.outputs.windows }}
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          persist-credentials: false
+          sparse-checkout: e2e/pr17508
+      - id: windows
+        run: python3 e2e/pr17508/inputs.py --desktop Windows
+
+  hosts:
+    name: Windows file clipboard ${{ matrix.host }}
+    needs: producer
+    runs-on: windows-2022
+    timeout-minutes: 20
+    env:
+      PAIR_NAME: windows-file-${{ matrix.host }}
+    strategy:
+      fail-fast: false
+      matrix:
+        host: [source, observer]
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          persist-credentials: false
+          sparse-checkout: e2e/pr17508
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: clipboard-windows-x86_64
+          path: ${{ runner.temp }}/native-clipboard-app
+          github-token: ${{ github.token }}
+          run-id: ${{ needs.producer.outputs.run }}
+      - name: Prepare the disposable Windows host
+        run: python e2e/pr17508/native-session.py prepare-host
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: clipboard-windows-file-${{ matrix.host }}-peer
+          path: ${{ runner.temp }}/native-session/peer.enc
+          if-no-files-found: error
+          retention-days: 1
+          overwrite: true
+      - name: Verify the host clipboard
+        run: python e2e/pr17508/native-session.py file-${{ matrix.host }}
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always()
+        with:
+          name: clipboard-assertions-windows-file-${{ matrix.host }}
+          path: ${{ runner.temp }}/clipboard-results.json
+          if-no-files-found: ignore
+          retention-days: 7
+          overwrite: true
+
+  controller:
+    name: Windows file clipboard controller
+    needs: producer
+    runs-on: windows-2022
+    timeout-minutes: 20
+    env:
+      PAIR_NAME: windows-file-source
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          persist-credentials: false
+          sparse-checkout: e2e/pr17508
+      - name: Create a key for the disposable controller
+        run: python e2e/pr17508/native-session.py key
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: clipboard-windows-file-source-key
+          path: ${{ runner.temp }}/native-session/public.pem
+          if-no-files-found: error
+          retention-days: 1
+          overwrite: true
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: clipboard-windows-file-observer-key
+          path: ${{ runner.temp }}/native-session/public.pem
+          if-no-files-found: error
+          retention-days: 1
+          overwrite: true
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: clipboard-windows-x86_64
+          path: ${{ runner.temp }}/native-clipboard-app
+          github-token: ${{ github.token }}
+          run-id: ${{ needs.producer.outputs.run }}
+      - name: Paste a remote file and verify teardown with the other connection active
+        shell: bash
+        run: |
+          set -eu
+          echo "RustDesk source $SOURCE, runner $ImageOS $ImageVersion, public RustDesk relay" >> "$GITHUB_STEP_SUMMARY"
+          python e2e/pr17508/native-session.py file-controller
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always()
+        with:
+          name: clipboard-windows-file-source-complete
+          path: ${{ runner.temp }}/clipboard-results.json
+          if-no-files-found: ignore
+          retention-days: 7
+          overwrite: true

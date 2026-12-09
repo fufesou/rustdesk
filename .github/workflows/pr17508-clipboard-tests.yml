@@ -167,6 +167,12 @@ jobs:
           retention-days: 7
           overwrite: true
 
+  windows-files:
+    name: Windows concurrent file clipboard
+    uses: ./.github/workflows/pr17508-windows-files.yml
+    with:
+      source: ${{ inputs.source }}
+
   native-producers:
     name: Verify desktop CI package sources
     runs-on: ubuntu-24.04
