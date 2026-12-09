@@ -5,6 +5,7 @@ import secrets
 import socket
 import struct
 import subprocess
+import sys
 import time
 
 from imageio_ffmpeg import get_ffmpeg_exe
@@ -18,6 +19,9 @@ IVF_HEADER_LENGTH = 32
 PIXEL_BYTES = 3
 MIN_BRIGHT_CHANNEL = 140
 MAX_DARK_CHANNEL = 85
+CENTER_CROP = "crop=2:2"
+CONSENT_SAMPLE = "scale=32:24:flags=area"
+MIN_BRIGHT_CONSENT_PIXELS = 8
 MOUSE_MOVE = 0
 LEFT_DOWN = 9
 LEFT_UP = 10
@@ -137,16 +141,30 @@ class Session:
 
     def expect_consent_frame(self, display):
         self.send(proto.Message(misc=proto.Misc(refresh_video=True)))
+        keyframes = 0
+        most_bright_pixels = 0
 
         def matches(message):
+            nonlocal keyframes, most_bright_pixels
             for frame in message.video_frame.vp8s.frames:
                 if frame.key:
-                    pixel = decode_center(frame.data, display)
-                    if min(pixel) > MIN_BRIGHT_CHANNEL:
+                    pixels = decode_frame(frame.data, display, CONSENT_SAMPLE)
+                    bright_pixels = sum(
+                        min(pixels[index:index + PIXEL_BYTES]) > MIN_BRIGHT_CHANNEL
+                        for index in range(0, len(pixels), PIXEL_BYTES)
+                    )
+                    keyframes += 1
+                    most_bright_pixels = max(most_bright_pixels, bright_pixels)
+                    if bright_pixels >= MIN_BRIGHT_CONSENT_PIXELS:
                         return True
             return False
 
-        self.wait_for("decoded Windows consent dialog", matches)
+        try:
+            self.wait_for("decoded Windows consent dialog", matches)
+        except TimeoutError as error:
+            raise RuntimeError(
+                f"{error}. Decoded keyframes: {keyframes}; brightest sample: {most_bright_pixels} pixels."
+            ) from error
 
     def expect_marker(self, display, changed):
         self.send(proto.Message(misc=proto.Misc(refresh_video=True)))
@@ -160,7 +178,7 @@ class Session:
             last_codec = message.video_frame.WhichOneof("union")
             for frame in message.video_frame.vp8s.frames:
                 if frame.key:
-                    last_pixel = decode_center(frame.data, display)
+                    last_pixel = decode_frame(frame.data, display, CENTER_CROP)[:PIXEL_BYTES]
                     return marker_matches(last_pixel, changed)
             return False
 
@@ -171,20 +189,20 @@ class Session:
             raise RuntimeError(f"{err}. Last video codec: {last_codec}, center RGB: {last_pixel}") from err
 
 
-def decode_center(payload, display):
+def decode_frame(payload, display, video_filter):
     header = struct.pack(
         "<4sHH4sHHIIII", b"DKIF", 0, IVF_HEADER_LENGTH, b"VP80",
         display.width, display.height, 30, 1, 1, 0,
     )
     ivf = header + struct.pack("<IQ", len(payload), 0) + payload
     decoded = subprocess.run(
-        [get_ffmpeg_exe(), "-v", "error", "-f", "ivf", "-i", "pipe:0", "-vf", "crop=2:2",
+        [get_ffmpeg_exe(), "-v", "error", "-f", "ivf", "-i", "pipe:0", "-vf", video_filter,
          "-frames:v", "1", "-pix_fmt", "rgb24", "-f", "rawvideo", "pipe:1"],
         input=ivf, capture_output=True, timeout=TIMEOUT, check=True,
     ).stdout
     if len(decoded) < PIXEL_BYTES:
         raise RuntimeError("FFmpeg returned no pixels for the desktop video keyframe")
-    return decoded[:PIXEL_BYTES]
+    return decoded
 
 
 def marker_matches(pixel, changed):
@@ -251,4 +269,8 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except Exception as error:
+        print(f"{type(error).__name__}: {error}", flush=True)
+        sys.exit(1)
