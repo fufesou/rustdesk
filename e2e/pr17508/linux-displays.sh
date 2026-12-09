@@ -61,7 +61,11 @@ export NO_AT_BRIDGE=1 LIBGL_ALWAYS_SOFTWARE=1
 
 sudo -u rdclipboard -- install -d -m 700 "$wayland_home/session"
 sudo install -m 700 -o rdclipboard "$script" "$wayland_home/wayland-session.sh"
-sudo -u rdclipboard -- test -x "$RUNNER_TEMP/desktop/usr/share/rustdesk/rustdesk"
+bundle=${CLIPBOARD_PEER_BUNDLE:-$RUNNER_TEMP}
+if ! sudo -u rdclipboard -- test -x "$bundle/desktop/usr/share/rustdesk/rustdesk"; then
+  echo 'The Wayland test user cannot execute the staged RustDesk binary.' >&2
+  exit 1
+fi
 sudo -H -u rdclipboard -- env XDG_RUNTIME_DIR="$wayland_home/session" \
   XDG_CONFIG_HOME="$wayland_home/.config" XDG_CURRENT_DESKTOP=sway XDG_SESSION_TYPE=wayland \
   CLIPBOARD_PORTAL_BACKEND="${CLIPBOARD_PORTAL_BACKEND:-}" \

@@ -13,7 +13,7 @@ from Xlib import X, display
 from common import DESKTOP_CONTROLLER_TARGET, FORWARD, PASSWORD, PORT, TEMP, cmd, host_configs, peer_name, wait_for
 
 CONFIG = Path(os.environ["XDG_CONFIG_HOME"]) / "rustdesk"
-BINARY = TEMP / "desktop/usr/share/rustdesk/rustdesk"
+BINARY = Path(os.environ.get("CLIPBOARD_PEER_BUNDLE", TEMP)) / "desktop/usr/share/rustdesk/rustdesk"
 SERVER_LOG = Path.home() / ".local/share/logs/RustDesk/server"
 OWNERS = []
 CLIENTS = []

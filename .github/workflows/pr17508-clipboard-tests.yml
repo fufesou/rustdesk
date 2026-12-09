@@ -124,7 +124,10 @@ jobs:
             gstreamer1.0-pipewire gstreamer1.0-plugins-base gstreamer1.0-plugins-good \
             xvfb xauth xclip wmctrl openbox dbus-x11 iproute2 python3-gi python3-xlib gir1.2-gtk-3.0 libegl1 libgl1-mesa-dri
           sudo useradd -m -s /bin/bash rdclipboard
-          dpkg-deb -x "$deb" "$RUNNER_TEMP/desktop"
+          bundle=$(mktemp -d /tmp/rd-clipboard-peers.XXXXXX)
+          chmod 0711 "$bundle"
+          dpkg-deb -x "$deb" "$bundle/desktop"
+          echo "CLIPBOARD_PEER_BUNDLE=$bundle" >> "$GITHUB_ENV"
       - name: Prepare the released host without disconnect cleanup support
         if: matrix.case == 'compatibility'
         env:
@@ -145,8 +148,8 @@ jobs:
           portal=xdg-desktop-portal-wlr_0.5.0-3_amd64.deb
           curl -fsSL "https://archive.ubuntu.com/ubuntu/pool/universe/x/xdg-desktop-portal-wlr/$portal" -o "$portal"
           echo "2665507d47454ceba7fbb8d7c2bb0f20f2ca7ccd079c02a3fd2675d36662dc00  $portal" | sha256sum -c
-          dpkg-deb -x "$portal" "$RUNNER_TEMP/sway-portal"
-          echo "CLIPBOARD_PORTAL_BACKEND=$RUNNER_TEMP/sway-portal/usr/libexec/xdg-desktop-portal-wlr" >> "$GITHUB_ENV"
+          dpkg-deb -x "$portal" "$CLIPBOARD_PEER_BUNDLE/sway-portal"
+          echo "CLIPBOARD_PORTAL_BACKEND=$CLIPBOARD_PEER_BUNDLE/sway-portal/usr/libexec/xdg-desktop-portal-wlr" >> "$GITHUB_ENV"
       - name: Run authenticated clipboard cases
         env:
           CLIPBOARD_LINUX_CASE: ${{ matrix.case }}
