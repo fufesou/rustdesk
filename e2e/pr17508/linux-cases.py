@@ -46,12 +46,18 @@ class Peer:
         with (TEMP / f"{self.name}-{args[0][2:]}.log").open("a") as log:
             return subprocess.Popen([*self.prefix, self.binary, *args], stdout=log, stderr=log)
 
+    def offer(self, *args, data=None):
+        # The selection owner inherits stdout and stderr after the copy command forks.
+        with (TEMP / f"{self.name}-clipboard.log").open("a") as log:
+            subprocess.run([*self.prefix, *args], input=data, text=True, stdout=log, stderr=log,
+                           check=True, timeout=10)
+
     def put(self, value, selection=CLIPBOARD):
         if self.name == "Wayland":
             args = ("wl-copy", "--primary") if selection == PRIMARY else ("wl-copy",)
-            self.run(*args, "--", value)
+            self.offer(*args, "--", value)
         else:
-            self.run("xclip", "-selection", selection, "-in", data=value)
+            self.offer("xclip", "-selection", selection, "-in", data=value)
         self.expect(value, selection)
 
     def paste(self, selection):
@@ -72,7 +78,7 @@ class Peer:
 
     def clear(self):
         if self.name == "Wayland":
-            self.run("wl-copy", "--clear")
+            self.offer("wl-copy", "--clear")
         else:
             desktop.clear()
         self.expect("")
