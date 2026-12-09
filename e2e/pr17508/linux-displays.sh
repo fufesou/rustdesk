@@ -29,7 +29,15 @@ if [[ ${1:-} == wayland ]]; then
   if [[ -n ${CLIPBOARD_PORTAL_BACKEND:-} ]]; then
     # Noble's portal requires DMA-BUF. The older backend captures the Pixman output through shared memory.
     "$CLIPBOARD_PORTAL_BACKEND" -l INFO &
-    gdbus wait --session --timeout 10 org.freedesktop.impl.portal.desktop.wlr
+    portal=$!
+    for ((attempt=0; attempt<100; attempt++)); do
+      kill -0 "$portal"
+      owner=$(dbus-send --session --print-reply --dest=org.freedesktop.DBus /org/freedesktop/DBus \
+        org.freedesktop.DBus.NameHasOwner string:org.freedesktop.impl.portal.desktop.wlr)
+      if [[ $owner == *'boolean true'* ]]; then break; fi
+      sleep .1
+    done
+    [[ $owner == *'boolean true'* ]]
   fi
   printf '%s\n%s\n' "$DBUS_SESSION_BUS_ADDRESS" "$SWAYSOCK" > "$HOME/session-ready"
   wait "$compositor"
