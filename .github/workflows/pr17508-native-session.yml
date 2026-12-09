@@ -1,0 +1,124 @@
+name: PR 17508 native clipboard session
+
+on:
+  workflow_call:
+    inputs:
+      pair:
+        type: string
+        required: true
+      host_runner:
+        type: string
+        required: true
+      host_build:
+        type: string
+        required: true
+      host_artifact:
+        type: string
+        required: true
+      controller_runner:
+        type: string
+        required: true
+      controller_build:
+        type: string
+        required: true
+      controller_artifact:
+        type: string
+        required: true
+      source:
+        type: string
+        required: true
+    secrets:
+      rendezvous:
+        required: true
+      server_key:
+        required: true
+
+permissions:
+  actions: read
+  contents: read
+
+env:
+  PAIR_NAME: ${{ inputs.pair }}
+  SOURCE: ${{ inputs.source }}
+  GH_TOKEN: ${{ github.token }}
+  CLIPBOARD_TEST_RENDEZVOUS: ${{ secrets.rendezvous }}
+  CLIPBOARD_TEST_SERVER_KEY: ${{ secrets.server_key }}
+
+jobs:
+  host:
+    name: Host on ${{ inputs.host_runner }}
+    runs-on: ${{ inputs.host_runner }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          persist-credentials: false
+          sparse-checkout: e2e/pr17508
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: ${{ inputs.host_artifact }}
+          path: ${{ runner.temp }}/native-clipboard-app
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.host_build }}
+      - name: Prepare an isolated test host and encrypt its credentials
+        shell: bash
+        run: |
+          set -eu
+          echo "RustDesk source $SOURCE, runner $ImageOS $ImageVersion" >> "$GITHUB_STEP_SUMMARY"
+          python e2e/pr17508/native-session.py prepare-host
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: clipboard-${{ inputs.pair }}-peer
+          path: ${{ runner.temp }}/native-session/peer.enc
+          if-no-files-found: error
+          retention-days: 1
+          overwrite: true
+      - name: Assert the native host clipboard through the session and disconnect
+        run: python e2e/pr17508/native-session.py host
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always()
+        with:
+          name: clipboard-assertions-${{ inputs.pair }}-host
+          path: ${{ runner.temp }}/clipboard-results.json
+          if-no-files-found: ignore
+          retention-days: 7
+          overwrite: true
+
+  controller:
+    name: Controller on ${{ inputs.controller_runner }}
+    runs-on: ${{ inputs.controller_runner }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          persist-credentials: false
+          sparse-checkout: e2e/pr17508
+      - name: Create a key for this disposable controller
+        run: python e2e/pr17508/native-session.py key
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: clipboard-${{ inputs.pair }}-key
+          path: ${{ runner.temp }}/native-session/public.pem
+          if-no-files-found: error
+          retention-days: 1
+          overwrite: true
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: ${{ inputs.controller_artifact }}
+          path: ${{ runner.temp }}/native-clipboard-app
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.controller_build }}
+      - name: Assert the native controller clipboard through the session and disconnect
+        shell: bash
+        run: |
+          set -eu
+          echo "RustDesk source $SOURCE, runner $ImageOS $ImageVersion" >> "$GITHUB_STEP_SUMMARY"
+          python e2e/pr17508/native-session.py controller
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always()
+        with:
+          name: clipboard-assertions-${{ inputs.pair }}-controller
+          path: ${{ runner.temp }}/clipboard-results.json
+          if-no-files-found: ignore
+          retention-days: 7
+          overwrite: true

@@ -9,6 +9,11 @@ on:
       source:
         type: string
         required: true
+    secrets:
+      rendezvous:
+        required: false
+      server_key:
+        required: false
 
 permissions:
   actions: read
@@ -194,3 +199,39 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
           overwrite: true
+
+  native-desktops:
+    name: ${{ matrix.pair }} authenticated clipboard session
+    if: vars.CLIPBOARD_NATIVE_SESSIONS == 'enabled'
+    needs: [native-producers, native-preflight]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - pair: windows-to-macos
+            host_runner: macos-26
+            host_build: macos
+            host_artifact: clipboard-macos-aarch64
+            controller_runner: windows-2022
+            controller_build: windows
+            controller_artifact: clipboard-windows-x86_64
+          - pair: macos-to-windows
+            host_runner: windows-2022
+            host_build: windows
+            host_artifact: clipboard-windows-x86_64
+            controller_runner: macos-26
+            controller_build: macos
+            controller_artifact: clipboard-macos-aarch64
+    uses: ./.github/workflows/pr17508-native-session.yml
+    with:
+      pair: ${{ matrix.pair }}
+      host_runner: ${{ matrix.host_runner }}
+      host_build: ${{ needs.native-producers.outputs[matrix.host_build] }}
+      host_artifact: ${{ matrix.host_artifact }}
+      controller_runner: ${{ matrix.controller_runner }}
+      controller_build: ${{ needs.native-producers.outputs[matrix.controller_build] }}
+      controller_artifact: ${{ matrix.controller_artifact }}
+      source: ${{ inputs.source }}
+    secrets:
+      rendezvous: ${{ secrets.rendezvous }}
+      server_key: ${{ secrets.server_key }}

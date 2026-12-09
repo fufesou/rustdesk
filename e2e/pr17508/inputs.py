@@ -26,6 +26,7 @@ WORKFLOWS = {
     ".github/workflows/flutter-build.yml",
     ".github/workflows/pr17508-clipboard.yml",
     ".github/workflows/pr17508-clipboard-tests.yml",
+    ".github/workflows/pr17508-native-session.yml",
 }
 
 
