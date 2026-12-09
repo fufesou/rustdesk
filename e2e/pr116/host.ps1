@@ -1,5 +1,5 @@
 param(
-    [ValidateSet('Run', 'Prepare', 'Marker', 'CheckService', 'WaitForDisconnect')]
+    [ValidateSet('Run', 'Stage', 'StartInSession', 'DriveSecondSession', 'Prepare', 'Marker', 'CheckService', 'WaitForDisconnect')]
     [string] $Phase = 'Run',
     [string] $CaseRoot
 )
@@ -112,6 +112,11 @@ function Confirm-PortableService {
     if ($owner.ReturnValue -ne 0 -or $owner.Sid -ne $SystemSid) {
         throw 'Portable service process did not run as SYSTEM'
     }
+    if ($env:RD_E2E_SUITE -eq 'second-session') {
+        $targetSession = [int](Get-Content -LiteralPath (Join-Path $CaseRoot 'interactive-session.txt') -Raw)
+        if ($service[0].SessionId -ne $targetSession) { throw 'The portable helper ran in the wrong Windows session' }
+        Write-Output 'PASS: The SYSTEM helper ran in the second interactive Windows session.'
+    }
     $logRoot = [IO.File]::ReadAllText((Join-Path $CaseRoot 'log-path.txt'))
     Wait-For 'the shared-memory capturer' {
         Get-ChildItem -LiteralPath $logRoot -Recurse -Filter '*.log' -File |
@@ -166,7 +171,7 @@ function Start-StandardHost([string] $Exe) {
         -RedirectStandardOutput $hostOutput -RedirectStandardError $hostErrors
 }
 
-function Start-E2eHost {
+function Initialize-E2eBundle {
     $bundle = Join-Path $env:RUNNER_TEMP 'portable-app'
     $source = (Get-Content -LiteralPath (Join-Path $bundle 'source-sha.txt') -Raw).Trim()
     if ($source -ne $env:RD_E2E_SOURCE) { throw 'The downloaded RustDesk bundle has the wrong source commit' }
@@ -178,12 +183,23 @@ function Start-E2eHost {
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'consent.ps1') -Destination $CaseRoot
     $env:RD_E2E_PASSWORD = 'Aa1!' + [guid]::NewGuid().ToString('N')
     [IO.File]::WriteAllText((Join-Path $CaseRoot 'session-password.txt'), $env:RD_E2E_PASSWORD, $Utf8)
-    $exe = Join-Path $app 'rustdesk.exe'
+    Join-Path $app 'rustdesk.exe'
+}
+
+function Start-E2eHost {
+    $exe = Initialize-E2eBundle
     if ($env:RD_E2E_CASE -eq 'standard') {
         return Start-StandardHost -Exe $exe
     }
     Initialize-HostProfile
-    Start-Process -FilePath $exe -WorkingDirectory $app -WindowStyle Hidden -PassThru
+    Start-Process -FilePath $exe -WorkingDirectory (Split-Path $exe) -WindowStyle Hidden -PassThru
+}
+
+function Invoke-LoopbackController {
+    Wait-For 'the desktop marker' { Test-Path -LiteralPath (Join-Path $CaseRoot 'marker-ready') }
+    Write-Host 'Starting the loopback controller.'
+    python -u (Join-Path $PSScriptRoot 'controller.py')
+    if ($LASTEXITCODE -ne 0) { throw 'RustDesk session verification failed' }
 }
 
 function Invoke-SessionTest {
@@ -199,13 +215,14 @@ function Invoke-SessionTest {
         Write-Output 'PASS: The RustDesk credential dialog elevated the standard-user session.'
         return
     }
+    if ($env:RD_E2E_SUITE -eq 'second-session') {
+        Invoke-LoopbackController
+        return
+    }
     $markerArgs = "-NoProfile -File `"$CaseRoot\host.ps1`" -Phase Marker -CaseRoot `"$CaseRoot`""
     $marker = Start-Process powershell.exe -ArgumentList $markerArgs -WindowStyle Hidden -PassThru
     try {
-        Wait-For 'the desktop marker' { Test-Path -LiteralPath (Join-Path $CaseRoot 'marker-ready') }
-        Write-Host 'Starting the loopback controller.'
-        python -u (Join-Path $PSScriptRoot 'controller.py')
-        if ($LASTEXITCODE -ne 0) { throw 'RustDesk session verification failed' }
+        Invoke-LoopbackController
     } finally {
         if (-not $marker.HasExited) { Stop-Process -Id $marker.Id }
     }
@@ -228,6 +245,16 @@ function Confirm-FinalMappingReleased {
 }
 
 switch ($Phase) {
+    'Stage' { Initialize-E2eBundle | Out-Null }
+    'StartInSession' {
+        Initialize-HostProfile
+        $exe = Join-Path $CaseRoot 'app\rustdesk.exe'
+        Start-Process -FilePath $exe -WorkingDirectory (Split-Path $exe) -WindowStyle Hidden
+        $sessionId = (Get-Process -Id $PID).SessionId
+        [IO.File]::WriteAllText((Join-Path $CaseRoot 'interactive-session.txt'), [string]$sessionId)
+        Show-TestMarker
+    }
+    'DriveSecondSession' { Invoke-SessionTest }
     'Prepare' { Initialize-HostProfile }
     'Marker' { Show-TestMarker }
     'CheckService' { Confirm-PortableService }

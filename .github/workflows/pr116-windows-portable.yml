@@ -37,6 +37,9 @@ jobs:
           - build: pr116
             account: credential-dialog
             source: 4cd9e7a3dc75e1c68d9e599760506a33d27ee9e4
+          - build: pr116
+            account: second-session
+            source: 4cd9e7a3dc75e1c68d9e599760506a33d27ee9e4
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
         with:
@@ -80,8 +83,9 @@ jobs:
           RD_E2E_SUITE: ${{ matrix.account }}
         run: |
           $result = Join-Path $env:RUNNER_TEMP 'portable-result.txt'
+          $entry = if ($env:RD_E2E_SUITE -eq 'second-session') { '.\e2e\pr116\rdp.ps1' } else { '.\e2e\pr116\host.ps1' }
           try {
-            & .\e2e\pr116\host.ps1 *>&1 | Tee-Object -FilePath $result
+            & $entry *>&1 | Tee-Object -FilePath $result
           } catch {
             $context = (Get-Content -LiteralPath $result | Select-Object -Last 20) -join ' '
             $location = $_.InvocationInfo.ScriptLineNumber
@@ -97,22 +101,3 @@ jobs:
           name: portable-result-${{ matrix.build }}-${{ matrix.account }}
           path: ${{ runner.temp }}/portable-result.txt
           retention-days: 7
-
-  second-session:
-    if: github.repository == 'fufesou/rustdesk'
-    name: Windows x64 second interactive session
-    runs-on: windows-2022
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
-        with:
-          persist-credentials: false
-      - name: Prove a second Windows logon session
-        shell: powershell
-        run: |
-          try {
-            & .\e2e\pr116\rdp.ps1
-          } catch {
-            Write-Output "::error title=Windows session setup failed::$_"
-            throw
-          }

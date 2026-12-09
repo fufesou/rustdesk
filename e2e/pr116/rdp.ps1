@@ -1,16 +1,11 @@
-param(
-    [ValidateSet('Probe', 'RecordSession')]
-    [string] $Phase = 'Probe',
-    [string] $CaseRoot
-)
-
 $ErrorActionPreference = 'Stop'
 $RemoteDesktopUsers = 'S-1-5-32-555'
+$Administrators = 'S-1-5-32-544'
 $SessionUser = 'RdE2eSession'
 $RdpConnectionWaitSeconds = 45
 $SessionFile = 'interactive-session.txt'
 
-function Start-SessionProbe {
+function Initialize-SecondSessionAccount {
     Write-Output '::notice title=Windows session setup::Creating the temporary logon account and task.'
     $password = 'Aa1!' + [Guid]::NewGuid().ToString('N')
     $securePassword = ConvertTo-SecureString $password -AsPlainText -Force
@@ -20,9 +15,8 @@ function Start-SessionProbe {
     icacls.exe $CaseRoot /grant "*$($user.SID):(OI)(CI)M" | Out-Null
     if ($LASTEXITCODE -ne 0) { throw 'Could not grant the test account access to the session fixture' }
 
-    $script = Join-Path $CaseRoot 'rdp.ps1'
-    Copy-Item -LiteralPath $PSCommandPath -Destination $script
-    $arguments = "-NoProfile -File `"$script`" -Phase RecordSession -CaseRoot `"$CaseRoot`""
+    $script = Join-Path $CaseRoot 'host.ps1'
+    $arguments = "-NoProfile -File `"$script`" -Phase StartInSession -CaseRoot `"$CaseRoot`""
     $action = New-ScheduledTaskAction -Execute powershell.exe -Argument $arguments
     $trigger = New-ScheduledTaskTrigger -AtLogOn -User $account
     $principal = New-ScheduledTaskPrincipal -UserId $account -LogonType Interactive
@@ -30,6 +24,12 @@ function Start-SessionProbe {
 
     cmdkey.exe "/generic:$CredentialTarget" "/user:$account" "/pass:$password" | Out-Null
     if ($LASTEXITCODE -ne 0) { throw 'Could not store the temporary Remote Desktop credential' }
+
+    $env:RD_E2E_ADMIN_PASSWORD = 'Aa1!' + [Guid]::NewGuid().ToString('N')
+    $adminPassword = ConvertTo-SecureString $env:RD_E2E_ADMIN_PASSWORD -AsPlainText -Force
+    $admin = New-LocalUser -Name 'RdE2eSessionAdmin' -Password $adminPassword
+    Add-LocalGroupMember -SID $Administrators -Member $admin
+    $env:RD_E2E_ADMIN = "$env:COMPUTERNAME\$($admin.Name)"
 }
 
 function Get-RdpClientState([Diagnostics.Process] $Client) {
@@ -70,7 +70,7 @@ function Wait-ForSecondSession([Diagnostics.Process] $Client) {
     throw "The Remote Desktop logon task did not report a session. Task result $($task.LastTaskResult). $clientState"
 }
 
-function Invoke-RdpProbe {
+function Invoke-SecondSessionTest {
     $name = $env:COMPUTERNAME
     $cert = Get-ChildItem -LiteralPath 'Cert:\LocalMachine\Remote Desktop' |
         Where-Object { $_.Subject -eq "CN=$name" -and $_.NotAfter -gt [DateTime]::Now } |
@@ -85,7 +85,7 @@ function Invoke-RdpProbe {
     try {
         Write-Output '::notice title=Windows session setup::Trusting the local listener certificate for this run.'
         if ($addedCertificate) { $store.Add($publicCertificate) }
-        Start-SessionProbe
+        Initialize-SecondSessionAccount
         $connection = Join-Path $CaseRoot 'loopback.rdp'
         @(
             "full address:s:$name"
@@ -101,6 +101,7 @@ function Invoke-RdpProbe {
         $client = Start-Process mstsc.exe -ArgumentList "`"$connection`"" -WindowStyle Normal -PassThru
         $secondarySession = Wait-ForSecondSession $client
         Write-Output 'PASS: A temporary account logged on to a distinct interactive Windows session.'
+        & (Join-Path $PSScriptRoot 'host.ps1') -Phase DriveSecondSession -CaseRoot $CaseRoot
     } finally {
         if ($null -ne $secondarySession) {
             logoff.exe $secondarySession
@@ -114,13 +115,10 @@ function Invoke-RdpProbe {
     }
 }
 
-if ($Phase -eq 'RecordSession') {
-    $sessionId = (Get-Process -Id $PID).SessionId
-    [IO.File]::WriteAllText((Join-Path $CaseRoot $SessionFile), [string]$sessionId)
-} else {
-    $CaseRoot = Join-Path $env:ProgramData "rustdesk-e2e-rdp-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
-    New-Item -ItemType Directory -Path $CaseRoot | Out-Null
-    $TaskName = "RustDeskE2eSession-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
-    $CredentialTarget = "TERMSRV/$env:COMPUTERNAME"
-    Invoke-RdpProbe
-}
+$CaseRoot = Join-Path $env:ProgramData "rustdesk-e2e-rdp-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
+$env:RD_E2E_CASE_ROOT = $CaseRoot
+New-Item -ItemType Directory -Path $CaseRoot | Out-Null
+& (Join-Path $PSScriptRoot 'host.ps1') -Phase Stage -CaseRoot $CaseRoot
+$TaskName = "RustDeskE2eSession-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
+$CredentialTarget = "TERMSRV/$env:COMPUTERNAME"
+Invoke-SecondSessionTest
