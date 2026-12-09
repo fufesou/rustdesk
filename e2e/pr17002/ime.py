@@ -228,32 +228,7 @@ def expect_text(expected, case):
         summary.write(f"- PASS {case}.\n")
 
 
-def exercise():
-    open_keyboard()
-    command("wmctrl", "-a", EDITOR)
-    screenshot("keyboard-open")
-    for letter in "desk":
-        key(letter)
-    expect_text("desk", "Native keyboard text reached the X11 editor")
-    key("Backspace")
-    expect_text("des", "Native Backspace deleted the last character")
-    key("Return")
-    expect_text("des\n", "Native Return inserted a line break")
-    shell("input", "keyevent", "KEYCODE_BACK")
-    wait_for("System Back did not dismiss Gboard", lambda: not keyboard_is_visible() and not remote_keybar_is_visible())
-    shell("input", "keyevent", "KEYCODE_A")
-    expect_text("des\na", "A physical key still reached the editor after dismissal")
-    if keyboard_is_visible():
-        raise AssertionError("A physical key reopened the dismissed Android IME")
-    open_keyboard()
-    for letter in "hell":
-        key(letter)
-    expect_text("des\nahell", "A single tap reopened Gboard and fresh input reached the editor")
-    choose_hello()
-    expect_text("des\nahello", "Selecting a native Gboard completion replaced its composing text")
-
-
-def run():
+def run(exercise):
     print(f"::add-mask::{PASSWORD}", flush=True)
     os.environ.update(
         XDG_CONFIG_HOME=str(TEMP / "ime-config"), XDG_RUNTIME_DIR=str(TEMP / "ime-runtime"),
@@ -285,14 +260,15 @@ def capture_results():
     (EVIDENCE / "android-ui.xml").write_text(ET.tostring(screen(), encoding="unicode").replace(PASSWORD, "<redacted>"))
 
 
-if __name__ == "__main__":
-    if sys.argv[1:] == ["editor"]:
-        editor()
-    else:
+def run_test(exercise):
+    try:
+        run(exercise)
+    finally:
         try:
-            run()
-        finally:
-            try:
-                capture_results()
-            except (ET.ParseError, OSError, RuntimeError, subprocess.SubprocessError) as error:
-                print(f"::warning::Could not collect the Android diagnostics: {error}", file=sys.stderr)
+            capture_results()
+        except (ET.ParseError, OSError, RuntimeError, subprocess.SubprocessError) as error:
+            print(f"::warning::Could not collect the Android diagnostics: {error}", file=sys.stderr)
+
+
+if __name__ == "__main__" and sys.argv[1:] == ["editor"]:
+    editor()
