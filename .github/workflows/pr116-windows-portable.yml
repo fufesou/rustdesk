@@ -90,6 +90,27 @@ jobs:
           path: ${{ runner.temp }}/portable-result.txt
           retention-days: 7
 
+  second-session:
+    if: >-
+      github.repository == 'fufesou/rustdesk' &&
+      !startsWith(github.event.head_commit.message, 'Record PR 116 Windows portable E2E evidence')
+    name: Windows x64 second interactive session
+    runs-on: windows-2022
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          persist-credentials: false
+      - name: Prove a second Windows logon session
+        shell: powershell
+        run: |
+          try {
+            & .\e2e\pr116\rdp.ps1
+          } catch {
+            Write-Output "::error title=Windows session setup failed::$_"
+            throw
+          }
+
   record-evidence:
     if: >-
       github.repository == 'fufesou/rustdesk' &&
