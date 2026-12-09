@@ -55,20 +55,21 @@ jobs:
           "PYTHONPATH=$deps" | Add-Content -LiteralPath $env:GITHUB_ENV
 
       - name: Exercise the portable desktop session
+        shell: powershell
         env:
           RD_E2E_SOURCE: ${{ matrix.source }}
           RD_E2E_BUILD: ${{ matrix.build }}
           RD_E2E_CASE: ${{ matrix.account }}
         run: |
           $result = Join-Path $env:RUNNER_TEMP 'portable-result.txt'
-          powershell.exe -NoProfile -File .\e2e\pr116\host.ps1 *> $result
-          $testExit = $LASTEXITCODE
-          Get-Content -LiteralPath $result
-          Get-Content -LiteralPath $result | Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY
-          if ($testExit -ne 0) {
+          try {
+            & .\e2e\pr116\host.ps1 *>&1 | Tee-Object -FilePath $result
+          } catch {
             $context = (Get-Content -LiteralPath $result | Select-Object -Last 20) -join ' '
-            Write-Output "::error title=Portable session failed::$context"
-            exit $testExit
+            Write-Output "::error title=Portable session failed::$context $_"
+            throw
+          } finally {
+            Get-Content -LiteralPath $result | Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY
           }
 
       - if: always()

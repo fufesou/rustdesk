@@ -95,6 +95,7 @@ function Confirm-PortableService {
 }
 
 function Start-StandardHost([string] $Exe) {
+    Write-Host 'Creating temporary Windows accounts.'
     $userPassword = ConvertTo-SecureString ('Aa1!' + [guid]::NewGuid().ToString('N')) -AsPlainText -Force
     $standardUser = New-LocalUser -Name 'RdE2eStd' -Password $userPassword
     $credential = [pscredential]::new("$env:COMPUTERNAME\$($standardUser.Name)", $userPassword)
@@ -110,6 +111,7 @@ function Start-StandardHost([string] $Exe) {
 
     $setupArgs = "-NoProfile -File `"$CaseRoot\host.ps1`" -Phase Prepare -CaseRoot `"$CaseRoot`""
     $setupErrors = Join-Path $CaseRoot 'setup-errors.txt'
+    Write-Host 'Preparing the standard user profile.'
     # Start-Process with credentials loads the test user's profile through CreateProcessWithLogonW.
     $setup = Start-Process powershell.exe -ArgumentList $setupArgs -Credential $credential `
         -LoadUserProfile -WorkingDirectory $CaseRoot -WindowStyle Hidden -PassThru `
@@ -122,8 +124,12 @@ function Start-StandardHost([string] $Exe) {
         $diagnostic = [string](Get-Content -LiteralPath $setupErrors -Raw)
         throw "Standard-user configuration did not complete. $diagnostic"
     }
+    Write-Host 'Launching the portable host as the standard user.'
+    $hostOutput = Join-Path $CaseRoot 'host-output.txt'
+    $hostErrors = Join-Path $CaseRoot 'host-errors.txt'
     Start-Process -FilePath $Exe -WorkingDirectory (Split-Path $Exe) -Credential $credential `
-        -LoadUserProfile -WindowStyle Hidden -PassThru
+        -LoadUserProfile -WindowStyle Hidden -PassThru `
+        -RedirectStandardOutput $hostOutput -RedirectStandardError $hostErrors
 }
 
 function Start-E2eHost {
@@ -146,6 +152,7 @@ function Start-E2eHost {
 }
 
 function Invoke-SessionTest {
+    Write-Host 'Waiting for direct access on the portable host.'
     Wait-For 'RustDesk direct access to listen' {
         [Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpListeners() |
             Where-Object Port -eq $DirectPort
@@ -154,6 +161,7 @@ function Invoke-SessionTest {
     $marker = Start-Process powershell.exe -ArgumentList $markerArgs -WindowStyle Hidden -PassThru
     try {
         Wait-For 'the desktop marker' { Test-Path -LiteralPath (Join-Path $CaseRoot 'marker-ready') }
+        Write-Host 'Starting the loopback controller.'
         python -u (Join-Path $PSScriptRoot 'controller.py')
         if ($LASTEXITCODE -ne 0) { throw 'RustDesk session verification failed' }
     } finally {
