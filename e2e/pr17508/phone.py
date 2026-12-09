@@ -39,7 +39,7 @@ def write_config(name, content):
     shell("chown", f"{uid}:{uid}", dest)
     shell("chmod", "600", dest)
     shell("restorecon", dest)
-    shell("unlink", CONFIG_TRANSFER)
+    shell("rm", CONFIG_TRANSFER)
     local.unlink()
 
 
