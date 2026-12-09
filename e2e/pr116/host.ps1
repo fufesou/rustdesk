@@ -12,7 +12,7 @@ $SystemSid = 'S-1-5-18'
 $ServiceFlag = '\s"?--run-as-system"?(?:\s|$)'
 $ConnectionManagerFlag = '\s"?--cm"?(?:\s|$)'
 $MappingArgument = '\s"?--portable-service-shmem-name=(?<name>[A-Za-z0-9_-]{1,64})"?(?:\s|$)'
-$CheckMappingLifecycle = $env:RD_E2E_BUILD -eq 'pr116' -and $env:RD_E2E_CASE -eq 'standard'
+$CheckMappingLifecycle = $env:RD_E2E_BUILD -eq 'pr116' -and $env:RD_E2E_SUITE -eq 'standard'
 $Utf8 = [Text.UTF8Encoding]::new($false)
 
 function Wait-For([string] $Description, [scriptblock] $Check) {

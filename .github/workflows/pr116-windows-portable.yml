@@ -30,6 +30,12 @@ jobs:
             source: 3f009d166548db8110cd890c8582ee4dc919b9b4
           - build: pr116
             source: 4cd9e7a3dc75e1c68d9e599760506a33d27ee9e4
+          - build: master
+            account: secure-desktop
+            source: 3f009d166548db8110cd890c8582ee4dc919b9b4
+          - build: pr116
+            account: secure-desktop
+            source: 4cd9e7a3dc75e1c68d9e599760506a33d27ee9e4
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
         with:
@@ -69,7 +75,8 @@ jobs:
         env:
           RD_E2E_SOURCE: ${{ matrix.source }}
           RD_E2E_BUILD: ${{ matrix.build }}
-          RD_E2E_CASE: ${{ matrix.account }}
+          RD_E2E_CASE: ${{ matrix.account == 'secure-desktop' && 'standard' || matrix.account }}
+          RD_E2E_SUITE: ${{ matrix.account }}
         run: |
           $result = Join-Path $env:RUNNER_TEMP 'portable-result.txt'
           try {

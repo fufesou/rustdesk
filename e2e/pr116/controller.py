@@ -227,11 +227,15 @@ def verify_secure_desktop(session, display):
     try:
         session.expect_consent_frame(display)
         host_check("Wait", "consent.ps1")
+        print("PASS: Decoded video of the active secure desktop.", flush=True)
+    except RuntimeError as error:
+        print(f"Secure-desktop video failed: {error}", flush=True)
+        raise
     finally:
         session.press_key(proto.Escape)
-    host_check("ConfirmCancellation", "consent.ps1")
-    session.expect_marker(display, changed=True)
-    print("PASS: Secure-desktop video, remote Escape and normal desktop recovery.", flush=True)
+        host_check("ConfirmCancellation", "consent.ps1")
+        session.expect_marker(display, changed=True)
+        print("PASS: Remote Escape dismissed the consent dialog and capture resumed.", flush=True)
 
 
 def run_session(reconnected):
@@ -254,7 +258,7 @@ def run_session(reconnected):
         session.press_marker_key(display)
         session.expect_marker(display, changed=True)
         print("PASS: Remote F8 reached the marker and changed the decoded desktop.", flush=True)
-        if os.environ["RD_E2E_BUILD"] == "pr116" and os.environ["RD_E2E_CASE"] == "standard":
+        if os.environ["RD_E2E_SUITE"] == "secure-desktop":
             verify_secure_desktop(session, display)
         session.disconnect()
 
@@ -262,6 +266,8 @@ def run_session(reconnected):
 def main():
     run_session(reconnected=False)
     host_check("WaitForDisconnect")
+    if os.environ["RD_E2E_SUITE"] == "secure-desktop":
+        return
     reconnects = STANDARD_RECONNECTS if os.environ["RD_E2E_CASE"] == "standard" else 1
     for _ in range(reconnects):
         run_session(reconnected=True)
