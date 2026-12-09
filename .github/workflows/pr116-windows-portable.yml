@@ -106,7 +106,7 @@ jobs:
           Get-FileHash -Algorithm SHA256 -LiteralPath "$bundle/rustdesk.exe", "$bundle/librustdesk.dll" |
             Select-Object Hash, Path | Format-List
 
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0e5
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
           name: portable-${{ matrix.build }}
           path: flutter/build/windows/x64/runner/Release/
