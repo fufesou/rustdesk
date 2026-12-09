@@ -17,7 +17,7 @@ BUFFER = EVIDENCE / "received.txt"
 EDITOR = "RustDesk IME E2E editor"
 APP = "com.carriez.flutter_hbb"
 GBOARD = "com.google.android.inputmethod.latin/com.android.inputmethod.latin.LatinIME"
-HOST = "10.0.2.2"
+HOST = "127.0.0.1"
 PORT = 21118
 WIDTH, HEIGHT = 720, 1280
 DENSITY = 240
@@ -147,6 +147,8 @@ def ready_to_connect():
 
 def connect():
     wait_for("RustDesk's Connection page did not open", ready_to_connect)
+    endpoint = f"tcp:{PORT}"
+    adb("reverse", endpoint, endpoint)
     uri = f"rustdesk://connection/new/{HOST}?password={PASSWORD}"
     shell("am", "start", "-W", "-a", "android.intent.action.VIEW", "-d", uri, "-n", f"{APP}/.MainActivity")
 
@@ -220,11 +222,12 @@ def choose_hello():
 
 
 def expect_text(expected, case):
+    accepted = (expected,) if isinstance(expected, str) else expected
     try:
-        wait_for(case, lambda: BUFFER.read_text() == expected)
+        wait_for(case, lambda: BUFFER.read_text() in accepted)
     except AssertionError as error:
         raise AssertionError(f"{case}: expected {expected!r}, got {BUFFER.read_text()!r}") from error
-    print(f"PASS {case}: {expected!r}", flush=True)
+    print(f"PASS {case}: {BUFFER.read_text()!r}", flush=True)
     with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
         summary.write(f"- PASS {case}.\n")
 

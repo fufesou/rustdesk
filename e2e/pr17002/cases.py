@@ -12,6 +12,7 @@ from ime import (
     open_keyboard,
     remote_keybar_is_visible,
     run_test,
+    screen,
     screenshot,
     shell,
     wait_for,
@@ -48,7 +49,9 @@ def native_keyboard():
         key(letter)
     expect_text("des\nahell", "A single tap reopened Gboard and fresh input reached the editor")
     choose_hello()
-    expect_text("des\nahello", "Selecting a native Gboard completion replaced its composing text")
+    screen()
+    # Gboard may append a space when it commits the candidate.
+    expect_text(("des\nahello", "des\nahello "), "Selecting a native Gboard completion replaced its composing text")
 
 
 def legacy_dismissal():
