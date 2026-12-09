@@ -5,6 +5,7 @@ import re
 import subprocess
 import sys
 import time
+import tomllib
 from pathlib import Path
 
 from common import PASSWORD, TEMP, host_configs, peer_name, peer_profile, record, summary, wait_for
@@ -34,14 +35,9 @@ def config_dir():
 
 
 def configure():
-    relay = os.environ["CLIPBOARD_TEST_RENDEZVOUS"]
-    key = os.environ["CLIPBOARD_TEST_SERVER_KEY"]
-    if not relay or not key:
-        raise RuntimeError("The Windows and macOS sessions require the private test server address and key")
     files = host_configs()
     options = files["RustDesk2.toml"].replace("direct-server = 'Y'", "direct-server = 'N'")
-    options = options.replace("custom-rendezvous-server = '127.0.0.1'", f"custom-rendezvous-server = {json.dumps(relay)}")
-    files["RustDesk2.toml"] = options + f"key = {json.dumps(key)}\n"
+    files["RustDesk2.toml"] = options.replace("custom-rendezvous-server = '127.0.0.1'\n", "")
     dest = config_dir()
     dest.mkdir(parents=True, exist_ok=True)
     for name, content in files.items():
@@ -74,7 +70,18 @@ def start_app(binary, *args):
 
 def identity(binary):
     result = command([binary, "--get-id"]).decode().strip()
-    return result if PEER_ID.fullmatch(result) else ""
+    if not PEER_ID.fullmatch(result):
+        raise RuntimeError("The registered test host did not return a valid ID")
+    return result
+
+
+def registered():
+    path = config_dir() / "RustDesk.toml"
+    try:
+        with path.open("rb") as file:
+            return tomllib.load(file).get("key_confirmed") is True
+    except (FileNotFoundError, tomllib.TOMLDecodeError):
+        return False
 
 
 def prepare_host():
@@ -83,7 +90,8 @@ def prepare_host():
     binary = app_binary()
     clipboard("clear")
     host = start_app(binary, "--server")
-    wait_for("The host did not start", lambda: host.poll() is None and bool(identity(binary)), SESSION_TIMEOUT)
+    wait_for("The test host did not register on the public rendezvous server",
+             lambda: host.poll() is None and registered(), SESSION_TIMEOUT)
     data = json.dumps({"id": identity(binary), "password": PASSWORD}).encode()
     command(["openssl", "pkeyutl", "-encrypt", "-pubin", "-inkey", FIXTURE / "public.pem", "-pkeyopt",
              "rsa_padding_mode:oaep", "-out", FIXTURE / "peer.enc"], data=data)
@@ -127,9 +135,9 @@ def close_controller(process):
         command(["powershell.exe", "-NoProfile", "-Command", "$ErrorActionPreference='Stop'; " + script])
     else:
         script = (f'tell application "System Events" to tell (first process whose unix id is {process.pid}) '
-                  'to click button 1 of window 1')
+                  'to click (first button of window 1 whose subrole is "AXCloseButton")')
         command(["osascript", "-e", script])
-    process.wait(timeout=SESSION_TIMEOUT)
+    wait_for("The native session window did not close", lambda: process.poll() is not None, SESSION_TIMEOUT)
 
 
 def controller_clipboard(process):
@@ -162,7 +170,7 @@ def run_controller():
     finally:
         if process.poll() is None:
             process.terminate()
-            process.wait(timeout=SESSION_TIMEOUT)
+            wait_for("The disposable controller process did not stop", lambda: process.poll() is not None)
 
 
 def check_session(action):

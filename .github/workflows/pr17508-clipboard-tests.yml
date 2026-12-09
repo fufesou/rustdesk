@@ -197,7 +197,6 @@ jobs:
 
   native-desktops:
     name: ${{ matrix.pair }} authenticated clipboard session
-    if: vars.CLIPBOARD_NATIVE_SESSIONS == 'enabled'
     needs: [native-producers, native-preflight]
     strategy:
       fail-fast: false
