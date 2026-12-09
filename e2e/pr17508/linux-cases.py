@@ -5,6 +5,7 @@ import subprocess
 import time
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
+from functools import partial
 from pathlib import Path
 
 import desktop
@@ -216,9 +217,12 @@ def run():
     try:
         x11 = Peer("X11", Path(os.environ["CLIPBOARD_X11_HOME"]))
         wayland = wayland_peer()
-        pair(wayland, x11)
-        pair(x11, wayland)
-        compatibility(wayland, x11)
+        cases = {
+            "wayland-to-x11": partial(pair, wayland, x11),
+            "x11-to-wayland": partial(pair, x11, wayland),
+            "compatibility": partial(compatibility, wayland, x11),
+        }
+        cases[os.environ["CLIPBOARD_LINUX_CASE"]]()
     finally:
         summary()
 
