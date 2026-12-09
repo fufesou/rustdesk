@@ -1,6 +1,7 @@
 """Exercise the packaged Linux peers in separate native X11 and Wayland sessions."""
 import json
 import os
+import signal
 import subprocess
 import time
 from contextlib import ExitStack, contextmanager
@@ -9,6 +10,7 @@ from functools import partial
 from pathlib import Path
 
 import desktop
+import linux_disconnect
 import linux_images
 from common import PASSWORD, PORT, TEMP, cmd, host_configs, peer_name, peer_profile, record, summary, wait_for
 
@@ -108,6 +110,14 @@ class Peer:
         else:
             self.run("wmctrl", "-ic", window)
         wait_for("Controller did not close the direct session", lambda: not connected(target))
+
+    def interrupt(self, process):
+        if not connected(TARGET):
+            raise AssertionError("The direct RustDesk connection closed before the interruption")
+        process.kill()
+        if process.wait(timeout=12) != -signal.SIGKILL:
+            raise AssertionError("The controller did not exit through the forced interruption")
+        wait_for("The forced controller exit did not tear down the TCP connection", lambda: not connected(TARGET))
 
 
 def stop(process):
@@ -230,6 +240,12 @@ def images(controller, host):
             stop(process)
 
 
+def interrupted_wayland(controller, host):
+    with hosting(host):
+        profile = peer_profile(True, platform="Linux")
+        linux_disconnect.interrupt_and_reconnect(controller, host, partial(connect, controller, profile))
+
+
 def concurrent_sessions(controller, host):
     options = host_configs()["RustDesk_local.toml"]
     controller.write("RustDesk_local.toml", options + "enable-open-new-connections-in-tabs = 'N'\n")
@@ -270,6 +286,7 @@ def run():
             "wayland-to-x11": partial(pair, wayland, x11),
             "x11-to-wayland": partial(pair, x11, wayland),
             "image-clipboard": partial(images, x11, wayland),
+            "interrupted-wayland": partial(interrupted_wayland, x11, wayland),
             "compatibility": partial(compatibility, wayland, x11),
         }
         cases[os.environ["CLIPBOARD_LINUX_CASE"]]()

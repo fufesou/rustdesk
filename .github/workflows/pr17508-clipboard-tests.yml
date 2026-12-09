@@ -103,6 +103,9 @@ jobs:
           - role: X11 and Wayland image clipboard
             case: image-clipboard
             wayland_host: true
+          - role: Wayland clipboard after interrupted connection
+            case: interrupted-wayland
+            wayland_host: true
           - role: X11 host permission and legacy compatibility
             case: compatibility
     steps:
