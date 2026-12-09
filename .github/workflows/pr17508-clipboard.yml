@@ -94,3 +94,6 @@ jobs:
     with:
       package_run: ${{ github.run_id }}
       source: ${{ needs.packages.outputs.source }}
+    secrets:
+      rendezvous: ${{ secrets.CLIPBOARD_TEST_RENDEZVOUS }}
+      server_key: ${{ secrets.CLIPBOARD_TEST_SERVER_KEY }}

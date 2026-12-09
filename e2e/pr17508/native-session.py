@@ -36,6 +36,8 @@ def config_dir():
 def configure():
     relay = os.environ["CLIPBOARD_TEST_RENDEZVOUS"]
     key = os.environ["CLIPBOARD_TEST_SERVER_KEY"]
+    if not relay or not key:
+        raise RuntimeError("The Windows and macOS sessions require the private test server address and key")
     files = host_configs()
     options = files["RustDesk2.toml"].replace("direct-server = 'Y'", "direct-server = 'N'")
     options = options.replace("custom-rendezvous-server = '127.0.0.1'", f"custom-rendezvous-server = {json.dumps(relay)}")
@@ -148,8 +150,8 @@ def controller_clipboard(process):
 
 
 def run_controller():
-    peer = host_connection()
     configure()
+    peer = host_connection()
     path = config_dir() / "peers" / peer_name(peer["id"])
     path.parent.mkdir(exist_ok=True)
     path.write_text(peer_profile(True, platform=REMOTE_PLATFORM), encoding="utf-8")
