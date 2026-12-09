@@ -142,7 +142,7 @@ def screen():
 
 def ready_to_connect():
     return any(
-        "Connection" in (node.get("text"), node.get("content-desc"))
+        "Connection" in (node.get("text", "") + "\n" + node.get("content-desc", "")).splitlines()
         for node in screen().iter("node")
         if node.get("package") == APP
     )
@@ -170,7 +170,7 @@ def toolbar():
         if node.get("package") != APP or node.get("class") != "android.widget.Button":
             continue
         x, y, right, bottom = map(int, re.findall(r"\d+", node.get("bounds", "")))
-        if y > TOOLBAR_START and right > x and bottom > y:
+        if y > TOOLBAR_START and right > x and bottom > y and "\nTab " not in node.get("content-desc", ""):
             buttons.append(((x + right) // 2, (y + bottom) // 2))
     buttons = sorted(set(buttons))
     return buttons if len(buttons) > KEYBOARD_BUTTON else None

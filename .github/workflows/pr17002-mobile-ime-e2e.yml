@@ -82,7 +82,8 @@ jobs:
           [[ ${#deb[@]} == 1 && -f "${deb[0]}" ]]
           sudo apt-get update -qq
           sudo apt-get -y -qq satisfy "$(dpkg-deb -f "${deb[0]}" Depends)"
-          sudo apt-get install -y -qq xvfb xauth wmctrl openbox dbus-x11 python3-gi gir1.2-gtk-3.0 libegl1 libgl1-mesa-dri python3-pil tesseract-ocr-eng
+          sudo apt-get install -y -qq xvfb xauth wmctrl openbox dbus-x11 python3-gi gir1.2-gtk-3.0 \
+            libayatana-appindicator3-1 libegl1 libgl1-mesa-dri python3-pil tesseract-ocr
           dpkg-deb -x "${deb[0]}" "$RUNNER_TEMP/desktop"
       - name: Enable emulator acceleration
         run: |
