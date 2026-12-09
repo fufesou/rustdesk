@@ -138,6 +138,24 @@ def desktop_outputs():
         print(json.dumps(manifest), flush=True)
 
 
+def reusable_packages():
+    head = os.environ["SOURCE"]
+    items = api("actions/artifacts?name=clipboard-peers&per_page=100")["artifacts"]
+    for item in items:
+        producer = item["workflow_run"]
+        if item["expired"] or producer["head_sha"] != head or producer["head_branch"] != SOURCE_BRANCH:
+            continue
+        run = api(f"actions/runs/{producer['id']}")
+        if (run["head_repository"]["full_name"] == REPO and run["event"] == "pull_request"
+                and run["path"] == ".github/workflows/pr17508-clipboard.yml"
+                and any(pr["base"]["ref"] == TRACKING_BASE for pr in run["pull_requests"])):
+            with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+                out.write(f"run={run['id']}\n")
+            print(f"Using the existing package run {run['id']} for {head}", flush=True)
+            return
+    print(f"No matching package artifact for {head}. Packaging the selected revision.", flush=True)
+
+
 def main():
     head, tree = subprocess.check_output(
         ["git", "-C", "app", "show", "-s", "--format=%H %T", "HEAD"], text=True).split()
@@ -155,5 +173,7 @@ def main():
 if __name__ == "__main__":
     if sys.argv[1:] == ["--desktop"]:
         desktop_outputs()
+    elif sys.argv[1:] == ["--reuse-packages"]:
+        reusable_packages()
     else:
         main()

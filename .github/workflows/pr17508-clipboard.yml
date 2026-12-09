@@ -19,6 +19,7 @@ jobs:
     timeout-minutes: 120
     outputs:
       source: ${{ steps.source.outputs.sha }}
+      run: ${{ steps.previous.outputs.run || github.run_id }}
     steps:
       - name: Select the PR revision
         id: source
@@ -38,26 +39,37 @@ jobs:
           path: harness
           persist-credentials: false
           sparse-checkout: e2e/pr17508
+      - name: Look for an existing package of the same app commit
+        id: previous
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE: ${{ steps.source.outputs.sha }}
+        run: python3 harness/e2e/pr17508/inputs.py --reuse-packages
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        if: steps.previous.outputs.run == ''
         with:
           ref: ${{ steps.source.outputs.sha }}
           path: app
           persist-credentials: false
           submodules: recursive
       - name: Fetch matching native packages and generated bridge
+        if: steps.previous.outputs.run == ''
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 harness/e2e/pr17508/inputs.py
       - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2
+        if: steps.previous.outputs.run == ''
         with:
           flutter-version: '3.24.5'
           channel: stable
       - uses: nttld/setup-ndk@ed92fe6cadad69be94a966a7ee3271275e62f779
+        if: steps.previous.outputs.run == ''
         id: ndk
         with:
           ndk-version: r28c
           add-to-path: false
       - name: Package the x86_64 APK from the selected source
+        if: steps.previous.outputs.run == ''
         env:
           NDK: ${{ steps.ndk.outputs.ndk-path }}
         run: |
@@ -82,6 +94,7 @@ jobs:
           cd "$GITHUB_WORKSPACE/packages"
           sha256sum rustdesk.apk *.deb > SHA256SUMS
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: steps.previous.outputs.run == ''
         with:
           name: clipboard-peers
           path: packages/
@@ -92,5 +105,5 @@ jobs:
     needs: packages
     uses: ./.github/workflows/pr17508-clipboard-tests.yml
     with:
-      package_run: ${{ github.run_id }}
+      package_run: ${{ needs.packages.outputs.run }}
       source: ${{ needs.packages.outputs.source }}

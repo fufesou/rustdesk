@@ -25,8 +25,15 @@ if [[ ${1:-} == wayland ]]; then
   test -S "$SWAYSOCK"
   dbus-update-activation-environment WAYLAND_DISPLAY SWAYSOCK XDG_CURRENT_DESKTOP XDG_RUNTIME_DIR XDG_CONFIG_HOME
   pipewire &
+  pipewire_pid=$!
   wireplumber &
   if [[ -n ${CLIPBOARD_PORTAL_BACKEND:-} ]]; then
+    for ((attempt=0; attempt<100; attempt++)); do
+      kill -0 "$pipewire_pid"
+      if [[ -S "$XDG_RUNTIME_DIR/pipewire-0" ]]; then break; fi
+      sleep .1
+    done
+    test -S "$XDG_RUNTIME_DIR/pipewire-0"
     # Noble's portal requires DMA-BUF. The older backend captures the Pixman output through shared memory.
     "$CLIPBOARD_PORTAL_BACKEND" -l INFO &
     portal=$!
