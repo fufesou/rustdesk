@@ -128,6 +128,8 @@ public final class Probe extends Activity {
             result.put("count", data == null ? 0 : data.getItemCount());
             result.put("matches", pasted.toString().equals(marker));
             result.put("empty", pasted.length() == 0);
+            result.put("htmlMatches", data != null && data.getItemCount() > 0
+                    && ("<b>" + marker + "</b>").equals(data.getItemAt(0).getHtmlText()));
             try (FileOutputStream out = openFileOutput("result", MODE_PRIVATE)) {
                 out.write(result.toString().getBytes(StandardCharsets.UTF_8));
             }

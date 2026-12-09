@@ -1,12 +1,21 @@
 """Exercise clipboard state across real, authenticated RustDesk connections."""
+import json
 import os
+import select
+import subprocess
+import sys
 import time
+from contextlib import ExitStack, contextmanager
+from pathlib import Path
 
 import desktop
 import phone
 from common import FORWARD, PASSWORD, PORT, cmd, peer_profile, record, summary, wait_for
 
 NATIVE_CLEAR_API = 28
+FORMAT_PROBE = Path(__file__).with_name("x11-formats.py")
+FORMAT_RETENTION_SECONDS = 3
+FORMAT_OWNER_TIMEOUT = 8
 
 
 def phone_text(value):
@@ -18,6 +27,43 @@ def phone_empty():
     sdk = int(phone.shell("getprop", "ro.build.version.sdk"))
     expected_count = 0 if sdk >= NATIVE_CLEAR_API else 1
     return result["empty"] and result["count"] == expected_count
+
+
+@contextmanager
+def x_clipboard_formats(formats):
+    with subprocess.Popen([sys.executable, FORMAT_PROBE, json.dumps(formats)], stdout=subprocess.PIPE,
+                          text=True) as owner:
+        try:
+            if not select.select([owner.stdout], [], [], FORMAT_OWNER_TIMEOUT)[0] or owner.stdout.readline().strip() != "READY":
+                raise AssertionError("Native X11 clipboard format owner did not start")
+            yield
+        finally:
+            if owner.poll() is None:
+                owner.terminate()
+
+
+def retained_android_text(value):
+    deadline = time.monotonic() + FORMAT_RETENTION_SECONDS
+    while time.monotonic() < deadline:
+        if not phone_text(value):
+            raise AssertionError("Unsupported format replaced the Android clipboard")
+
+
+def android_formats():
+    marker = "RD-QA-KEEP-ON-RICH-OFFER"
+    desktop.put(marker)
+    phone_equals(marker)
+    with ExitStack() as selections:
+        selections.enter_context(x_clipboard_formats({"application/x-rustdesk-qa": "unsupported"}))
+        retained_android_text(marker)
+        record("Unsupported-only X11 clipboard offer preserves Android text")
+        selections.enter_context(x_clipboard_formats({"UTF8_STRING": "", "text/rtf": r"{\rtf1 QA}"}))
+        retained_android_text(marker)
+        record("Empty text accompanying RTF preserves Android text")
+        selections.enter_context(x_clipboard_formats({"UTF8_STRING": "", "text/html": "<b>RD-QA-HTML</b>"}))
+        wait_for("Android did not receive HTML accompanying empty plain text",
+                 lambda: phone.probe("read", "RD-QA-HTML")["htmlMatches"])
+        record("Android receives HTML accompanying empty plain text")
 
 
 def x_equals(value):
@@ -111,6 +157,8 @@ def live_linux_controller():
     desktop.put("RD-QA-HOST-RECOVERY")
     phone_equals("RD-QA-HOST-RECOVERY")
     record("Android host receives another copy after the clear")
+    if int(phone.shell("getprop", "ro.build.version.sdk")) >= NATIVE_CLEAR_API:
+        android_formats()
     desktop.disconnect()
 
 
