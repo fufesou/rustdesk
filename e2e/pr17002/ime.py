@@ -178,10 +178,19 @@ def keyboard_is_visible():
     return match[1] == "true"
 
 
+def remote_keybar_is_visible():
+    return any(
+        (node.get("text") or node.get("content-desc", "")).strip() == "Ctrl"
+        for node in screen().iter("node")
+        if node.get("package") == APP
+    )
+
+
 def open_keyboard():
     buttons = wait_for("The remote toolbar did not expose its buttons", toolbar, CONNECTION_WAIT_SECONDS)
     tap(*buttons[KEYBOARD_BUTTON])
     wait_for("A single tap on RustDesk's keyboard button did not show Gboard", keyboard_is_visible)
+    wait_for("RustDesk did not finish showing the remote keyboard tools", remote_keybar_is_visible)
 
 
 def keyboard_bounds():
@@ -231,7 +240,7 @@ def exercise():
     key("Return")
     expect_text("des\n", "Native Return inserted a line break")
     shell("input", "keyevent", "KEYCODE_BACK")
-    wait_for("System Back did not dismiss Gboard", lambda: not keyboard_is_visible())
+    wait_for("System Back did not dismiss Gboard", lambda: not keyboard_is_visible() and not remote_keybar_is_visible())
     shell("input", "keyevent", "KEYCODE_A")
     expect_text("des\na", "A physical key still reached the editor after dismissal")
     if keyboard_is_visible():
