@@ -75,6 +75,10 @@ jobs:
                   }
               }
           }
+          gradle.settingsEvaluated { settings ->
+              configureCentral(settings.dependencyResolutionManagement.repositories)
+              configureCentral(settings.pluginManagement.repositories)
+          }
           gradle.beforeProject { project ->
               configureCentral(project.repositories)
               configureCentral(project.buildscript.repositories)
