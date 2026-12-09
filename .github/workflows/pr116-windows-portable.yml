@@ -9,9 +9,22 @@ permissions:
   actions: read
   contents: read
 
+env:
+  BUILD_RUN: '48301164276'
+
 jobs:
-  windows:
+  packages:
     if: github.repository == 'fufesou/rustdesk'
+    name: Wait for the Windows bundles
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run watch "$BUILD_RUN" --repo "$GITHUB_REPOSITORY" --interval 60 --compact --exit-status
+
+  windows:
+    needs: packages
     name: Windows x64 ${{ matrix.build }} / ${{ matrix.account }}
     runs-on: windows-2022
     timeout-minutes: 15
@@ -33,7 +46,7 @@ jobs:
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
           github-token: ${{ github.token }}
-          run-id: 48301164276
+          run-id: ${{ env.BUILD_RUN }}
           name: portable-${{ matrix.build }}
           path: ${{ runner.temp }}/portable-app
 
