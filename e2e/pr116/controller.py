@@ -22,6 +22,7 @@ MOUSE_MOVE = 0
 LEFT_DOWN = 9
 LEFT_UP = 10
 DISCONNECT_READ_SIZE = 8192
+STANDARD_RECONNECTS = 2
 
 
 class Session:
@@ -212,8 +213,10 @@ def run_session(reconnected):
 def main():
     run_session(reconnected=False)
     host_check("WaitForDisconnect")
-    run_session(reconnected=True)
-    host_check("WaitForDisconnect")
+    reconnects = STANDARD_RECONNECTS if os.environ["RD_E2E_CASE"] == "standard" else 1
+    for _ in range(reconnects):
+        run_session(reconnected=True)
+        host_check("WaitForDisconnect")
 
 
 if __name__ == "__main__":

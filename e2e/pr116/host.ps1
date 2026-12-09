@@ -11,6 +11,8 @@ $DirectPort = 21118
 $SystemSid = 'S-1-5-18'
 $ServiceFlag = '\s"?--run-as-system"?(?:\s|$)'
 $ConnectionManagerFlag = '\s"?--cm"?(?:\s|$)'
+$MappingArgument = '\s"?--portable-service-shmem-name=(?<name>[A-Za-z0-9_-]{1,64})"?(?:\s|$)'
+$CheckMappingLifecycle = $env:RD_E2E_BUILD -eq 'pr116' -and $env:RD_E2E_CASE -eq 'standard'
 $Utf8 = [Text.UTF8Encoding]::new($false)
 
 function Wait-For([string] $Description, [scriptblock] $Check) {
@@ -74,6 +76,30 @@ function Get-StagedProcess([string] $Flag) {
         Where-Object { $_.ExecutablePath -eq $exe -and $_.CommandLine -match $Flag }
 }
 
+function Test-PortableMapping([string] $MappingName) {
+    try {
+        $mapping = [IO.MemoryMappedFiles.MemoryMappedFile]::OpenExisting(
+            $MappingName, [IO.MemoryMappedFiles.MemoryMappedFileRights]::Read)
+        $mapping.Dispose()
+        return $true
+    } catch [IO.FileNotFoundException] {
+        return $false
+    }
+}
+
+function Confirm-NewPortableMapping([string] $CommandLine) {
+    $argument = [regex]::Match($CommandLine, $MappingArgument)
+    if (-not $argument.Success) { throw 'The staged helper has no valid mapping name' }
+    $mappingName = 'Local\RustDesk.' + $argument.Groups['name'].Value
+    $historyPath = Join-Path $CaseRoot 'mapping-history.txt'
+    if ((Test-Path -LiteralPath $historyPath) -and ((Get-Content -LiteralPath $historyPath) -contains $mappingName)) {
+        throw 'The portable helper reused a mapping name from this test'
+    }
+    if (-not (Test-PortableMapping $mappingName)) { throw 'The active helper mapping was unavailable' }
+    Add-Content -LiteralPath $historyPath -Value $mappingName
+    Write-Output 'PASS: The portable helper opened a new session-local mapping.'
+}
+
 function Confirm-PortableService {
     $service = @(Get-StagedProcess $ServiceFlag)
     if ($service.Count -ne 1) { throw "Expected one portable service process, saw $($service.Count)" }
@@ -91,6 +117,7 @@ function Confirm-PortableService {
     if ($hasLegacyDirectory -ne ($env:RD_E2E_BUILD -eq 'master')) {
         throw "Unexpected legacy shared-memory handoff directory presence: $hasLegacyDirectory"
     }
+    if ($CheckMappingLifecycle) { Confirm-NewPortableMapping $service[0].CommandLine }
     Write-Output "PASS: SYSTEM portable service with shared-memory capture. Legacy handoff directory present: $hasLegacyDirectory."
 }
 
@@ -189,6 +216,11 @@ switch ($Phase) {
         if ($env:RD_E2E_CASE -eq 'standard') {
             Wait-For 'the portable service to close after disconnect' { -not (Get-StagedProcess $ServiceFlag) }
             Write-Output 'PASS: Portable service exited after the standard-user session disconnected.'
+        }
+        if ($CheckMappingLifecycle) {
+            $lastMapping = Get-Content -LiteralPath (Join-Path $CaseRoot 'mapping-history.txt') -Tail 1
+            Wait-For 'the previous portable mapping to be released' { -not (Test-PortableMapping $lastMapping) }
+            Write-Output 'PASS: The previous session-local mapping was released.'
         }
     }
     'Run' {

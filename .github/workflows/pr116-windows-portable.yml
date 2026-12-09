@@ -56,6 +56,14 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Failed to generate the controller messages' }
           "PYTHONPATH=$deps" | Add-Content -LiteralPath $env:GITHUB_ENV
 
+      - name: Inspect the Windows interaction settings
+        if: matrix.build == 'pr116' && matrix.account == 'standard'
+        run: |
+          $uac = Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System'
+          $rdp = Get-ItemProperty -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server'
+          $details = "EnableLUA=$($uac.EnableLUA), PromptOnSecureDesktop=$($uac.PromptOnSecureDesktop), ConsentPromptBehaviorUser=$($uac.ConsentPromptBehaviorUser), fDenyTSConnections=$($rdp.fDenyTSConnections)"
+          Write-Output "::notice title=Windows interaction settings::$details"
+
       - name: Exercise the portable desktop session
         shell: powershell
         env:
