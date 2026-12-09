@@ -1,0 +1,154 @@
+"""Exercise clipboard state across real, authenticated RustDesk connections."""
+import time
+
+import desktop
+import phone
+from common import FORWARD, PASSWORD, PORT, cmd, peer_profile, record, summary, wait_for
+
+
+def phone_text(value):
+    return phone.probe("read", value)["matches"]
+
+
+def phone_empty():
+    result = phone.probe("read")
+    sdk = int(phone.shell("getprop", "ro.build.version.sdk"))
+    return result["empty"] and (result["count"] == 0 if sdk >= 28 else result["count"] <= 1)
+
+
+def x_equals(value):
+    wait_for("Unexpected X11 paste result", lambda: desktop.paste() == value)
+
+
+def phone_equals(value):
+    wait_for("Unexpected Android paste result", lambda: phone_text(value))
+
+
+def put_phone(value):
+    if not phone.probe("put", value)["matches"]:
+        raise AssertionError("Android local copy did not paste into the native field")
+
+
+def phone_connect(settings):
+    previous = desktop.authenticated_count()
+    phone.connect(settings)
+    try:
+        wait_for("The X11 host did not authenticate the Android controller",
+                 lambda: desktop.established(PORT) and desktop.authenticated_count() > previous, 65)
+    except AssertionError as error:
+        raise AssertionError(
+            f"{error}: direct socket={desktop.established(PORT)}, host log present={desktop.SERVER_LOG.is_dir()}") from error
+
+
+def phone_disconnect():
+    phone.close()
+    wait_for("Android controller did not close the direct session", lambda: not desktop.established(PORT))
+
+
+def live_phone_controller():
+    desktop.put("RD-QA-COLD-KEEP")
+    phone.probe("clear")
+    phone_connect(peer_profile(None, platform="Linux"))
+    time.sleep(1.5)
+    x_equals("RD-QA-COLD-KEEP")
+    record("Empty Android startup preserves the X11 clipboard")
+    desktop.put("RD-QA-X-TO-PHONE")
+    phone_equals("RD-QA-X-TO-PHONE")
+    record("Android pastes text copied in X11")
+    put_phone("RD-QA-PHONE-TO-X")
+    phone.resume()
+    x_equals("RD-QA-PHONE-TO-X")
+    record("X11 pastes text copied in the Android foreground")
+    phone.probe("clear")
+    phone.resume()
+    x_equals("")
+    record("A native Android clear reaches X11 after RustDesk regains focus")
+    put_phone("RD-QA-AFTER-CLEAR")
+    phone.resume()
+    x_equals("RD-QA-AFTER-CLEAR")
+    record("The next Android copy reaches X11")
+    desktop.clear()
+    wait_for("Native X11 clear did not clear Android", phone_empty)
+    record("Native X11 clear empties the Android system clipboard and paste field")
+    phone.resume()
+    phone_disconnect()
+
+
+def phone_controller_cleanup(cleanup, *, view=False):
+    label = "View Mode" if view else ("enabled" if cleanup else "default off")
+    phone_connect(peer_profile(cleanup, platform="Linux", sync=False, view=view))
+    desktop.put("RD-QA-X-HOST")
+    put_phone("RD-QA-ANDROID-CONTROLLER")
+    phone.resume()
+    time.sleep(1.2)
+    x_equals("RD-QA-X-HOST")
+    phone_disconnect()
+    x_equals("" if cleanup and not view else "RD-QA-X-HOST")
+    phone_equals("RD-QA-ANDROID-CONTROLLER")
+    record(f"Android controller disconnect, cleanup {label}: verified both independent clipboards")
+
+
+def linux_connect(profile):
+    phone.resume()
+    desktop.controller(profile)
+    wait_for("Android did not report an authenticated Linux controller",
+             lambda: phone.row(phone.screen(), "Disconnect") is not None, 50)
+    wait_for("RustDesk Input is not bound after authenticating the Linux controller", phone.input_bound)
+
+
+def live_linux_controller():
+    linux_connect(peer_profile(None, platform="Android"))
+    desktop.put("RD-QA-LINUX-CONTROLLER")
+    phone_equals("RD-QA-LINUX-CONTROLLER")
+    record("Linux controller text reaches the Android host's native paste field")
+    desktop.clear()
+    wait_for("Android host did not receive native Linux clear", phone_empty)
+    record("Android host receives a native Linux clear")
+    desktop.put("RD-QA-HOST-RECOVERY")
+    phone_equals("RD-QA-HOST-RECOVERY")
+    record("Android host receives another copy after the clear")
+    desktop.disconnect()
+
+
+def linux_controller_cleanup(cleanup, *, view=False):
+    label = "View Mode" if view else ("enabled" if cleanup else "default off")
+    linux_connect(peer_profile(cleanup, platform="Android", sync=False, view=view))
+    desktop.put("RD-QA-X-CONTROLLER")
+    put_phone("RD-QA-ANDROID-HOST")
+    time.sleep(1.2)
+    x_equals("RD-QA-X-CONTROLLER")
+    phone_equals("RD-QA-ANDROID-HOST")
+    desktop.disconnect()
+    if cleanup and not view:
+        wait_for("Opted-in disconnect did not empty Android host", phone_empty)
+    else:
+        phone_equals("RD-QA-ANDROID-HOST")
+    x_equals("RD-QA-X-CONTROLLER")
+    record(f"Linux controller disconnect, cleanup {label}: verified both independent clipboards")
+
+
+def run():
+    print(f"::add-mask::{PASSWORD}", flush=True)
+    server = None
+    try:
+        phone.configure()
+        server = desktop.host()
+        live_phone_controller()
+        phone_controller_cleanup(None)
+        phone_controller_cleanup(True)
+        phone_controller_cleanup(True, view=True)
+        phone.start_host()
+        cmd(["adb", "forward", f"tcp:{FORWARD}", f"tcp:{PORT}"])
+        live_linux_controller()
+        linux_controller_cleanup(None)
+        linux_controller_cleanup(True)
+        linux_controller_cleanup(True, view=True)
+    finally:
+        summary()
+        if server is not None:
+            server.terminate()
+            server.wait(timeout=10)
+
+
+if __name__ == "__main__":
+    run()

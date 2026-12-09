@@ -1,0 +1,114 @@
+"""Find the fork CI artifacts for this PR and verify the source used by each producer."""
+import json
+import os
+import re
+import subprocess
+import time
+from pathlib import Path
+
+REPO = os.environ["GITHUB_REPOSITORY"]
+API = f"repos/{REPO}"
+ANDROID = "librustdesk.so.x86_64-linux-android"
+BRIDGE = "bridge-artifact"
+CI_WAIT_SECONDS = 90 * 60
+POLL_SECONDS = 30
+SHA = re.compile(r"\b[0-9a-f]{40}\b")
+TRACKING_BASE = "e2e/pr17508-clipboard"
+SOURCE_BRANCH = "fix/clipboard-clear-sync"
+PRODUCERS = ("build rustdesk android apk x86_64-linux-android",
+             "build rustdesk linux x86_64-unknown-linux-gnu")
+WORKFLOWS = {".github/workflows/pr17508-clipboard.yml", ".github/workflows/pr17508-clipboard-tests.yml"}
+
+
+def api(path):
+    return json.loads(subprocess.check_output(["gh", "api", f"{API}/{path}"]))
+
+
+def tracking_runs(head):
+    runs = api(f"actions/workflows/flutter-ci.yml/runs?head_sha={head}&event=pull_request&per_page=25")
+    return [run for run in runs["workflow_runs"]
+            if run["head_sha"] == head and run["head_branch"] == SOURCE_BRANCH
+            and any(pr["base"]["ref"] == TRACKING_BASE for pr in run["pull_requests"])]
+
+
+def completed_producers(run):
+    jobs = api(f"actions/runs/{run}/jobs?per_page=100")["jobs"]
+    producers = [job for job in jobs if job["name"].endswith(PRODUCERS)]
+    if len(producers) == len(PRODUCERS) and all(job["status"] == "completed" for job in producers):
+        return producers
+    return []
+
+
+def find_inputs(head):
+    deadline = time.monotonic() + CI_WAIT_SECONDS
+    while time.monotonic() < deadline:
+        runs = tracking_runs(head)
+        for run in runs:
+            items = api(f"actions/runs/{run['id']}/artifacts?per_page=100")["artifacts"]
+            names = {a["name"] for a in items if not a["expired"]}
+            debs = [n for n in names if n.endswith("-x86_64.deb")]
+            if {ANDROID, BRIDGE} <= names and len(debs) == 1:
+                jobs = completed_producers(run["id"])
+                if jobs:
+                    return run["id"], debs[0], jobs
+        if runs and all(run["status"] == "completed" for run in runs):
+            raise RuntimeError(f"Tracking CI run {runs[0]['id']} has no complete set of unexpired peer artifacts")
+        print(f"Waiting for CI artifacts for {head}", flush=True)
+        time.sleep(POLL_SECONDS)
+    raise TimeoutError(f"No available CI artifacts for {head}")
+
+
+def checkout_commit(job_id):
+    command = ["gh", "api", "--allow-escape-sequences", f"{API}/actions/jobs/{job_id}/logs"]
+    with subprocess.Popen(command, stdout=subprocess.PIPE) as process:
+        try:
+            after_log = False
+            for raw in process.stdout:
+                line = raw.decode(errors="replace")
+                if after_log and (match := SHA.search(line)):
+                    return match.group()
+                if "git log -1 --format=" in line:
+                    after_log = True
+        finally:
+            process.stdout.close()
+            if process.poll() is None:
+                process.terminate()
+    raise RuntimeError(f"Missing checkout revision in CI job {job_id}")
+
+
+def only_harness_changes(head, revision):
+    comparison = api(f"compare/{head}...{revision}")
+    files = comparison["files"]
+    paths = {file["filename"] for file in files}
+    paths.update(file["previous_filename"] for file in files if "previous_filename" in file)
+    return (comparison["status"] == "ahead" and 0 < len(files) < 300
+            and all(path in WORKFLOWS or path.startswith("e2e/pr17508/") for path in paths))
+
+
+def verify_jobs(jobs, head, expected_tree):
+    revisions = {}
+    for job in jobs:
+        revision = checkout_commit(job["id"])
+        actual_tree = api(f"git/commits/{revision}")["tree"]["sha"]
+        if actual_tree != expected_tree and not only_harness_changes(head, revision):
+            raise RuntimeError(f"CI job {job['id']} tree {actual_tree} differs from PR tree {expected_tree}")
+        revisions[job["name"]] = revision
+    return revisions
+
+
+def main():
+    head, tree = subprocess.check_output(
+        ["git", "-C", "app", "show", "-s", "--format=%H %T", "HEAD"], text=True).split()
+    run, deb, jobs = find_inputs(head)
+    revisions = verify_jobs(jobs, head, tree)
+    out = Path("packages")
+    out.mkdir()
+    for name, dest in [(deb, out), (ANDROID, Path(os.environ["RUNNER_TEMP"]) / "native"), (BRIDGE, Path("app"))]:
+        subprocess.run(["gh", "run", "download", str(run), "-R", REPO, "-n", name, "-D", str(dest)], check=True)
+    manifest = {"source": head, "tree": tree, "producer": run, "producer_checkouts": revisions}
+    (out / "source.json").write_text(json.dumps(manifest, indent=2) + "\n")
+    print(json.dumps(manifest), flush=True)
+
+
+if __name__ == "__main__":
+    main()

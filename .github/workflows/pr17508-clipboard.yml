@@ -1,0 +1,96 @@
+name: PR 17508 clipboard E2E
+
+on:
+  push:
+    branches: [e2e/pr17508-clipboard]
+  pull_request:
+    branches: [e2e/pr17508-clipboard]
+    types: [opened, synchronize, reopened]
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  packages:
+    name: Package the Android and X11 peers
+    if: github.repository == 'fufesou/rustdesk' && (github.event_name == 'push' || (github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'fix/clipboard-clear-sync'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    outputs:
+      source: ${{ steps.source.outputs.sha }}
+    steps:
+      - name: Select the PR revision
+        id: source
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -eu
+          sha="$EVENT_HEAD"
+          if [[ -z "$sha" ]]; then
+            sha=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/fix/clipboard-clear-sync" --jq .object.sha)
+          fi
+          [[ "$sha" =~ ^[0-9a-f]{40}$ ]]
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          path: harness
+          persist-credentials: false
+          sparse-checkout: e2e/pr17508
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          ref: ${{ steps.source.outputs.sha }}
+          path: app
+          persist-credentials: false
+          submodules: recursive
+      - name: Fetch matching native packages and generated bridge
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 harness/e2e/pr17508/inputs.py
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2
+        with:
+          flutter-version: '3.24.5'
+          channel: stable
+      - uses: nttld/setup-ndk@ed92fe6cadad69be94a966a7ee3271275e62f779
+        id: ndk
+        with:
+          ndk-version: r28c
+          add-to-path: false
+      - name: Package the x86_64 APK from the selected source
+        env:
+          NDK: ${{ steps.ndk.outputs.ndk-path }}
+        run: |
+          set -euo pipefail
+          export JAVA_HOME="$JAVA_HOME_17_X64"
+          test -x "$JAVA_HOME/bin/java"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          export CARGO_NET_GIT_FETCH_WITH_CLI=true
+          cargo metadata --manifest-path app/Cargo.toml --locked --format-version 1 > "$RUNNER_TEMP/cargo-metadata.json"
+          sdk=$(dirname "$(dirname "$(command -v flutter)")")
+          git -C "$sdk" apply "$PWD/app/.github/patches/flutter_3.24.4_dropdown_menu_enableFilter.diff"
+          cd app/flutter
+          flutter pub get --enforce-lockfile
+          sed -i 's/signingConfigs.release/signingConfigs.debug/' android/app/build.gradle
+          sed -i 's/-Xmx1024M/-Xmx2g/' android/gradle.properties
+          jni=android/app/src/main/jniLibs/x86_64
+          mkdir -p "$jni"
+          cp "$RUNNER_TEMP/native/liblibrustdesk.so" "$jni/librustdesk.so"
+          cp "$NDK/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/x86_64-linux-android/libc++_shared.so" "$jni/"
+          flutter build apk --release --target-platform android-x64 --split-per-abi
+          cp build/app/outputs/flutter-apk/app-x86_64-release.apk "$GITHUB_WORKSPACE/packages/rustdesk.apk"
+          cd "$GITHUB_WORKSPACE/packages"
+          sha256sum rustdesk.apk *.deb > SHA256SUMS
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: clipboard-peers
+          path: packages/
+          if-no-files-found: error
+          retention-days: 3
+          overwrite: true
+  sessions:
+    needs: packages
+    uses: ./.github/workflows/pr17508-clipboard-tests.yml
+    with:
+      package_run: ${{ github.run_id }}
+      source: ${{ needs.packages.outputs.source }}

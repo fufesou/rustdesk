@@ -1,0 +1,7 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="org.rustdesk.qa.clipboard">
+    <uses-sdk android:minSdkVersion="23" android:targetSdkVersion="34" />
+    <instrumentation android:name=".Probe$Inspect" android:targetPackage="org.rustdesk.qa.clipboard" />
+    <application android:label="Clipboard QA" android:debuggable="true">
+        <activity android:name=".Probe" android:exported="true" android:launchMode="singleTop" />
+    </application>
+</manifest>

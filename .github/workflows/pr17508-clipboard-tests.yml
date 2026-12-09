@@ -1,0 +1,76 @@
+name: PR 17508 authenticated clipboard sessions
+
+on:
+  workflow_call:
+    inputs:
+      package_run:
+        type: string
+        required: true
+      source:
+        type: string
+        required: true
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  android-x11:
+    name: Android 14 and Linux X11
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          path: harness
+          persist-credentials: false
+          sparse-checkout: e2e/pr17508
+      - name: Retrieve the two packages and verify their source and hashes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PACKAGE_RUN: ${{ inputs.package_run }}
+          SOURCE: ${{ inputs.source }}
+        run: |
+          set -euo pipefail
+          [[ "$PACKAGE_RUN" =~ ^[0-9]+$ && "$SOURCE" =~ ^[0-9a-f]{40}$ ]]
+          gh run download "$PACKAGE_RUN" -R "$GITHUB_REPOSITORY" -n clipboard-peers -D packages
+          (cd packages && sha256sum -c SHA256SUMS && jq -e --arg source "$SOURCE" '.source == $source' source.json)
+          echo "RustDesk source $SOURCE, package run $PACKAGE_RUN, runner $ImageOS $ImageVersion" >> "$GITHUB_STEP_SUMMARY"
+      - name: Install the desktop runtime and compile the Android clipboard probe
+        run: |
+          set -euo pipefail
+          deb=$(ls packages/*.deb)
+          sudo apt-get update -qq
+          sudo apt-get -y -qq satisfy "$(dpkg-deb -f "$deb" Depends)"
+          # Flutter loads EGL when the controller opens its first window.
+          sudo apt-get install -y -qq xvfb xauth xclip wmctrl openbox dbus-x11 \
+            python3-gi python3-xlib gir1.2-gtk-3.0 libegl1 libgl1-mesa-dri
+          mkdir -p "$RUNNER_TEMP/desktop"
+          dpkg-deb -x "$deb" "$RUNNER_TEMP/desktop"
+          if [[ ! -f "$ANDROID_HOME/platforms/android-34/android.jar" ]]; then sdkmanager 'platforms;android-34'; fi
+          bash harness/e2e/pr17508/probe/build.sh "$RUNNER_TEMP/clipboard-probe.apk"
+      - name: Allow the runner user to use KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-rustdesk-kvm.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          test -r /dev/kvm && test -w /dev/kvm
+          df -h "$RUNNER_TEMP"
+      - uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          ram-size: 3072M
+          disk-size: 4096M
+          emulator-options: -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -camera-back none
+          script: bash harness/e2e/pr17508/run.sh
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always()
+        with:
+          name: clipboard-assertions
+          path: ${{ runner.temp }}/clipboard-results.json
+          if-no-files-found: ignore
+          retention-days: 7
+          overwrite: true
