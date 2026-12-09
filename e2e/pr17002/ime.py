@@ -23,6 +23,7 @@ WIDTH, HEIGHT = 720, 1280
 DENSITY = 240
 UI_DUMP = "/data/local/tmp/pr17002.xml"
 WAIT_SECONDS = 25
+APK_INSTALL_TIMEOUT_SECONDS = 120
 CONNECTION_WAIT_SECONDS = 60
 POLL_SECONDS = 0.35
 PASSWORD = secrets.token_hex(16)
@@ -38,16 +39,16 @@ THIRD_SUGGESTION_COLUMN = .78
 SUGGESTION_ROW = 34
 
 
-def command(*args):
-    result = subprocess.run(args, capture_output=True, text=True, errors="replace", timeout=WAIT_SECONDS)
+def command(*args, timeout=WAIT_SECONDS):
+    result = subprocess.run(args, capture_output=True, text=True, errors="replace", timeout=timeout)
     if result.returncode:
         message = (result.stderr or result.stdout).strip().replace(PASSWORD, "<redacted>")
         raise RuntimeError(f"{args[0]} exited with {result.returncode}: {message}")
     return result.stdout.strip()
 
 
-def adb(*args):
-    return command("adb", *args)
+def adb(*args, timeout=WAIT_SECONDS):
+    return command("adb", *args, timeout=timeout)
 
 
 def shell(*args):
@@ -108,7 +109,7 @@ def listening():
 
 def configure_phone():
     adb("wait-for-device")
-    adb("install", "--no-incremental", "-g", str(TEMP / "rustdesk.apk"))
+    adb("install", "--no-incremental", "-g", str(TEMP / "rustdesk.apk"), timeout=APK_INSTALL_TIMEOUT_SECONDS)
     app_data = f"/data/user/0/{APP}"
     config = f"{app_data}/app_flutter"
     uid = int(shell("su", "0", "stat", "-c", "%u", app_data))
