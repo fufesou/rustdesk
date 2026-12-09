@@ -92,8 +92,13 @@ function Confirm-NewPortableMapping([string] $CommandLine) {
     if (-not $argument.Success) { throw 'The staged helper has no valid mapping name' }
     $mappingName = 'Local\RustDesk.' + $argument.Groups['name'].Value
     $historyPath = Join-Path $CaseRoot 'mapping-history.txt'
-    if ((Test-Path -LiteralPath $historyPath) -and ((Get-Content -LiteralPath $historyPath) -contains $mappingName)) {
-        throw 'The portable helper reused a mapping name from this test'
+    if (Test-Path -LiteralPath $historyPath) {
+        $priorMappings = Get-Content -LiteralPath $historyPath
+        if ($priorMappings -contains $mappingName) { throw 'The helper reused a mapping name from this test' }
+        foreach ($priorMapping in $priorMappings) {
+            if (Test-PortableMapping $priorMapping) { throw 'A previous launch mapping remained after restart' }
+        }
+        Write-Output 'PASS: The previous session-local mappings were released on restart.'
     }
     if (-not (Test-PortableMapping $mappingName)) { throw 'The active helper mapping was unavailable' }
     Add-Content -LiteralPath $historyPath -Value $mappingName
@@ -205,6 +210,13 @@ function Stop-StagedHost([int] $ProcessId) {
     }
 }
 
+function Confirm-FinalMappingReleased {
+    Get-StagedProcess '.' | ForEach-Object { Stop-StagedHost $_.ProcessId }
+    $lastMapping = Get-Content -LiteralPath (Join-Path $CaseRoot 'mapping-history.txt') -Tail 1
+    Wait-For 'the final portable mapping to be released' { -not (Test-PortableMapping $lastMapping) }
+    Write-Output 'PASS: The final session-local mapping was released after host shutdown.'
+}
+
 switch ($Phase) {
     'Prepare' { Initialize-HostProfile }
     'Marker' { Show-TestMarker }
@@ -217,11 +229,6 @@ switch ($Phase) {
             Wait-For 'the portable service to close after disconnect' { -not (Get-StagedProcess $ServiceFlag) }
             Write-Output 'PASS: Portable service exited after the standard-user session disconnected.'
         }
-        if ($CheckMappingLifecycle) {
-            $lastMapping = Get-Content -LiteralPath (Join-Path $CaseRoot 'mapping-history.txt') -Tail 1
-            Wait-For 'the previous portable mapping to be released' { -not (Test-PortableMapping $lastMapping) }
-            Write-Output 'PASS: The previous session-local mapping was released.'
-        }
     }
     'Run' {
         $CaseRoot = Join-Path $env:ProgramData "rustdesk-e2e-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
@@ -233,5 +240,6 @@ switch ($Phase) {
         } finally {
             Stop-StagedHost $hostProcessId
         }
+        if ($CheckMappingLifecycle) { Confirm-FinalMappingReleased }
     }
 }
