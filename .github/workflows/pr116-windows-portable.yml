@@ -13,18 +13,8 @@ env:
   BUILD_RUN: '48301164276'
 
 jobs:
-  packages:
-    if: github.repository == 'fufesou/rustdesk'
-    name: Wait for the Windows bundles
-    runs-on: ubuntu-24.04
-    timeout-minutes: 45
-    steps:
-      - env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh run watch "$BUILD_RUN" --repo "$GITHUB_REPOSITORY" --interval 60 --compact --exit-status
-
   windows:
-    needs: packages
+    if: github.repository == 'fufesou/rustdesk'
     name: Windows x64 ${{ matrix.build }} / ${{ matrix.account }}
     runs-on: windows-2022
     timeout-minutes: 15

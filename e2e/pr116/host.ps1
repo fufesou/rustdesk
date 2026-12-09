@@ -107,11 +107,17 @@ function Start-StandardHost([string] $Exe) {
     $env:RD_E2E_ADMIN = "$env:COMPUTERNAME\$($admin.Name)"
 
     $setupArgs = "-NoProfile -File `"$CaseRoot\host.ps1`" -Phase Prepare -CaseRoot `"$CaseRoot`""
+    $setupErrors = Join-Path $CaseRoot 'setup-errors.txt'
     # Start-Process with credentials loads the test user's profile through CreateProcessWithLogonW.
     $setup = Start-Process powershell.exe -ArgumentList $setupArgs -Credential $credential `
-        -LoadUserProfile -WorkingDirectory $CaseRoot -WindowStyle Hidden -PassThru
-    if (-not $setup.WaitForExit($WaitSeconds * 1000) -or $setup.ExitCode -ne 0) {
-        throw 'Could not initialize RustDesk as the standard test user'
+        -LoadUserProfile -WorkingDirectory $CaseRoot -WindowStyle Hidden -PassThru `
+        -RedirectStandardError $setupErrors
+    if (-not $setup.WaitForExit($WaitSeconds * 1000)) {
+        throw 'Timed out configuring RustDesk as the standard test user'
+    }
+    if ($setup.ExitCode -ne 0) {
+        $diagnostic = [string](Get-Content -LiteralPath $setupErrors -Raw)
+        throw "Standard-user configuration exited with code $($setup.ExitCode). $diagnostic"
     }
     Start-Process -FilePath $Exe -WorkingDirectory (Split-Path $Exe) -Credential $credential `
         -LoadUserProfile -WindowStyle Hidden -PassThru

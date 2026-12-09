@@ -21,6 +21,7 @@ MAX_DARK_CHANNEL = 85
 MOUSE_MOVE = 0
 LEFT_DOWN = 9
 LEFT_UP = 10
+DISCONNECT_READ_SIZE = 8192
 
 
 class Session:
@@ -65,7 +66,7 @@ class Session:
                 if msg.HasField("test_delay") and not msg.test_delay.from_client:
                     self.send(proto.Message(test_delay=msg.test_delay))
                 if msg.misc.HasField("close_reason"):
-                    raise ConnectionError("The RustDesk host sent a close reason")
+                    raise ConnectionError(f"RustDesk closed the connection: {msg.misc.close_reason}")
                 if predicate(msg):
                     return msg
         except TimeoutError as err:
@@ -106,6 +107,15 @@ class Session:
     def wait_for_portable_service(self):
         if not self.portable:
             self.wait_for("portable service to become active", lambda _: self.portable)
+
+    def disconnect(self):
+        self.send(proto.Message(misc=proto.Misc(close_reason="E2E session completed")))
+        deadline = time.monotonic() + TIMEOUT
+        while (remaining := deadline - time.monotonic()) > 0:
+            self.sock.settimeout(remaining)
+            if not self.sock.recv(DISCONNECT_READ_SIZE):
+                return
+        raise TimeoutError("RustDesk did not close the first session")
 
     def press_marker_key(self, display):
         x = display.x + display.width // 2
@@ -195,6 +205,7 @@ def run_session(reconnected):
         session.press_marker_key(display)
         session.expect_marker(display, changed=True)
         print("PASS: Remote F8 reached the marker and changed the decoded desktop.", flush=True)
+        session.disconnect()
 
 
 def main():
