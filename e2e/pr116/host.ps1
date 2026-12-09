@@ -169,6 +169,15 @@ function Invoke-SessionTest {
     }
 }
 
+function Stop-StagedHost([int] $ProcessId) {
+    $exe = Join-Path $CaseRoot 'app\rustdesk.exe'
+    $process = Get-CimInstance -ClassName Win32_Process -Filter "ProcessId = $ProcessId"
+    if ($process.ExecutablePath -eq $exe) {
+        $result = Invoke-CimMethod -InputObject $process -MethodName Terminate -Arguments @{ Reason = [uint32]0 }
+        if ($result.ReturnValue -ne 0) { throw "Could not stop the staged host: $($result.ReturnValue)" }
+    }
+}
+
 switch ($Phase) {
     'Prepare' { Initialize-HostProfile }
     'Marker' { Show-TestMarker }
@@ -186,10 +195,11 @@ switch ($Phase) {
         $CaseRoot = Join-Path $env:ProgramData "rustdesk-e2e-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
         $env:RD_E2E_CASE_ROOT = $CaseRoot
         $hostProcess = Start-E2eHost
+        $hostProcessId = $hostProcess.Id
         try {
             Invoke-SessionTest
         } finally {
-            if (-not $hostProcess.HasExited) { Stop-Process -Id $hostProcess.Id }
+            Stop-StagedHost $hostProcessId
         }
     }
 }
