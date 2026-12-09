@@ -136,3 +136,61 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
           overwrite: true
+
+  native-producers:
+    name: Verify desktop CI package sources
+    runs-on: ubuntu-24.04
+    timeout-minutes: 100
+    outputs:
+      windows: ${{ steps.inputs.outputs.windows }}
+      macos: ${{ steps.inputs.outputs.macos }}
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          persist-credentials: false
+          sparse-checkout: e2e/pr17508
+      - id: inputs
+        name: Verify the Windows and macOS producer checkouts
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE: ${{ inputs.source }}
+        run: python3 e2e/pr17508/inputs.py --desktop
+
+  native-preflight:
+    name: ${{ matrix.platform }} native clipboard preflight
+    needs: native-producers
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: Windows
+            runner: windows-2022
+            producer: windows
+            artifact: clipboard-windows-x86_64
+          - platform: macOS
+            runner: macos-26
+            producer: macos
+            artifact: clipboard-macos-aarch64
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          persist-credentials: false
+          sparse-checkout: e2e/pr17508
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: ${{ matrix.artifact }}
+          path: ${{ runner.temp }}/native-clipboard-app
+          github-token: ${{ github.token }}
+          run-id: ${{ needs.native-producers.outputs[matrix.producer] }}
+      - name: Verify the desktop bundle and the system clipboard
+        run: python e2e/pr17508/native-board.py
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always()
+        with:
+          name: clipboard-preflight-${{ matrix.platform }}
+          path: ${{ runner.temp }}/clipboard-results.json
+          if-no-files-found: ignore
+          retention-days: 7
+          overwrite: true

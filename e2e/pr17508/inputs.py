@@ -3,6 +3,7 @@ import json
 import os
 import re
 import subprocess
+import sys
 import time
 from pathlib import Path
 
@@ -17,6 +18,10 @@ TRACKING_BASE = "e2e/pr17508-clipboard"
 SOURCE_BRANCH = "fix/clipboard-clear-sync"
 PRODUCERS = ("build rustdesk android apk x86_64-linux-android",
              "build rustdesk linux x86_64-unknown-linux-gnu")
+DESKTOP_INPUTS = {
+    "Windows": ("clipboard-windows-x86_64", "x86_64-pc-windows-msvc"),
+    "macOS": ("clipboard-macos-aarch64", "aarch64-apple-darwin"),
+}
 WORKFLOWS = {
     ".github/workflows/flutter-build.yml",
     ".github/workflows/pr17508-clipboard.yml",
@@ -100,6 +105,38 @@ def verify_jobs(jobs, head, expected_tree):
     return revisions
 
 
+def desktop_manifest(head, platform):
+    name, producer = DESKTOP_INPUTS[platform]
+    tree = api(f"git/commits/{head}")["tree"]["sha"]
+    deadline = time.monotonic() + CI_WAIT_SECONDS
+    while time.monotonic() < deadline:
+        runs = tracking_runs(head)
+        for run in runs:
+            run_id = run["id"]
+            items = api(f"actions/runs/{run_id}/artifacts?per_page=100")["artifacts"]
+            if not any(item["name"] == name and not item["expired"] for item in items):
+                continue
+            jobs = api(f"actions/runs/{run_id}/jobs?per_page=100")["jobs"]
+            revisions = verify_jobs([job for job in jobs if job["name"].endswith(producer)], head, tree)
+            if len(revisions) != 1:
+                raise RuntimeError(f"CI run {run_id} did not identify one {platform} producer")
+            return {"source": head, "producer": run_id, "producer_checkouts": revisions, "artifact": name}
+        if runs and all(run["status"] == "completed" for run in runs):
+            raise RuntimeError(f"Tracking CI run {runs[0]['id']} did not produce {name}")
+        print(f"Waiting for {platform} test bundle for {head}", flush=True)
+        time.sleep(POLL_SECONDS)
+    raise TimeoutError(f"No {platform} test bundle for {head}")
+
+
+def desktop_outputs():
+    source = os.environ["SOURCE"]
+    for platform in DESKTOP_INPUTS:
+        manifest = desktop_manifest(source, platform)
+        with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+            out.write(f"{platform.lower()}={manifest['producer']}\n")
+        print(json.dumps(manifest), flush=True)
+
+
 def main():
     head, tree = subprocess.check_output(
         ["git", "-C", "app", "show", "-s", "--format=%H %T", "HEAD"], text=True).split()
@@ -115,4 +152,7 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    if sys.argv[1:] == ["--desktop"]:
+        desktop_outputs()
+    else:
+        main()
