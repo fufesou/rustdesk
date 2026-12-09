@@ -35,7 +35,7 @@ def config_dir(*, service=False):
         if service:
             base = Path(os.environ["WINDIR"]) / "ServiceProfiles/LocalService/AppData/Roaming"
         return base / "RustDesk/config"
-    return Path.home() / "Library/Application Support/com.carriez.RustDesk"
+    return Path.home() / "Library/Preferences/com.carriez.RustDesk"
 
 
 def configure(*, service=False):
