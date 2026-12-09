@@ -1,0 +1,110 @@
+name: PR 17002 Android IME E2E
+
+on:
+  push:
+    branches: [e2e/pr17002-mobile-ime]
+
+permissions:
+  actions: read
+  contents: read
+
+concurrency:
+  group: pr17002-mobile-ime-e2e
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  android-x11:
+    name: Android 14 native keyboard to Linux X11
+    if: github.repository == 'fufesou/rustdesk'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          persist-credentials: false
+          sparse-checkout: e2e/pr17002
+      - name: Select the controller and receiver source
+        id: source
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/fix/ios-ime-input" --jq .object.sha)
+          [[ "$sha" =~ ^[0-9a-f]{40}$ ]]
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          ref: ${{ steps.source.outputs.sha }}
+          path: app
+          persist-credentials: false
+          submodules: recursive
+      - name: Fetch the matching native build and generated bridge
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE: ${{ steps.source.outputs.sha }}
+        run: python3 e2e/pr17002/inputs.py
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
+        with:
+          flutter-version: '3.24.5'
+          channel: stable
+      - uses: nttld/setup-ndk@ed92fe6cadad69be94a966a7ee3271275e62f779 # v1
+        id: ndk
+        with:
+          ndk-version: r28c
+          add-to-path: false
+      - name: Package the Android controller
+        env:
+          NDK: ${{ steps.ndk.outputs.ndk-path }}
+          CARGO_NET_GIT_FETCH_WITH_CLI: 'true'
+        run: |
+          export JAVA_HOME="$JAVA_HOME_17_X64"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          cargo metadata --manifest-path app/Cargo.toml --locked --format-version 1 > "$RUNNER_TEMP/cargo-metadata.json"
+          sdk=$(dirname "$(dirname "$(command -v flutter)")")
+          git -C "$sdk" apply "$PWD/app/.github/patches/flutter_3.24.4_dropdown_menu_enableFilter.diff"
+          cd app/flutter
+          flutter pub get --enforce-lockfile
+          sed -i 's/signingConfigs.release/signingConfigs.debug/' android/app/build.gradle
+          sed -i 's/-Xmx1024M/-Xmx2g/' android/gradle.properties
+          jni=android/app/src/main/jniLibs/x86_64
+          mkdir -p "$jni"
+          cp "$RUNNER_TEMP/native/liblibrustdesk.so" "$jni/librustdesk.so"
+          cp "$NDK/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/x86_64-linux-android/libc++_shared.so" "$jni/"
+          flutter build apk --release --target-platform android-x64 --split-per-abi
+          cp build/app/outputs/flutter-apk/app-x86_64-release.apk "$RUNNER_TEMP/rustdesk.apk"
+          sha256sum "$RUNNER_TEMP/rustdesk.apk" "$RUNNER_TEMP"/desktop-deb/*.deb | tee "$RUNNER_TEMP/ime-evidence/SHA256SUMS"
+      - name: Install the receiver runtime
+        run: |
+          deb=("$RUNNER_TEMP"/desktop-deb/*.deb)
+          [[ ${#deb[@]} == 1 && -f "${deb[0]}" ]]
+          sudo apt-get update -qq
+          sudo apt-get -y -qq satisfy "$(dpkg-deb -f "${deb[0]}" Depends)"
+          sudo apt-get install -y -qq xvfb xauth wmctrl openbox dbus-x11 python3-gi gir1.2-gtk-3.0 libegl1 libgl1-mesa-dri python3-pil tesseract-ocr-eng
+          dpkg-deb -x "${deb[0]}" "$RUNNER_TEMP/desktop"
+      - name: Enable emulator acceleration
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-rustdesk-kvm.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          test -r /dev/kvm && test -w /dev/kvm
+      - uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          ram-size: 3072M
+          disk-size: 4096M
+          emulator-options: -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -camera-back none
+          script: dbus-run-session -- xvfb-run -a -s '-screen 0 1280x800x24 -nolisten tcp' /usr/bin/python3 -u e2e/pr17002/ime.py
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: always()
+        with:
+          name: pr17002-ime-evidence
+          path: ${{ runner.temp }}/ime-evidence
+          if-no-files-found: warn
+          retention-days: 7
+          overwrite: true
