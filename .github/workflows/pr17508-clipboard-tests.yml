@@ -112,9 +112,20 @@ jobs:
           sudo apt-get -y -qq satisfy "$(dpkg-deb -f "$deb" Depends)"
           sudo apt-get install -y -qq sway wl-clipboard pipewire wireplumber xdg-desktop-portal-wlr \
             gstreamer1.0-pipewire gstreamer1.0-plugins-base gstreamer1.0-plugins-good \
-            xvfb xauth xclip wmctrl openbox dbus-x11 python3-gi python3-xlib gir1.2-gtk-3.0 libegl1 libgl1-mesa-dri
+            xvfb xauth xclip wmctrl openbox dbus-x11 iproute2 python3-gi python3-xlib gir1.2-gtk-3.0 libegl1 libgl1-mesa-dri
           sudo useradd -m -s /bin/bash rdclipboard
           dpkg-deb -x "$deb" "$RUNNER_TEMP/desktop"
+      - name: Prepare the released host without disconnect cleanup support
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          legacy=rustdesk-1.5.4-x86_64.deb
+          gh release download 1.5.4 -R rustdesk/rustdesk -p "$legacy" -D "$RUNNER_TEMP"
+          cd "$RUNNER_TEMP"
+          echo "a211bbc1bc90c613fc337d3d93030f0e922a37bb6c53126f3a36a3c678f0a696  $legacy" | sha256sum -c
+          sudo apt-get -y -qq satisfy "$(dpkg-deb -f "$legacy" Depends)"
+          dpkg-deb -x "$legacy" "$RUNNER_TEMP/legacy-desktop"
       - name: Run authenticated clipboard cases in both roles
         run: bash harness/e2e/pr17508/linux-displays.sh
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a

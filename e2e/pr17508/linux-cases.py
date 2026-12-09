@@ -2,7 +2,9 @@
 import json
 import os
 import subprocess
-from dataclasses import dataclass
+import time
+from contextlib import contextmanager
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 import desktop
@@ -11,9 +13,11 @@ from common import PASSWORD, PORT, TEMP, cmd, host_configs, peer_name, peer_prof
 TARGET = f"127.0.0.1:{PORT}"
 WAYLAND_ACCOUNT = "rdclipboard"
 WINDOW_TIMEOUT = 65
+RETENTION_SECONDS = 3
 X11_READ = "from desktop import Gdk, Gtk; print(Gtk.Clipboard.get(Gdk.SELECTION_{}).wait_for_text() or '')"
 CLIPBOARD = "clipboard"
 PRIMARY = "primary"
+LEGACY_BINARY = TEMP / "legacy-desktop/usr/share/rustdesk/rustdesk"
 
 
 def tree_nodes(root):
@@ -28,6 +32,7 @@ class Peer:
     name: str
     home: Path
     prefix: tuple = ()
+    binary: Path = field(default=desktop.BINARY, kw_only=True)
 
     def run(self, *args, data=None):
         return cmd([*self.prefix, *args], data=data)
@@ -39,7 +44,7 @@ class Peer:
 
     def app(self, *args):
         with (TEMP / f"{self.name}-{args[0][2:]}.log").open("a") as log:
-            return subprocess.Popen([*self.prefix, desktop.BINARY, *args], stdout=log, stderr=log)
+            return subprocess.Popen([*self.prefix, self.binary, *args], stdout=log, stderr=log)
 
     def put(self, value, selection=CLIPBOARD):
         if self.name == "Wayland":
@@ -144,7 +149,7 @@ def live_clears(controller, host):
         stop(process)
 
 
-def cleanup(controller, host, enabled):
+def cleanup(controller, host, *, enabled, restriction=None):
     process = connect(controller, peer_profile(enabled, platform="Linux", sync=False))
     try:
         host.put("RD-QA-host-clipboard")
@@ -152,25 +157,52 @@ def cleanup(controller, host, enabled):
         controller.put("RD-QA-controller-clipboard")
         host.expect("RD-QA-host-clipboard")
         controller.close()
-        host.expect("" if enabled else "RD-QA-host-clipboard")
-        host.expect("" if enabled else "RD-QA-host-primary", PRIMARY)
+        clears = enabled and restriction is None
+        if clears:
+            host.expect("")
+            host.expect("", PRIMARY)
+        else:
+            deadline = time.monotonic() + RETENTION_SECONDS
+            while time.monotonic() < deadline:
+                if host.paste(CLIPBOARD) != "RD-QA-host-clipboard" or host.paste(PRIMARY) != "RD-QA-host-primary":
+                    raise AssertionError(f"{host.name} lost a selection after disconnect with {restriction or 'cleanup off'}")
         controller.expect("RD-QA-controller-clipboard")
-        record(f"{host.name} host disconnect, cleanup {enabled}: verified CLIPBOARD, PRIMARY and controller copy")
+        result = restriction or f"cleanup {enabled}"
+        record(f"{host.name} host disconnect, {result}: verified CLIPBOARD, PRIMARY and controller copy")
     finally:
         stop(process)
 
 
-def pair(controller, host):
-    for name, content in host_configs().items():
+@contextmanager
+def hosting(host, denied=None):
+    configs = host_configs()
+    if denied:
+        options = configs["RustDesk2.toml"].replace(f"enable-{denied} = 'Y'\n", "")
+        configs["RustDesk2.toml"] = options + f"access-mode = 'custom'\nenable-{denied} = 'N'\n"
+    for name, content in configs.items():
         host.write(name, content)
     server = host.app("--server")
     try:
         wait_for(f"{host.name} did not start its direct listener", desktop.listening, WINDOW_TIMEOUT)
-        live_clears(controller, host)
-        cleanup(controller, host, False)
-        cleanup(controller, host, True)
+        yield
     finally:
         stop(server)
+
+
+def pair(controller, host):
+    with hosting(host):
+        live_clears(controller, host)
+        cleanup(controller, host, enabled=False)
+        cleanup(controller, host, enabled=True)
+
+
+def compatibility(controller, x11):
+    for permission in ("clipboard", "keyboard"):
+        with hosting(x11, denied=permission):
+            cleanup(controller, x11, enabled=True, restriction=f"host {permission} denied")
+    legacy = replace(x11, binary=LEGACY_BINARY)
+    with hosting(legacy):
+        cleanup(controller, legacy, enabled=True, restriction="released 1.5.4 host retains its clipboard")
 
 
 def run():
@@ -180,6 +212,7 @@ def run():
         wayland = wayland_peer()
         pair(wayland, x11)
         pair(x11, wayland)
+        compatibility(wayland, x11)
     finally:
         summary()
 
