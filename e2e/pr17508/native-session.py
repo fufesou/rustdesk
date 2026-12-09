@@ -18,6 +18,9 @@ RETENTION_SECONDS = 3
 WINDOWS_INSTALL_TIMEOUT = 240
 FIXTURE = TEMP / "native-session"
 PEER_ID = re.compile(r"[0-9]{6,16}")
+PENDING_ARTIFACT_MESSAGES = (
+    b"no artifacts found", b"no valid artifacts found", b"no artifact matches any of the names or patterns provided",
+)
 WINDOWS = sys.platform == "win32"
 REMOTE_PLATFORM = "Mac OS" if WINDOWS else "Windows"
 ARTIFACT = f"clipboard-{os.environ['PAIR_NAME']}"
@@ -57,7 +60,7 @@ def fetch_artifact(name, *, prefix=ARTIFACT, directory=FIXTURE):
         result = subprocess.run(args, capture_output=True, timeout=60)
         if result.returncode == 0:
             return
-        if b"no artifacts found" not in result.stderr and b"no valid artifacts found" not in result.stderr:
+        if not any(message in result.stderr for message in PENDING_ARTIFACT_MESSAGES):
             raise RuntimeError(f"Unable to download the {name} fixture")
         time.sleep(5)
     raise TimeoutError(f"The other runner did not upload {name}")
