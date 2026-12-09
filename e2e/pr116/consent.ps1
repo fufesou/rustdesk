@@ -44,17 +44,24 @@ switch ($Phase) {
     }
     'ConfirmCancellation' {
         Wait-ForConsent 'the elevation request to return' { Test-Path -LiteralPath $status }
-        if ((Get-Content -LiteralPath $status -Raw) -ne 'canceled') {
-            throw 'The secure-desktop input did not cancel the elevation request'
+        $outcome = Get-Content -LiteralPath $status -Raw
+        if ($outcome -ne 'canceled') {
+            throw "The secure-desktop input did not cancel the elevation request. Outcome: $outcome"
         }
     }
     'Request' {
+        $request = [Diagnostics.ProcessStartInfo]::new("$env:SystemRoot\System32\cmd.exe", '/d /c exit 0')
+        $request.UseShellExecute = $true
+        $request.Verb = 'runas'
         try {
-            Start-Process -FilePath "$env:SystemRoot\System32\cmd.exe" -Verb RunAs -ArgumentList '/d /c exit 0' -Wait
+            $elevated = [Diagnostics.Process]::Start($request)
+            $elevated.WaitForExit()
+            $elevated.Dispose()
             [IO.File]::WriteAllText($status, 'approved')
         } catch {
             $cause = $_.Exception.GetBaseException()
             if ($cause -isnot [ComponentModel.Win32Exception] -or $cause.NativeErrorCode -ne $CancelledByUser) {
+                [IO.File]::WriteAllText($status, "request failed with $($cause.GetType().Name)")
                 throw
             }
             [IO.File]::WriteAllText($status, 'canceled')

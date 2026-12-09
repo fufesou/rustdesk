@@ -6,6 +6,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $RemoteDesktopUsers = 'S-1-5-32-555'
+$SessionUser = 'RdE2eSession'
 $RdpConnectionWaitSeconds = 45
 $SessionFile = 'interactive-session.txt'
 
@@ -13,7 +14,7 @@ function Start-SessionProbe {
     Write-Output '::notice title=Windows session setup::Creating the temporary logon account and task.'
     $password = 'Aa1!' + [Guid]::NewGuid().ToString('N')
     $securePassword = ConvertTo-SecureString $password -AsPlainText -Force
-    $user = New-LocalUser -Name 'RdE2eSession' -Password $securePassword
+    $user = New-LocalUser -Name $SessionUser -Password $securePassword
     Add-LocalGroupMember -SID $RemoteDesktopUsers -Member $user
     $account = "$env:COMPUTERNAME\$($user.Name)"
     icacls.exe $CaseRoot /grant "*$($user.SID):(OI)(CI)M" | Out-Null
@@ -31,6 +32,25 @@ function Start-SessionProbe {
     if ($LASTEXITCODE -ne 0) { throw 'Could not store the temporary Remote Desktop credential' }
 }
 
+function Get-RdpClientState([Diagnostics.Process] $Client) {
+    Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+    $clientWindow = [Windows.Automation.PropertyCondition]::new(
+        [Windows.Automation.AutomationElement]::ProcessIdProperty, $Client.Id)
+    $desktop = [Windows.Automation.AutomationElement]::RootElement
+    $windows = $desktop.FindAll([Windows.Automation.TreeScope]::Children, $clientWindow)
+    $indicators = 'enter your credentials|credentials did not work|console session|identity.+verified|error code:\s*0x[\da-f]+'
+    foreach ($window in $windows) {
+        $visible = $window.FindAll([Windows.Automation.TreeScope]::Descendants,
+            [Windows.Automation.Condition]::TrueCondition)
+        foreach ($element in $visible) {
+            $label = $element.Current.Name
+            if (-not $element.Current.IsPassword -and $label -match $indicators) {
+                Write-Output $Matches[0]
+            }
+        }
+    }
+}
+
 function Wait-ForSecondSession([Diagnostics.Process] $Client) {
     $result = Join-Path $CaseRoot $SessionFile
     $deadline = [DateTime]::UtcNow.AddSeconds($RdpConnectionWaitSeconds)
@@ -46,7 +66,8 @@ function Wait-ForSecondSession([Diagnostics.Process] $Client) {
         Start-Sleep -Milliseconds 500
     } while ([DateTime]::UtcNow -lt $deadline)
     $task = Get-ScheduledTaskInfo -TaskName $TaskName
-    throw "The Remote Desktop logon task did not report a session. Task result $($task.LastTaskResult)."
+    $clientState = (Get-RdpClientState $Client) -join ' '
+    throw "The Remote Desktop logon task did not report a session. Task result $($task.LastTaskResult). $clientState"
 }
 
 function Invoke-RdpProbe {
@@ -68,6 +89,7 @@ function Invoke-RdpProbe {
         $connection = Join-Path $CaseRoot 'loopback.rdp'
         @(
             "full address:s:$name"
+            "username:s:$name\$SessionUser"
             'authentication level:i:1'
             'prompt for credentials:i:0'
             'enablecredsspsupport:i:1'
