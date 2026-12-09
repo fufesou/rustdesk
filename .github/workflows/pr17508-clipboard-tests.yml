@@ -99,6 +99,10 @@ jobs:
             case: wayland-to-x11
           - role: X11 controller and Wayland host
             case: x11-to-wayland
+            wayland_host: true
+          - role: X11 and Wayland image clipboard
+            case: image-clipboard
+            wayland_host: true
           - role: X11 host permission and legacy compatibility
             case: compatibility
     steps:
@@ -141,7 +145,7 @@ jobs:
           sudo apt-get -y -qq satisfy "$(dpkg-deb -f "$legacy" Depends)"
           dpkg-deb -x "$legacy" "$RUNNER_TEMP/legacy-desktop"
       - name: Prepare shared-memory screen capture for the Sway host
-        if: matrix.case == 'x11-to-wayland'
+        if: matrix.wayland_host
         run: |
           set -euo pipefail
           cd "$RUNNER_TEMP"

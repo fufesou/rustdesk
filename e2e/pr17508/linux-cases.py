@@ -9,6 +9,7 @@ from functools import partial
 from pathlib import Path
 
 import desktop
+import linux_images
 from common import PASSWORD, PORT, TEMP, cmd, host_configs, peer_name, peer_profile, record, summary, wait_for
 
 TARGET = f"127.0.0.1:{PORT}"
@@ -60,8 +61,8 @@ class Peer:
     def offer(self, *args, data=None):
         # The selection owner inherits stdout and stderr after the copy command forks.
         with (TEMP / f"{self.name}-clipboard.log").open("a") as log:
-            subprocess.run([*self.prefix, *args], input=data, text=True, stdout=log, stderr=log,
-                           check=True, timeout=10)
+            subprocess.run([*self.prefix, *args], input=data, encoding="utf-8" if isinstance(data, str) else None,
+                           stdout=log, stderr=log, check=True, timeout=10)
 
     def put(self, value, selection=CLIPBOARD):
         if self.name == "Wayland":
@@ -220,6 +221,15 @@ def pair(controller, host):
         cleanup(controller, host, enabled=True)
 
 
+def images(controller, host):
+    with hosting(host):
+        process = connect(controller, peer_profile(True, platform="Linux"))
+        try:
+            linux_images.roundtrip(controller, host)
+        finally:
+            stop(process)
+
+
 def concurrent_sessions(controller, host):
     options = host_configs()["RustDesk_local.toml"]
     controller.write("RustDesk_local.toml", options + "enable-open-new-connections-in-tabs = 'N'\n")
@@ -259,6 +269,7 @@ def run():
         cases = {
             "wayland-to-x11": partial(pair, wayland, x11),
             "x11-to-wayland": partial(pair, x11, wayland),
+            "image-clipboard": partial(images, x11, wayland),
             "compatibility": partial(compatibility, wayland, x11),
         }
         cases[os.environ["CLIPBOARD_LINUX_CASE"]]()
