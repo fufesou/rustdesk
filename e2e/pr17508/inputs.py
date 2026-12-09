@@ -13,7 +13,8 @@ ANDROID = "librustdesk.so.x86_64-linux-android"
 BRIDGE = "bridge-artifact"
 CI_WAIT_SECONDS = 90 * 60
 POLL_SECONDS = 30
-SHA = re.compile(r"\b[0-9a-f]{40}\b")
+CHECKOUT_COMMAND = re.compile(r'\[command\].*[/\\]git(?:\.exe)?"? log -1 --format=%H\s*$')
+CHECKOUT_SHA = re.compile(r"^\S+\s+([0-9a-f]{40})\s*$")
 TRACKING_BASE = "e2e/pr17508-clipboard"
 SOURCE_BRANCH = "fix/clipboard-clear-sync"
 PRODUCERS = ("build rustdesk android apk x86_64-linux-android",
@@ -68,17 +69,23 @@ def find_inputs(head):
     raise TimeoutError(f"No available CI artifacts for {head}")
 
 
+def checkout_revision(lines):
+    after_log = False
+    for raw in lines:
+        line = raw.decode(errors="replace")
+        if after_log and (match := CHECKOUT_SHA.fullmatch(line)):
+            return match.group(1)
+        after_log = bool(CHECKOUT_COMMAND.search(line))
+    return None
+
+
 def checkout_commit(job_id):
     command = ["gh", "api", "--allow-escape-sequences", f"{API}/actions/jobs/{job_id}/logs"]
     with subprocess.Popen(command, stdout=subprocess.PIPE) as process:
         try:
-            after_log = False
-            for raw in process.stdout:
-                line = raw.decode(errors="replace")
-                if after_log and (match := SHA.search(line)):
-                    return match.group()
-                if "git log -1 --format=" in line:
-                    after_log = True
+            revision = checkout_revision(process.stdout)
+            if revision is not None:
+                return revision
         finally:
             process.stdout.close()
             if process.poll() is None:
