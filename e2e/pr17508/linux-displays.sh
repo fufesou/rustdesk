@@ -26,6 +26,11 @@ if [[ ${1:-} == wayland ]]; then
   dbus-update-activation-environment WAYLAND_DISPLAY SWAYSOCK XDG_CURRENT_DESKTOP XDG_RUNTIME_DIR XDG_CONFIG_HOME
   pipewire &
   wireplumber &
+  if [[ -n ${CLIPBOARD_PORTAL_BACKEND:-} ]]; then
+    # Noble's portal requires DMA-BUF. The older backend captures the Pixman output through shared memory.
+    "$CLIPBOARD_PORTAL_BACKEND" -l INFO &
+    gdbus wait --session --timeout 10 org.freedesktop.impl.portal.desktop.wlr
+  fi
   printf '%s\n%s\n' "$DBUS_SESSION_BUS_ADDRESS" "$SWAYSOCK" > "$HOME/session-ready"
   wait "$compositor"
   exit
@@ -44,6 +49,7 @@ sudo install -m 700 -o rdclipboard "$script" "$wayland_home/wayland-session.sh"
 sudo -u rdclipboard -- test -x "$RUNNER_TEMP/desktop/usr/share/rustdesk/rustdesk"
 sudo -H -u rdclipboard -- env XDG_RUNTIME_DIR="$wayland_home/session" \
   XDG_CONFIG_HOME="$wayland_home/.config" XDG_CURRENT_DESKTOP=sway XDG_SESSION_TYPE=wayland \
+  CLIPBOARD_PORTAL_BACKEND="${CLIPBOARD_PORTAL_BACKEND:-}" \
   dbus-run-session -- bash "$wayland_home/wayland-session.sh" wayland > "$RUNNER_TEMP/sway.log" 2>&1 &
 session=$!
 trap 'status=$?; if ((status)); then cat "$RUNNER_TEMP/sway.log" >&2; fi; kill "$session" 2>/dev/null || true' EXIT

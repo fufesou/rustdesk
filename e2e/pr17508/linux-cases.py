@@ -3,7 +3,7 @@ import json
 import os
 import subprocess
 import time
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, field, replace
 from functools import partial
 from pathlib import Path
@@ -12,10 +12,17 @@ import desktop
 from common import PASSWORD, PORT, TEMP, cmd, host_configs, peer_name, peer_profile, record, summary, wait_for
 
 TARGET = f"127.0.0.1:{PORT}"
+SECOND_TARGET = f"127.0.0.2:{PORT}"
 WAYLAND_ACCOUNT = "rdclipboard"
 WINDOW_TIMEOUT = 65
 RETENTION_SECONDS = 3
 X11_READ = "from desktop import Gdk, Gtk; print(Gtk.Clipboard.get(Gdk.SELECTION_{}).wait_for_text() or '')"
+LOG_COUNT = (
+    "from pathlib import Path; "
+    "import sys; "
+    "logs = Path.home().joinpath('.local/share/logs/RustDesk', sys.argv[1]).glob('*.log'); "
+    "print(sum(log.read_text(errors='replace').count(sys.argv[2]) for log in logs))"
+)
 CLIPBOARD = "clipboard"
 PRIMARY = "primary"
 LEGACY_BINARY = TEMP / "legacy-desktop/usr/share/rustdesk/rustdesk"
@@ -46,6 +53,9 @@ class Peer:
     def app(self, *args):
         with (TEMP / f"{self.name}-{args[0][2:]}.log").open("a") as log:
             return subprocess.Popen([*self.prefix, self.binary, *args], stdout=log, stderr=log)
+
+    def session_count(self):
+        return int(self.run("/usr/bin/python3", "-c", LOG_COUNT, "flutter_ffi", "handle_peer_info :"))
 
     def offer(self, *args, data=None):
         # The selection owner inherits stdout and stderr after the copy command forks.
@@ -84,19 +94,19 @@ class Peer:
             desktop.clear()
         self.expect("")
 
-    def windows(self):
+    def windows(self, target=TARGET):
         if self.name == "Wayland":
             tree = json.loads(self.run("swaymsg", "-t", "get_tree", "-r"))
-            return [str(node["id"]) for node in tree_nodes(tree) if TARGET in (node["name"] or "")]
-        return [line.split()[0] for line in self.run("wmctrl", "-l").splitlines() if TARGET in line]
+            return [str(node["id"]) for node in tree_nodes(tree) if target in (node["name"] or "")]
+        return [line.split()[0] for line in self.run("wmctrl", "-l").splitlines() if target in line]
 
-    def close(self):
-        window, = self.windows()
+    def close(self, target=TARGET):
+        window, = self.windows(target)
         if self.name == "Wayland":
             self.run("swaymsg", f"[con_id={window}] kill")
         else:
             self.run("wmctrl", "-ic", window)
-        wait_for("Controller did not close the direct session", lambda: not desktop.established(PORT))
+        wait_for("Controller did not close the direct session", lambda: not connected(target))
 
 
 def stop(process):
@@ -128,12 +138,19 @@ def wayland_peer():
     return Peer("Wayland", home, (*command, "env", "-u", "DISPLAY", *settings))
 
 
-def connect(controller, profile):
-    controller.write("peers/" + peer_name(TARGET), profile)
-    process = controller.app("--connect", TARGET, "--password", PASSWORD)
+def connected(target):
+    host, port = target.rsplit(":", 1)
+    return bool(cmd(["ss", "-Htn", "state", "established", f"( dst {host} and dport = :{port} )"]))
+
+
+def connect(controller, profile, target=TARGET):
+    previous = controller.session_count()
+    controller.write("peers/" + peer_name(target), profile)
+    process = controller.app("--connect", target, "--password", PASSWORD)
     try:
         wait_for(f"{controller.name} did not open an authenticated clipboard session",
-                 lambda: bool(controller.windows()) and desktop.established(PORT), WINDOW_TIMEOUT)
+                 lambda: bool(controller.windows(target)) and connected(target)
+                 and controller.session_count() > previous, WINDOW_TIMEOUT)
     except BaseException:
         stop(process)
         raise
@@ -203,6 +220,25 @@ def pair(controller, host):
         cleanup(controller, host, enabled=True)
 
 
+def concurrent_sessions(controller, host):
+    options = host_configs()["RustDesk_local.toml"]
+    controller.write("RustDesk_local.toml", options + "enable-open-new-connections-in-tabs = 'N'\n")
+    with hosting(host), ExitStack() as sessions:
+        closing = connect(controller, peer_profile(True, platform="Linux", sync=False))
+        sessions.callback(stop, closing)
+        remaining = connect(controller, peer_profile(None, platform="Linux"), SECOND_TARGET)
+        sessions.callback(stop, remaining)
+        controller.put("RD-QA-other-session")
+        host.expect("RD-QA-other-session")
+        controller.close()
+        host.expect("")
+        controller.expect("RD-QA-other-session")
+        controller.put("RD-QA-other-session-recopy")
+        host.expect("RD-QA-other-session-recopy")
+        controller.close(SECOND_TARGET)
+        record("Opted-in disconnect leaves the other authenticated session's clipboard and synchronization intact")
+
+
 def compatibility(controller, x11):
     for permission in ("clipboard", "keyboard"):
         with hosting(x11, denied=permission):
@@ -210,6 +246,7 @@ def compatibility(controller, x11):
     legacy = replace(x11, binary=LEGACY_BINARY)
     with hosting(legacy):
         cleanup(controller, legacy, enabled=True, restriction="released 1.5.4 host retains its clipboard")
+    concurrent_sessions(controller, x11)
 
 
 def run():

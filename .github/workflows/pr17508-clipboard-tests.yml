@@ -137,6 +137,16 @@ jobs:
           echo "a211bbc1bc90c613fc337d3d93030f0e922a37bb6c53126f3a36a3c678f0a696  $legacy" | sha256sum -c
           sudo apt-get -y -qq satisfy "$(dpkg-deb -f "$legacy" Depends)"
           dpkg-deb -x "$legacy" "$RUNNER_TEMP/legacy-desktop"
+      - name: Prepare shared-memory screen capture for the Sway host
+        if: matrix.case == 'x11-to-wayland'
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          portal=xdg-desktop-portal-wlr_0.5.0-3_amd64.deb
+          curl -fsSL "https://archive.ubuntu.com/ubuntu/pool/universe/x/xdg-desktop-portal-wlr/$portal" -o "$portal"
+          echo "2665507d47454ceba7fbb8d7c2bb0f20f2ca7ccd079c02a3fd2675d36662dc00  $portal" | sha256sum -c
+          dpkg-deb -x "$portal" "$RUNNER_TEMP/sway-portal"
+          echo "CLIPBOARD_PORTAL_BACKEND=$RUNNER_TEMP/sway-portal/usr/libexec/xdg-desktop-portal-wlr" >> "$GITHUB_ENV"
       - name: Run authenticated clipboard cases
         env:
           CLIPBOARD_LINUX_CASE: ${{ matrix.case }}
