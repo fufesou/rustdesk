@@ -1,0 +1,180 @@
+"""Coordinate an authenticated clipboard test between two native desktop runners."""
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+from common import PASSWORD, TEMP, host_configs, peer_name, peer_profile, record, summary, wait_for
+from native_board import app_binary, clipboard
+
+SESSION_TIMEOUT = 90
+ARTIFACT_TIMEOUT = 600
+RETENTION_SECONDS = 3
+FIXTURE = TEMP / "native-session"
+PEER_ID = re.compile(r"[0-9]{6,16}")
+WINDOWS = sys.platform == "win32"
+REMOTE_PLATFORM = "Mac OS" if WINDOWS else "Windows"
+ARTIFACT = f"clipboard-{os.environ['PAIR_NAME']}"
+
+
+def command(args, *, data=None):
+    result = subprocess.run(args, input=data, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=30)
+    if result.returncode:
+        raise RuntimeError(f"{Path(args[0]).name} failed with exit status {result.returncode}")
+    return result.stdout
+
+
+def config_dir():
+    if WINDOWS:
+        return Path(os.environ["APPDATA"]) / "RustDesk/config"
+    return Path.home() / "Library/Application Support/com.carriez.RustDesk"
+
+
+def configure():
+    relay = os.environ["CLIPBOARD_TEST_RENDEZVOUS"]
+    key = os.environ["CLIPBOARD_TEST_SERVER_KEY"]
+    files = host_configs()
+    options = files["RustDesk2.toml"].replace("direct-server = 'Y'", "direct-server = 'N'")
+    options = options.replace("custom-rendezvous-server = '127.0.0.1'", f"custom-rendezvous-server = {json.dumps(relay)}")
+    files["RustDesk2.toml"] = options + f"key = {json.dumps(key)}\n"
+    dest = config_dir()
+    dest.mkdir(parents=True, exist_ok=True)
+    for name, content in files.items():
+        (dest / name).write_text(content, encoding="utf-8")
+
+
+def fetch_artifact(name):
+    args = ["gh", "run", "download", os.environ["GITHUB_RUN_ID"], "-R", os.environ["GITHUB_REPOSITORY"],
+            "-n", ARTIFACT + "-" + name, "-D", str(FIXTURE)]
+    deadline = time.monotonic() + ARTIFACT_TIMEOUT
+    while time.monotonic() < deadline:
+        result = subprocess.run(args, capture_output=True, timeout=60)
+        if result.returncode == 0:
+            return
+        if b"no artifacts found" not in result.stderr and b"no valid artifacts found" not in result.stderr:
+            raise RuntimeError(f"Unable to download the {name} fixture")
+        time.sleep(5)
+    raise TimeoutError(f"The other runner did not upload {name}")
+
+
+def create_key():
+    command(["openssl", "genpkey", "-algorithm", "RSA", "-out", FIXTURE / "secret.pem"])
+    command(["openssl", "pkey", "-in", FIXTURE / "secret.pem", "-pubout", "-out", FIXTURE / "public.pem"])
+
+
+def start_app(binary, *args):
+    with (FIXTURE / "app.log").open("ab") as log:
+        return subprocess.Popen([binary, *args], stdout=log, stderr=log, stdin=subprocess.DEVNULL)
+
+
+def identity(binary):
+    result = command([binary, "--get-id"]).decode().strip()
+    return result if PEER_ID.fullmatch(result) else ""
+
+
+def prepare_host():
+    fetch_artifact("key")
+    configure()
+    binary = app_binary()
+    clipboard("clear")
+    host = start_app(binary, "--server")
+    wait_for("The host did not start", lambda: host.poll() is None and bool(identity(binary)), SESSION_TIMEOUT)
+    data = json.dumps({"id": identity(binary), "password": PASSWORD}).encode()
+    command(["openssl", "pkeyutl", "-encrypt", "-pubin", "-inkey", FIXTURE / "public.pem", "-pkeyopt",
+             "rsa_padding_mode:oaep", "-out", FIXTURE / "peer.enc"], data=data)
+
+
+def host_connection():
+    fetch_artifact("peer")
+    data = command(["openssl", "pkeyutl", "-decrypt", "-inkey", FIXTURE / "secret.pem", "-in", FIXTURE / "peer.enc",
+                    "-pkeyopt", "rsa_padding_mode:oaep"])
+    peer = json.loads(data)
+    if not PEER_ID.fullmatch(peer["id"]):
+        raise ValueError("The encrypted connection fixture contains an invalid peer ID")
+    return peer
+
+
+def expect(value, message):
+    wait_for(message, lambda: clipboard("read") == value, SESSION_TIMEOUT)
+
+
+def host_clipboard():
+    expect("RD-QA-controller-copy", "The host did not receive the controller's initial copy")
+    clipboard("write", "RD-QA-host-ack")
+    expect("", "The controller's live clear did not reach the host")
+    clipboard("write", "RD-QA-clear-ack")
+    expect("RD-QA-controller-recopy", "The next controller copy did not reach the host")
+    record("Controller copy, clear, and recopy reached the native host clipboard")
+    clipboard("write", "RD-QA-host-copy")
+    expect("RD-QA-copy-ack", "The controller did not acknowledge the host copy")
+    clipboard("clear")
+    expect("RD-QA-host-clear-ack", "The controller did not acknowledge the host clear")
+    clipboard("write", "RD-QA-host-final")
+    expect("", "The opted-in disconnect did not clear the host clipboard")
+    time.sleep(RETENTION_SECONDS)
+    expect("", "The host clipboard did not stay empty after disconnect")
+    record("The host clipboard was cleared after the opted-in disconnect")
+
+
+def close_controller(process):
+    if WINDOWS:
+        script = f"if (!(Get-Process -Id {process.pid}).CloseMainWindow()) {{ throw 'No desktop session window' }}"
+        command(["powershell.exe", "-NoProfile", "-Command", "$ErrorActionPreference='Stop'; " + script])
+    else:
+        script = (f'tell application "System Events" to tell (first process whose unix id is {process.pid}) '
+                  'to click button 1 of window 1')
+        command(["osascript", "-e", script])
+    process.wait(timeout=SESSION_TIMEOUT)
+
+
+def controller_clipboard(process):
+    clipboard("write", "RD-QA-controller-copy")
+    expect("RD-QA-host-ack", "The native controller did not receive the host acknowledgement")
+    clipboard("clear")
+    expect("RD-QA-clear-ack", "The host did not acknowledge the controller clear")
+    clipboard("write", "RD-QA-controller-recopy")
+    expect("RD-QA-host-copy", "The initial host copy did not reach the controller")
+    clipboard("write", "RD-QA-copy-ack")
+    expect("", "The host's live clear did not reach the native controller")
+    clipboard("write", "RD-QA-host-clear-ack")
+    expect("RD-QA-host-final", "The next host copy did not reach the controller")
+    record("Host copy, clear, and recopy reached the native controller clipboard")
+    close_controller(process)
+    expect("RD-QA-host-final", "Disconnect changed the controller clipboard")
+    record("The controller clipboard was retained after disconnect")
+
+
+def run_controller():
+    peer = host_connection()
+    configure()
+    path = config_dir() / "peers" / peer_name(peer["id"])
+    path.parent.mkdir(exist_ok=True)
+    path.write_text(peer_profile(True, platform=REMOTE_PLATFORM), encoding="utf-8")
+    clipboard("clear")
+    process = start_app(app_binary(), "--connect", peer["id"], "--password", peer["password"], "--relay")
+    try:
+        controller_clipboard(process)
+    finally:
+        if process.poll() is None:
+            process.terminate()
+            process.wait(timeout=SESSION_TIMEOUT)
+
+
+def check_session(action):
+    try:
+        action()
+    finally:
+        summary()
+
+
+if __name__ == "__main__":
+    FIXTURE.mkdir(mode=0o700, exist_ok=True)
+    {
+        "key": create_key,
+        "prepare-host": prepare_host,
+        "host": lambda: check_session(host_clipboard),
+        "controller": lambda: check_session(run_controller),
+    }[sys.argv[1]]()

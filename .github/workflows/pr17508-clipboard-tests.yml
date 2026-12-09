@@ -185,7 +185,7 @@ jobs:
           github-token: ${{ github.token }}
           run-id: ${{ needs.native-producers.outputs[matrix.producer] }}
       - name: Verify the desktop bundle and the system clipboard
-        run: python e2e/pr17508/native-board.py
+        run: python e2e/pr17508/native_board.py
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         if: always()
         with:

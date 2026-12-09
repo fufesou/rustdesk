@@ -1,4 +1,4 @@
-"""Verify the system pasteboard in the interactive Windows or macOS runner session."""
+"""Access the system pasteboard in the interactive Windows or macOS runner session."""
 import os
 import subprocess
 import sys
