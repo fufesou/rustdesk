@@ -108,7 +108,10 @@ def registered(*, service=False):
 
 def install_windows_host(binary):
     configure(service=True)
-    command([binary, "--silent-install", "printer=0"], timeout=WINDOWS_INSTALL_TIMEOUT)
+    print("Installing the Windows host service", flush=True)
+    with (FIXTURE / "install.log").open("wb") as log:
+        subprocess.run([binary, "--silent-install", "printer=0"], stdin=subprocess.DEVNULL,
+                       stdout=log, stderr=subprocess.STDOUT, timeout=WINDOWS_INSTALL_TIMEOUT, check=True)
     service = "if ((Get-Service RustDesk).Status -ne 'Running') { throw 'RustDesk service is not running' }"
     command(["powershell.exe", "-NoProfile", "-Command", "$ErrorActionPreference='Stop'; " + service])
     return Path(os.environ["ProgramFiles"]) / "RustDesk/rustdesk.exe"
@@ -124,6 +127,7 @@ def prepare_host(*, download_key=True):
         binary = install_windows_host(binary)
     else:
         start_app(binary, "--server")
+    print("Waiting for host registration", flush=True)
     wait_for("The test host did not register on the public rendezvous server",
              lambda: registered(service=WINDOWS), SESSION_TIMEOUT)
     data = json.dumps({"id": identity(binary), "password": PASSWORD}).encode()
