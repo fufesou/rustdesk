@@ -1,9 +1,12 @@
 """Exercise clipboard state across real, authenticated RustDesk connections."""
+import os
 import time
 
 import desktop
 import phone
 from common import FORWARD, PASSWORD, PORT, cmd, peer_profile, record, summary, wait_for
+
+NATIVE_CLEAR_API = 28
 
 
 def phone_text(value):
@@ -13,7 +16,8 @@ def phone_text(value):
 def phone_empty():
     result = phone.probe("read")
     sdk = int(phone.shell("getprop", "ro.build.version.sdk"))
-    return result["empty"] and (result["count"] == 0 if sdk >= 28 else result["count"] <= 1)
+    expected_count = 0 if sdk >= NATIVE_CLEAR_API else 1
+    return result["empty"] and result["count"] == expected_count
 
 
 def x_equals(value):
@@ -127,27 +131,40 @@ def linux_controller_cleanup(cleanup, *, view=False):
     record(f"Linux controller disconnect, cleanup {label}: verified both independent clipboards")
 
 
-def run():
-    print(f"::add-mask::{PASSWORD}", flush=True)
-    server = None
+def run_android_controller():
+    server = desktop.host()
     try:
-        phone.configure()
-        server = desktop.host()
         live_phone_controller()
         phone_controller_cleanup(None)
         phone_controller_cleanup(True)
         phone_controller_cleanup(True, view=True)
-        phone.start_host()
-        cmd(["adb", "forward", f"tcp:{FORWARD}", f"tcp:{PORT}"])
-        live_linux_controller()
-        linux_controller_cleanup(None)
-        linux_controller_cleanup(True)
-        linux_controller_cleanup(True, view=True)
+    finally:
+        server.terminate()
+        server.wait(timeout=10)
+
+
+def run_linux_controller():
+    phone.start_host()
+    cmd(["adb", "forward", f"tcp:{FORWARD}", f"tcp:{PORT}"])
+    live_linux_controller()
+    linux_controller_cleanup(None)
+    linux_controller_cleanup(True)
+    linux_controller_cleanup(True, view=True)
+
+
+def run():
+    print(f"::add-mask::{PASSWORD}", flush=True)
+    try:
+        sdk = int(phone.shell("getprop", "ro.build.version.sdk"))
+        expected = int(os.environ.get("CLIPBOARD_ANDROID_API", sdk))
+        if expected != sdk:
+            raise AssertionError(f"Expected Android API {expected}, emulator reports {sdk}")
+        phone.configure()
+        if sdk >= NATIVE_CLEAR_API:
+            run_android_controller()
+        run_linux_controller()
     finally:
         summary()
-        if server is not None:
-            server.terminate()
-            server.wait(timeout=10)
 
 
 if __name__ == "__main__":

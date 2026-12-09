@@ -16,9 +16,21 @@ permissions:
 
 jobs:
   android-x11:
-    name: Android 14 and Linux X11
+    name: Android API ${{ matrix.api }} and Linux X11
     runs-on: ubuntu-24.04
     timeout-minutes: 55
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - api: 34
+            profile: pixel_6
+            target: google_apis
+          - api: 27
+            profile: pixel
+            target: default
+    env:
+      CLIPBOARD_ANDROID_API: ${{ matrix.api }}
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
         with:
@@ -58,10 +70,10 @@ jobs:
           df -h "$RUNNER_TEMP"
       - uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
         with:
-          api-level: 34
-          target: google_apis
+          api-level: ${{ matrix.api }}
+          target: ${{ matrix.target }}
           arch: x86_64
-          profile: pixel_6
+          profile: ${{ matrix.profile }}
           ram-size: 3072M
           disk-size: 4096M
           emulator-options: -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -camera-back none
@@ -69,7 +81,7 @@ jobs:
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         if: always()
         with:
-          name: clipboard-assertions
+          name: clipboard-assertions-android-${{ matrix.api }}
           path: ${{ runner.temp }}/clipboard-results.json
           if-no-files-found: ignore
           retention-days: 7
