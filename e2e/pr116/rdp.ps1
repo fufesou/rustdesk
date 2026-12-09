@@ -10,6 +10,7 @@ $RdpConnectionWaitSeconds = 45
 $SessionFile = 'interactive-session.txt'
 
 function Start-SessionProbe {
+    Write-Output '::notice title=Windows session setup::Creating the temporary logon account and task.'
     $password = 'Aa1!' + [Guid]::NewGuid().ToString('N')
     $securePassword = ConvertTo-SecureString $password -AsPlainText -Force
     $user = New-LocalUser -Name 'RdE2eSession' -Password $securePassword
@@ -54,13 +55,15 @@ function Invoke-RdpProbe {
         Where-Object { $_.Subject -eq "CN=$name" -and $_.NotAfter -gt [DateTime]::Now } |
         Sort-Object NotBefore -Descending | Select-Object -First 1
     if (-not $cert) { throw 'The runner did not provide a Remote Desktop listener certificate for its local name' }
-    $store = [Security.Cryptography.X509Certificates.X509Store]::new('Root', 'CurrentUser')
+    $publicCertificate = [Security.Cryptography.X509Certificates.X509Certificate2]::new($cert.RawData)
+    $store = [Security.Cryptography.X509Certificates.X509Store]::new('Root', 'LocalMachine')
     $store.Open('ReadWrite')
     $client = $null
     $secondarySession = $null
-    $addedCertificate = -not ($store.Certificates.Thumbprint -contains $cert.Thumbprint)
+    $addedCertificate = -not ($store.Certificates.Thumbprint -contains $publicCertificate.Thumbprint)
     try {
-        if ($addedCertificate) { $store.Add($cert) }
+        Write-Output '::notice title=Windows session setup::Trusting the local listener certificate for this run.'
+        if ($addedCertificate) { $store.Add($publicCertificate) }
         Start-SessionProbe
         $connection = Join-Path $CaseRoot 'loopback.rdp'
         @(
@@ -72,6 +75,7 @@ function Invoke-RdpProbe {
             'redirectprinters:i:0'
             'screen mode id:i:1'
         ) | Set-Content -LiteralPath $connection -Encoding Unicode
+        Write-Output '::notice title=Windows session setup::Starting the local Remote Desktop client.'
         $client = Start-Process mstsc.exe -ArgumentList "`"$connection`"" -WindowStyle Normal -PassThru
         $secondarySession = Wait-ForSecondSession $client
         Write-Output 'PASS: A temporary account logged on to a distinct interactive Windows session.'
@@ -82,8 +86,9 @@ function Invoke-RdpProbe {
         }
         if ($client -and -not $client.HasExited) { Stop-Process -Id $client.Id }
         cmdkey.exe "/delete:$CredentialTarget" | Out-Null
-        if ($addedCertificate) { $store.Remove($cert) }
+        if ($addedCertificate) { $store.Remove($publicCertificate) }
         $store.Dispose()
+        $publicCertificate.Dispose()
     }
 }
 
