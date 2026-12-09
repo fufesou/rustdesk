@@ -14,6 +14,7 @@ from native_board import app_binary, clipboard
 SESSION_TIMEOUT = 90
 ARTIFACT_TIMEOUT = 600
 RETENTION_SECONDS = 3
+WINDOWS_INSTALL_TIMEOUT = 240
 FIXTURE = TEMP / "native-session"
 PEER_ID = re.compile(r"[0-9]{6,16}")
 WINDOWS = sys.platform == "win32"
@@ -21,24 +22,27 @@ REMOTE_PLATFORM = "Mac OS" if WINDOWS else "Windows"
 ARTIFACT = f"clipboard-{os.environ['PAIR_NAME']}"
 
 
-def command(args, *, data=None):
-    result = subprocess.run(args, input=data, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=30)
+def command(args, *, data=None, timeout=30):
+    result = subprocess.run(args, input=data, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=timeout)
     if result.returncode:
         raise RuntimeError(f"{Path(args[0]).name} failed with exit status {result.returncode}")
     return result.stdout
 
 
-def config_dir():
+def config_dir(*, service=False):
     if WINDOWS:
-        return Path(os.environ["APPDATA"]) / "RustDesk/config"
+        base = Path(os.environ["APPDATA"])
+        if service:
+            base = Path(os.environ["WINDIR"]) / "ServiceProfiles/LocalService/AppData/Roaming"
+        return base / "RustDesk/config"
     return Path.home() / "Library/Application Support/com.carriez.RustDesk"
 
 
-def configure():
+def configure(*, service=False):
     files = host_configs()
     options = files["RustDesk2.toml"].replace("direct-server = 'Y'", "direct-server = 'N'")
     files["RustDesk2.toml"] = options.replace("custom-rendezvous-server = '127.0.0.1'\n", "")
-    dest = config_dir()
+    dest = config_dir(service=service)
     dest.mkdir(parents=True, exist_ok=True)
     for name, content in files.items():
         (dest / name).write_text(content, encoding="utf-8")
@@ -75,8 +79,8 @@ def identity(binary):
     return result
 
 
-def registered():
-    path = config_dir() / "RustDesk.toml"
+def registered(*, service=False):
+    path = config_dir(service=service) / "RustDesk.toml"
     try:
         with path.open("rb") as file:
             return tomllib.load(file).get("key_confirmed") is True
@@ -84,14 +88,25 @@ def registered():
         return False
 
 
+def install_windows_host(binary):
+    configure(service=True)
+    command([binary, "--silent-install", "printer=0"], timeout=WINDOWS_INSTALL_TIMEOUT)
+    service = "if ((Get-Service RustDesk).Status -ne 'Running') { throw 'RustDesk service is not running' }"
+    command(["powershell.exe", "-NoProfile", "-Command", "$ErrorActionPreference='Stop'; " + service])
+    return Path(os.environ["ProgramFiles"]) / "RustDesk/rustdesk.exe"
+
+
 def prepare_host():
     fetch_artifact("key")
     configure()
     binary = app_binary()
     clipboard("clear")
-    host = start_app(binary, "--server")
+    if WINDOWS:
+        binary = install_windows_host(binary)
+    else:
+        start_app(binary, "--server")
     wait_for("The test host did not register on the public rendezvous server",
-             lambda: host.poll() is None and registered(), SESSION_TIMEOUT)
+             lambda: registered(service=WINDOWS), SESSION_TIMEOUT)
     data = json.dumps({"id": identity(binary), "password": PASSWORD}).encode()
     command(["openssl", "pkeyutl", "-encrypt", "-pubin", "-inkey", FIXTURE / "public.pem", "-pkeyopt",
              "rsa_padding_mode:oaep", "-out", FIXTURE / "peer.enc"], data=data)
