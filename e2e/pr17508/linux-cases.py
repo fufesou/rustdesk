@@ -223,10 +223,11 @@ def pair(controller, host):
 def concurrent_sessions(controller, host):
     options = host_configs()["RustDesk_local.toml"]
     controller.write("RustDesk_local.toml", options + "enable-open-new-connections-in-tabs = 'N'\n")
+    controller.write("RustDesk_default.toml", "[options]\nclear-clipboard-on-disconnect = 'Y'\n")
     with hosting(host), ExitStack() as sessions:
-        closing = connect(controller, peer_profile(True, platform="Linux", sync=False))
+        closing = connect(controller, peer_profile(None, platform="Linux", sync=False))
         sessions.callback(stop, closing)
-        remaining = connect(controller, peer_profile(None, platform="Linux"), SECOND_TARGET)
+        remaining = connect(controller, peer_profile(False, platform="Linux"), SECOND_TARGET)
         sessions.callback(stop, remaining)
         controller.put("RD-QA-other-session")
         host.expect("RD-QA-other-session")
@@ -236,7 +237,8 @@ def concurrent_sessions(controller, host):
         controller.put("RD-QA-other-session-recopy")
         host.expect("RD-QA-other-session-recopy")
         controller.close(SECOND_TARGET)
-        record("Opted-in disconnect leaves the other authenticated session's clipboard and synchronization intact")
+        host.expect("RD-QA-other-session-recopy")
+        record("Inherited cleanup leaves the concurrent session intact and its per-peer opt-out preserves the host copy")
 
 
 def compatibility(controller, x11):
