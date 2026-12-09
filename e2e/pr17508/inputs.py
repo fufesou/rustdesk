@@ -28,6 +28,7 @@ WORKFLOWS = {
     ".github/workflows/pr17508-clipboard.yml",
     ".github/workflows/pr17508-clipboard-tests.yml",
     ".github/workflows/pr17508-native-session.yml",
+    ".github/workflows/pr17508-windows-files.yml",
 }
 
 
@@ -136,9 +137,9 @@ def desktop_manifest(head, platform):
     raise TimeoutError(f"No {platform} test bundle for {head}")
 
 
-def desktop_outputs():
+def desktop_outputs(platforms):
     source = os.environ["SOURCE"]
-    for platform in DESKTOP_INPUTS:
+    for platform in platforms:
         manifest = desktop_manifest(source, platform)
         with open(os.environ["GITHUB_OUTPUT"], "a") as out:
             out.write(f"{platform.lower()}={manifest['producer']}\n")
@@ -178,8 +179,8 @@ def main():
 
 
 if __name__ == "__main__":
-    if sys.argv[1:] == ["--desktop"]:
-        desktop_outputs()
+    if len(sys.argv) > 1 and sys.argv[1] == "--desktop":
+        desktop_outputs(sys.argv[2:] or DESKTOP_INPUTS)
     elif sys.argv[1:] == ["--reuse-packages"]:
         reusable_packages()
     else:

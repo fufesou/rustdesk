@@ -10,6 +10,7 @@ from pathlib import Path
 
 from common import PASSWORD, TEMP, host_configs, peer_name, peer_profile, record, summary, wait_for
 from native_board import app_binary, clipboard
+import windows_files
 
 SESSION_TIMEOUT = 90
 ARTIFACT_TIMEOUT = 600
@@ -48,9 +49,9 @@ def configure(*, service=False):
         (dest / name).write_text(content, encoding="utf-8")
 
 
-def fetch_artifact(name):
+def fetch_artifact(name, *, prefix=ARTIFACT, directory=FIXTURE):
     args = ["gh", "run", "download", os.environ["GITHUB_RUN_ID"], "-R", os.environ["GITHUB_REPOSITORY"],
-            "-n", ARTIFACT + "-" + name, "-D", str(FIXTURE)]
+            "-n", prefix + "-" + name, "-D", str(directory)]
     deadline = time.monotonic() + ARTIFACT_TIMEOUT
     while time.monotonic() < deadline:
         result = subprocess.run(args, capture_output=True, timeout=60)
@@ -112,9 +113,10 @@ def prepare_host():
              "rsa_padding_mode:oaep", "-out", FIXTURE / "peer.enc"], data=data)
 
 
-def host_connection():
-    fetch_artifact("peer")
-    data = command(["openssl", "pkeyutl", "-decrypt", "-inkey", FIXTURE / "secret.pem", "-in", FIXTURE / "peer.enc",
+def host_connection(prefix=ARTIFACT):
+    directory = FIXTURE if prefix == ARTIFACT else FIXTURE / prefix
+    fetch_artifact("peer", prefix=prefix, directory=directory)
+    data = command(["openssl", "pkeyutl", "-decrypt", "-inkey", FIXTURE / "secret.pem", "-in", directory / "peer.enc",
                     "-pkeyopt", "rsa_padding_mode:oaep"])
     peer = json.loads(data)
     if not PEER_ID.fullmatch(peer["id"]):
@@ -195,6 +197,37 @@ def check_session(action):
         summary()
 
 
+def file_controller():
+    configure()
+    local = config_dir() / "RustDesk_local.toml"
+    with local.open("a", encoding="utf-8") as options:
+        options.write("enable-open-new-connections-in-tabs = 'N'\n")
+    binary = app_binary()
+    processes = []
+
+    def connect(prefix):
+        peer = host_connection(prefix)
+        path = config_dir() / "peers" / peer_name(peer["id"])
+        path.parent.mkdir(exist_ok=True)
+        path.write_text(peer_profile(False, platform="Windows"), encoding="utf-8")
+        process = start_app(binary, "--connect", peer["id"], "--password", peer["password"], "--relay")
+        processes.append(process)
+        return process
+
+    try:
+        windows_files.controller(connect, close_controller)
+    finally:
+        for process in processes:
+            if process.poll() is None:
+                process.terminate()
+                process.wait(timeout=SESSION_TIMEOUT)
+
+
+def file_source():
+    windows_files.source()
+    fetch_artifact("complete", prefix=windows_files.SOURCE)
+
+
 if __name__ == "__main__":
     FIXTURE.mkdir(mode=0o700, exist_ok=True)
     {
@@ -202,4 +235,7 @@ if __name__ == "__main__":
         "prepare-host": prepare_host,
         "host": lambda: check_session(host_clipboard),
         "controller": lambda: check_session(run_controller),
+        "file-controller": lambda: check_session(file_controller),
+        "file-source": lambda: check_session(file_source),
+        "file-observer": lambda: check_session(windows_files.observer),
     }[sys.argv[1]]()
