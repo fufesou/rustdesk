@@ -175,7 +175,7 @@ def start_host():
 
 
 def direct_server_listening():
-    return any(line.split()[3].endswith(f":{PORT}") for line in shell("ss", "-Hltn").splitlines())
+    return any(line.split()[3].endswith(f":{PORT}") for line in shell("ss", "-ltn").splitlines()[1:])
 
 
 def consent():
