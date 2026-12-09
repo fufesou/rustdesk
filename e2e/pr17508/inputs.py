@@ -17,7 +17,11 @@ TRACKING_BASE = "e2e/pr17508-clipboard"
 SOURCE_BRANCH = "fix/clipboard-clear-sync"
 PRODUCERS = ("build rustdesk android apk x86_64-linux-android",
              "build rustdesk linux x86_64-unknown-linux-gnu")
-WORKFLOWS = {".github/workflows/pr17508-clipboard.yml", ".github/workflows/pr17508-clipboard-tests.yml"}
+WORKFLOWS = {
+    ".github/workflows/flutter-build.yml",
+    ".github/workflows/pr17508-clipboard.yml",
+    ".github/workflows/pr17508-clipboard-tests.yml",
+}
 
 
 def api(path):
