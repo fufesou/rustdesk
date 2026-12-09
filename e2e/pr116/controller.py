@@ -123,14 +123,30 @@ class Session:
         y = display.y + display.height // 2
         for mask in (MOUSE_MOVE, LEFT_DOWN, LEFT_UP):
             self.send(proto.Message(mouse_event=proto.MouseEvent(mask=mask, x=x, y=y)))
-        key = proto.KeyEvent(press=True, control_key=proto.F8, mode=proto.Legacy)
-        self.send(proto.Message(key_event=key))
+        self.press_key(proto.F8)
         marker = Path(os.environ["RD_E2E_CASE_ROOT"]) / "marker-changed"
         deadline = time.monotonic() + TIMEOUT
         while not marker.exists():
             if time.monotonic() >= deadline:
                 raise TimeoutError("The marker did not receive remote F8")
             time.sleep(0.25)
+
+    def press_key(self, control_key):
+        key = proto.KeyEvent(press=True, control_key=control_key, mode=proto.Legacy)
+        self.send(proto.Message(key_event=key))
+
+    def expect_consent_frame(self, display):
+        self.send(proto.Message(misc=proto.Misc(refresh_video=True)))
+
+        def matches(message):
+            for frame in message.video_frame.vp8s.frames:
+                if frame.key:
+                    pixel = decode_center(frame.data, display)
+                    if min(pixel) > MIN_BRIGHT_CHANNEL:
+                        return True
+            return False
+
+        self.wait_for("decoded Windows consent dialog", matches)
 
     def expect_marker(self, display, changed):
         self.send(proto.Message(misc=proto.Misc(refresh_video=True)))
@@ -178,13 +194,26 @@ def marker_matches(pixel, changed):
     return green > MIN_BRIGHT_CHANNEL and max(red, blue) < MAX_DARK_CHANNEL
 
 
-def host_check(phase):
+def host_check(phase, script="host.ps1"):
     case_root = Path(os.environ["RD_E2E_CASE_ROOT"])
     subprocess.run(
-        ["powershell.exe", "-NoProfile", "-File", str(case_root / "host.ps1"),
+        ["powershell.exe", "-NoProfile", "-File", str(case_root / script),
          "-Phase", phase, "-CaseRoot", str(case_root)],
         timeout=TIMEOUT + 10, check=True,
     )
+
+
+def verify_secure_desktop(session, display):
+    host_check("Start", "consent.ps1")
+    host_check("Wait", "consent.ps1")
+    try:
+        session.expect_consent_frame(display)
+        host_check("Wait", "consent.ps1")
+    finally:
+        session.press_key(proto.Escape)
+    host_check("ConfirmCancellation", "consent.ps1")
+    session.expect_marker(display, changed=True)
+    print("PASS: Secure-desktop video, remote Escape and normal desktop recovery.", flush=True)
 
 
 def run_session(reconnected):
@@ -207,6 +236,8 @@ def run_session(reconnected):
         session.press_marker_key(display)
         session.expect_marker(display, changed=True)
         print("PASS: Remote F8 reached the marker and changed the decoded desktop.", flush=True)
+        if os.environ["RD_E2E_BUILD"] == "pr116" and os.environ["RD_E2E_CASE"] == "standard":
+            verify_secure_desktop(session, display)
         session.disconnect()
 
 

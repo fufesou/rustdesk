@@ -128,9 +128,11 @@ function Confirm-PortableService {
 
 function Start-StandardHost([string] $Exe) {
     Write-Host 'Creating temporary Windows accounts.'
-    $userPassword = ConvertTo-SecureString ('Aa1!' + [guid]::NewGuid().ToString('N')) -AsPlainText -Force
+    $env:RD_E2E_STANDARD_PASSWORD = 'Aa1!' + [guid]::NewGuid().ToString('N')
+    $userPassword = ConvertTo-SecureString $env:RD_E2E_STANDARD_PASSWORD -AsPlainText -Force
     $standardUser = New-LocalUser -Name 'RdE2eStd' -Password $userPassword
-    $credential = [pscredential]::new("$env:COMPUTERNAME\$($standardUser.Name)", $userPassword)
+    $env:RD_E2E_STANDARD_USER = "$env:COMPUTERNAME\$($standardUser.Name)"
+    $credential = [pscredential]::new($env:RD_E2E_STANDARD_USER, $userPassword)
     $permissions = "*$($standardUser.SID):(OI)(CI)F"
     icacls.exe $CaseRoot /grant $permissions | Out-Null
     if ($LASTEXITCODE -ne 0) { throw 'Could not grant the test account access to its staged bundle' }
@@ -173,6 +175,7 @@ function Start-E2eHost {
     New-Item -ItemType Directory -Path $app -Force | Out-Null
     Copy-Item -Path "$bundle\*" -Destination $app -Recurse
     Copy-Item -LiteralPath $PSCommandPath -Destination (Join-Path $CaseRoot 'host.ps1')
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'consent.ps1') -Destination $CaseRoot
     $env:RD_E2E_PASSWORD = 'Aa1!' + [guid]::NewGuid().ToString('N')
     [IO.File]::WriteAllText((Join-Path $CaseRoot 'session-password.txt'), $env:RD_E2E_PASSWORD, $Utf8)
     $exe = Join-Path $app 'rustdesk.exe'
