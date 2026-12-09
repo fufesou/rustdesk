@@ -59,9 +59,28 @@ jobs:
         env:
           NDK: ${{ steps.ndk.outputs.ndk-path }}
           CARGO_NET_GIT_FETCH_WITH_CLI: 'true'
+          GRADLE_USER_HOME: ${{ runner.temp }}/pr17002-gradle
+          # Set to https://repo.maven.apache.org/maven2/ to restore Gradle's default endpoint.
+          PR17002_MAVEN_CENTRAL_URL: https://repo1.maven.org/maven2/
         run: |
           export JAVA_HOME="$JAVA_HOME_17_X64"
           export PATH="$JAVA_HOME/bin:$PATH"
+          mkdir -p "$GRADLE_USER_HOME/init.d"
+          cat > "$GRADLE_USER_HOME/init.d/pr17002-central.gradle" <<'GRADLE'
+          def central = URI.create(System.getenv('PR17002_MAVEN_CENTRAL_URL'))
+          def configureCentral = { repositories ->
+              repositories.withType(MavenArtifactRepository).configureEach { repository ->
+                  if (repository.url?.host == 'repo.maven.apache.org') {
+                      repository.url = central
+                  }
+              }
+          }
+          gradle.beforeProject { project ->
+              configureCentral(project.repositories)
+              configureCentral(project.buildscript.repositories)
+          }
+          GRADLE
+          echo "Maven Central endpoint: $PR17002_MAVEN_CENTRAL_URL"
           cargo metadata --manifest-path app/Cargo.toml --locked --format-version 1 > "$RUNNER_TEMP/cargo-metadata.json"
           sdk=$(dirname "$(dirname "$(command -v flutter)")")
           git -C "$sdk" apply "$PWD/app/.github/patches/flutter_3.24.4_dropdown_menu_enableFilter.diff"
