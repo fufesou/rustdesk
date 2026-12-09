@@ -14,9 +14,7 @@ env:
 
 jobs:
   windows:
-    if: >-
-      github.repository == 'fufesou/rustdesk' &&
-      !startsWith(github.event.head_commit.message, 'Record PR 116 Windows portable E2E evidence')
+    if: github.repository == 'fufesou/rustdesk'
     name: Windows x64 ${{ matrix.build }} / ${{ matrix.account }}
     runs-on: windows-2022
     timeout-minutes: 15
@@ -35,6 +33,9 @@ jobs:
             source: 3f009d166548db8110cd890c8582ee4dc919b9b4
           - build: pr116
             account: secure-desktop
+            source: 4cd9e7a3dc75e1c68d9e599760506a33d27ee9e4
+          - build: pr116
+            account: credential-dialog
             source: 4cd9e7a3dc75e1c68d9e599760506a33d27ee9e4
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
@@ -75,7 +76,7 @@ jobs:
         env:
           RD_E2E_SOURCE: ${{ matrix.source }}
           RD_E2E_BUILD: ${{ matrix.build }}
-          RD_E2E_CASE: ${{ matrix.account == 'secure-desktop' && 'standard' || matrix.account }}
+          RD_E2E_CASE: ${{ matrix.account == 'administrator' && 'administrator' || 'standard' }}
           RD_E2E_SUITE: ${{ matrix.account }}
         run: |
           $result = Join-Path $env:RUNNER_TEMP 'portable-result.txt'
@@ -98,9 +99,7 @@ jobs:
           retention-days: 7
 
   second-session:
-    if: >-
-      github.repository == 'fufesou/rustdesk' &&
-      !startsWith(github.event.head_commit.message, 'Record PR 116 Windows portable E2E evidence')
+    if: github.repository == 'fufesou/rustdesk'
     name: Windows x64 second interactive session
     runs-on: windows-2022
     timeout-minutes: 5
@@ -117,111 +116,3 @@ jobs:
             Write-Output "::error title=Windows session setup failed::$_"
             throw
           }
-
-  record-evidence:
-    if: >-
-      github.repository == 'fufesou/rustdesk' &&
-      startsWith(github.event.head_commit.message, 'Record PR 116 Windows portable E2E evidence')
-    runs-on: ubuntu-24.04
-    permissions:
-      actions: read
-      contents: read
-      pull-requests: write
-    steps:
-      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
-        with:
-          github-token: ${{ github.token }}
-          run-id: '48309381272'
-          pattern: portable-result-*
-          path: ${{ runner.temp }}/pr116-results
-
-      - uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b
-        with:
-          script: |
-            const fs = require('node:fs');
-            const path = require('node:path');
-            const repo = context.repo;
-            const prNumber = 116;
-            const testRun = 48309381272;
-            const testCommit = '590146fe057d5beea3459ddebba2251b7b014204';
-            const prHead = '41ac46e2db52f6fc2926f456c0f5b676630251b2';
-            const builtHead = '4cd9e7a3dc75e1c68d9e599760506a33d27ee9e4';
-            const baseline = '3f009d166548db8110cd890c8582ee4dc919b9b4';
-            const [run, pr, head, build] = await Promise.all([
-              github.rest.actions.getWorkflowRun({ ...repo, run_id: testRun }),
-              github.rest.pulls.get({ ...repo, pull_number: prNumber }),
-              github.rest.git.getCommit({ ...repo, commit_sha: prHead }),
-              github.rest.git.getCommit({ ...repo, commit_sha: builtHead }),
-            ]);
-            if (run.data.conclusion !== 'success' || run.data.head_sha !== testCommit) {
-              throw new Error('The expected Windows test run did not pass');
-            }
-            if (pr.data.head.sha !== prHead || head.data.tree.sha !== build.data.tree.sha) {
-              throw new Error('The verified source tree does not match the PR head');
-            }
-            const images = new Set();
-            for (const [name, source] of [['master', baseline], ['pr116', builtHead]]) {
-              for (const account of ['administrator', 'standard']) {
-                const folder = 'portable-result-' + name + '-' + account;
-                const file = path.join(process.env.RUNNER_TEMP, 'pr116-results', folder, 'portable-result.txt');
-                const data = fs.readFileSync(file);
-                const encoding = data[0] === 0xff && data[1] === 0xfe ? 'utf16le' : 'utf8';
-                const log = data.toString(encoding).replace(/^\uFEFF/, '');
-                const header = log.match(/^RustDesk source (\w+), Windows image (win22 [\d.]+), case (\w+)/m);
-                const legacy = name === 'master' ? 'True.' : 'False.';
-                const expected = [
-                  'Legacy handoff directory present: ' + legacy,
-                  'PASS: Initial connection decoded the desktop',
-                  'PASS: Remote F8 reached the marker',
-                  'PASS: Reconnect decoded the desktop',
-                ];
-                if (account === 'standard') {
-                  expected.push('RustDesk accepted the authorized elevation request.');
-                  expected.push('PASS: Portable service exited after the standard-user session disconnected.');
-                }
-                if (header?.[1] !== source || header[3] !== account || expected.some(line => !log.includes(line))) {
-                  throw new Error('Missing verified result for ' + folder);
-                }
-                images.add(header[2]);
-              }
-            }
-            const body = pr.data.body ?? '';
-            const newline = body.includes('\r\n') ? '\r\n' : '\n';
-            const heading = /^## End-to-end test on real devices\r?$/m.exec(body);
-            if (!heading) throw new Error('The PR end-to-end test section is missing');
-            const start = heading.index + heading[0].length;
-            const remainder = body.slice(start);
-            const end = /^## /m.exec(remainder)?.index ?? remainder.length;
-            const section = remainder.slice(0, end);
-            const marker = '<!-- pr116-hosted-e2e -->';
-            const limits = '**Not tested / could not reproduce:**';
-            const insert = section.indexOf(limits);
-            if (insert < 0) throw new Error('The PR needs its end-to-end limits label');
-            if (section.includes(marker)) {
-              core.info('Verified results already appear in the PR');
-              return;
-            }
-            const evidence = [
-              marker,
-              '**GitHub-hosted Windows results**',
-              '',
-              'All four jobs passed on x64 Windows Server 2022 (' + [...images].join(', ') + '). The portable Flutter host and the protocol controller shared one interactive Windows session and connected directly over loopback.',
-              '',
-              '- The administrator and standard-user jobs on both builds decoded the desktop, delivered a click and F8 to change the marker, and decoded the updated desktop after reconnecting.',
-              '- Both standard-user jobs supplied temporary administrator credentials through RustDesk. The SYSTEM helper ran and exited on each of the two connections.',
-              '- Both builds used shared-memory capture. The legacy handoff directory appeared only in the two baseline jobs.',
-              '',
-              'The baseline bundle came from 3f009d166. The PR bundle came from 4cd9e7a3d, which has the same Git tree as PR head 41ac46e2d. [Build artifacts](https://github.com/fufesou/rustdesk/actions/runs/48301164276) · [Windows E2E run](https://github.com/fufesou/rustdesk/actions/runs/48309381272)',
-              '',
-              '',
-            ].join(newline);
-            const environment = '- GitHub-hosted windows-2022 x64. See the hosted Windows results below.';
-            const coverage = 'Secure-desktop UAC, typing into the credential dialog, mapping-name and handle-lifetime checks, and a second interactive session remain pending.';
-            const before = section.slice(0, insert).replace(/- Windows cross-account run pending for .+?\./, environment);
-            const after = section.slice(insert).replace('The cross-account Windows scenarios are pending.', coverage);
-            await github.rest.pulls.update({
-              ...repo,
-              pull_number: prNumber,
-              body: body.slice(0, start) + before + evidence + after + remainder.slice(end),
-            });
-            core.info('Published the verified Windows E2E results to PR #116');

@@ -192,6 +192,13 @@ function Invoke-SessionTest {
         [Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpListeners() |
             Where-Object Port -eq $DirectPort
     }
+    if ($env:RD_E2E_SUITE -eq 'credential-dialog') {
+        & (Join-Path $PSScriptRoot 'credentials.ps1') -CaseRoot $CaseRoot -Port $DirectPort
+        Wait-For 'the portable service started by the GUI' { Get-StagedProcess $ServiceFlag }
+        Confirm-PortableService
+        Write-Output 'PASS: The RustDesk credential dialog elevated the standard-user session.'
+        return
+    }
     $markerArgs = "-NoProfile -File `"$CaseRoot\host.ps1`" -Phase Marker -CaseRoot `"$CaseRoot`""
     $marker = Start-Process powershell.exe -ArgumentList $markerArgs -WindowStyle Hidden -PassThru
     try {
