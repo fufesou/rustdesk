@@ -34,12 +34,12 @@ PASSWORD = secrets.token_hex(16)
 OFFLINE_OPTIONS = "custom-rendezvous-server = '127.0.0.1'\nenable-lan-discovery = 'N'\n"
 KEYBOARD_BUTTON = 2  # After Disconnect and Display settings.
 TOOLBAR_START = HEIGHT * 0.85
-# Key centers in Gboard's touchable area for the emulator's English layout.
-KEY_ROWS = [("qwertyuiop", .05, .26), ("asdfghjkl", .10, .47), ("zxcvbnm", .20, .67)]
+# Row offsets in pixels at DENSITY. The touchable region also includes the navigation bar.
+KEY_ROWS = [("qwertyuiop", .05, 113), ("asdfghjkl", .10, 200), ("zxcvbnm", .20, 288)]
 KEY_SPACING = .10
 ACTION_COLUMN = .92
-ACTION_ROWS = {"Backspace": .67, "Return": .88}
-SUGGESTION_STRIP_HEIGHT = 1 / 6
+ACTION_ROWS = {"Backspace": 288, "Return": 376}
+SUGGESTION_STRIP_HEIGHT = 68
 
 
 def command(*args):
@@ -195,22 +195,22 @@ def keyboard_bounds():
     region = re.search(r"touchable region=SkRegion\(\((\d+),(\d+),(\d+),(\d+)\)\)", window[1]) if window else None
     if not region:
         raise RuntimeError("Gboard did not expose a single touchable keyboard rectangle")
-    return tuple(map(int, region.groups()))
+    return tuple(map(int, region.groups()[:3]))
 
 
 def key(letter):
-    left, top, right, bottom = keyboard_bounds()
-    for row, start, height in KEY_ROWS:
+    left, top, right = keyboard_bounds()
+    for row, start, offset in KEY_ROWS:
         if letter in row:
-            tap(left + (start + KEY_SPACING * row.index(letter)) * (right - left), top + height * (bottom - top))
+            tap(left + (start + KEY_SPACING * row.index(letter)) * (right - left), top + offset)
             return
-    tap(left + ACTION_COLUMN * (right - left), top + ACTION_ROWS[letter] * (bottom - top))
+    tap(left + ACTION_COLUMN * (right - left), top + ACTION_ROWS[letter])
 
 
 def choose_hello():
-    x, y, right, bottom = keyboard_bounds()
+    x, y, right = keyboard_bounds()
     with Image.open(BytesIO(screenshot("candidates"))) as image:
-        strip = image.crop((x, y, right, y + round((bottom - y) * SUGGESTION_STRIP_HEIGHT)))
+        strip = image.crop((x, y, right, y + SUGGESTION_STRIP_HEIGHT))
         strip.save(EVIDENCE / "candidate-strip.png")
     tsv = command("tesseract", str(EVIDENCE / "candidate-strip.png"), "stdout", "--psm", "7", "tsv")
     for word in csv.DictReader(StringIO(tsv), delimiter="\t"):
