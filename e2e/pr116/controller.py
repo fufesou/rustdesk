@@ -199,6 +199,7 @@ def run_session(reconnected):
         session.expect_marker(display, changed=reconnected)
         if reconnected:
             print("PASS: Reconnect decoded the desktop through the portable service.", flush=True)
+            session.disconnect()
             return
 
         print("PASS: Initial connection decoded the desktop through the portable service.", flush=True)
@@ -210,9 +211,9 @@ def run_session(reconnected):
 
 def main():
     run_session(reconnected=False)
-    if os.environ["RD_E2E_CASE"] == "standard":
-        host_check("WaitExit")
+    host_check("WaitForDisconnect")
     run_session(reconnected=True)
+    host_check("WaitForDisconnect")
 
 
 if __name__ == "__main__":

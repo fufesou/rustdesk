@@ -1,5 +1,5 @@
 param(
-    [ValidateSet('Run', 'Prepare', 'Marker', 'CheckService', 'WaitExit')]
+    [ValidateSet('Run', 'Prepare', 'Marker', 'CheckService', 'WaitForDisconnect')]
     [string] $Phase = 'Run',
     [string] $CaseRoot
 )
@@ -9,6 +9,8 @@ $ProgressPreference = 'SilentlyContinue'
 $WaitSeconds = 40
 $DirectPort = 21118
 $SystemSid = 'S-1-5-18'
+$ServiceFlag = '\s"?--run-as-system"?(?:\s|$)'
+$ConnectionManagerFlag = '\s"?--cm"?(?:\s|$)'
 $Utf8 = [Text.UTF8Encoding]::new($false)
 
 function Wait-For([string] $Description, [scriptblock] $Check) {
@@ -66,14 +68,14 @@ function Show-TestMarker {
     [Windows.Forms.Application]::Run($form)
 }
 
-function Get-PortableService {
+function Get-StagedProcess([string] $Flag) {
     $exe = Join-Path $CaseRoot 'app\rustdesk.exe'
     Get-CimInstance -ClassName Win32_Process -Filter "Name = 'rustdesk.exe'" |
-        Where-Object { $_.ExecutablePath -eq $exe -and $_.CommandLine -match '\s--run-as-system\s' }
+        Where-Object { $_.ExecutablePath -eq $exe -and $_.CommandLine -match $Flag }
 }
 
 function Confirm-PortableService {
-    $service = @(Get-PortableService)
+    $service = @(Get-StagedProcess $ServiceFlag)
     if ($service.Count -ne 1) { throw "Expected one portable service process, saw $($service.Count)" }
     $owner = Invoke-CimMethod -InputObject $service[0] -MethodName GetOwnerSid
     if ($owner.ReturnValue -ne 0 -or $owner.Sid -ne $SystemSid) {
@@ -115,9 +117,10 @@ function Start-StandardHost([string] $Exe) {
     if (-not $setup.WaitForExit($WaitSeconds * 1000)) {
         throw 'Timed out configuring RustDesk as the standard test user'
     }
-    if ($setup.ExitCode -ne 0) {
+    # The child writes log-path.txt after both configuration files are ready.
+    if (-not (Test-Path -LiteralPath (Join-Path $CaseRoot 'log-path.txt'))) {
         $diagnostic = [string](Get-Content -LiteralPath $setupErrors -Raw)
-        throw "Standard-user configuration exited with code $($setup.ExitCode). $diagnostic"
+        throw "Standard-user configuration did not complete. $diagnostic"
     }
     Start-Process -FilePath $Exe -WorkingDirectory (Split-Path $Exe) -Credential $credential `
         -LoadUserProfile -WindowStyle Hidden -PassThru
@@ -162,9 +165,14 @@ switch ($Phase) {
     'Prepare' { Initialize-HostProfile }
     'Marker' { Show-TestMarker }
     'CheckService' { Confirm-PortableService }
-    'WaitExit' {
-        Wait-For 'the portable service to close after disconnect' { -not (Get-PortableService) }
-        Write-Output 'PASS: Portable service exited after the standard-user session disconnected.'
+    'WaitForDisconnect' {
+        Wait-For 'the connection manager to close the previous session' {
+            -not (Get-StagedProcess $ConnectionManagerFlag)
+        }
+        if ($env:RD_E2E_CASE -eq 'standard') {
+            Wait-For 'the portable service to close after disconnect' { -not (Get-StagedProcess $ServiceFlag) }
+            Write-Output 'PASS: Portable service exited after the standard-user session disconnected.'
+        }
     }
     'Run' {
         $CaseRoot = Join-Path $env:ProgramData "rustdesk-e2e-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
