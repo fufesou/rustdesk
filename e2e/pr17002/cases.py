@@ -1,6 +1,7 @@
 """Run native keyboard scenarios against the Android and X11 fixture."""
 
 import re
+import shlex
 import struct
 import subprocess
 import sys
@@ -154,9 +155,18 @@ def korean_keyboard():
         expect_text(prefix + syllable, f"Gboard Korean {action}")
 
 
-def hardware_key(device, keycode, value):
-    shell("su", "0", "sendevent", device, EV_KEY, keycode, value)
-    shell("su", "0", "sendevent", device, *SYN_REPORT)
+def send_shift_tab(device):
+    commands = []
+    for keycode, value in (
+        (KEY_LEFT_SHIFT, KEY_DOWN),
+        (KEY_TAB, KEY_DOWN),
+        (KEY_TAB, KEY_UP),
+        (KEY_LEFT_SHIFT, KEY_UP),
+    ):
+        commands.append(shlex.join(("sendevent", device, EV_KEY, keycode, value)))
+        commands.append(shlex.join(("sendevent", device, *SYN_REPORT)))
+    # Release Tab on Android without waiting on X11, so a busy runner cannot hold it across a repeat.
+    shell(shlex.join(("su", "0", "sh", "-c", " && ".join(commands))))
 
 
 def tab_events():
@@ -170,16 +180,7 @@ def shift_tab_during_composition():
     if len(devices) != 1:
         raise RuntimeError(f"Expected one emulator hardware keyboard, found {devices!r}")
     (device,) = devices
-    hardware_key(device, KEY_LEFT_SHIFT, KEY_DOWN)
-    try:
-        wait_for("X11 did not receive Left Shift down", lambda: "Shift_L down False" in tab_events())
-        hardware_key(device, KEY_TAB, KEY_DOWN)
-        try:
-            wait_for("X11 did not receive Tab down", lambda: any("Tab down" in e for e in tab_events()))
-        finally:
-            hardware_key(device, KEY_TAB, KEY_UP)
-    finally:
-        hardware_key(device, KEY_LEFT_SHIFT, KEY_UP)
+    send_shift_tab(device)
     events = wait_for(
         "X11 did not receive both key releases",
         lambda: observed if len(observed := tab_events()) >= len(SHIFT_TAB_EVENTS) else None,
