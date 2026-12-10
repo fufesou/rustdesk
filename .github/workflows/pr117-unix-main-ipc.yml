@@ -1,0 +1,80 @@
+name: PR 117 Unix main IPC E2E
+
+on:
+  push:
+    branches: [e2e/pr117-unix-main-ipc]
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    if: github.repository == 'fufesou/rustdesk'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          persist-credentials: false
+          submodules: recursive
+
+      - name: Install Ubuntu build and display dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            clang cmake dbus-x11 g++ gcc libasound2-dev \
+            libgstreamer-plugins-base1.0-dev libgstreamer1.0-dev libgtk-3-dev \
+            libpulse-dev libunwind-dev libva-dev libvdpau-dev libxcb-randr0-dev \
+            libxcb-shape0-dev libxcb-xfixes0-dev libxdo-dev libxfixes-dev \
+            nasm xauth xvfb
+
+      - uses: lukka/run-vcpkg@b1a0dd252f06b9e25b3c022a9a03bd7a427fb6a2 # v11
+        with:
+          vcpkgDirectory: /opt/artifacts/vcpkg
+          vcpkgGitCommitId: 9e593bb18ea69cc5095e012465dcd675a822ed0d
+
+      - name: Install vcpkg dependencies
+        run: '"$VCPKG_ROOT/vcpkg" install --x-install-root="$VCPKG_ROOT/installed"'
+
+      - uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9
+        with:
+          toolchain: stable
+
+      - name: Build RustDesk and the IPC regression test
+        id: build
+        run: |
+          cargo build --locked --bin rustdesk
+          cargo test --locked --lib --no-run
+
+      - name: Read the live server's ID through same-user main IPC
+        id: same-user
+        run: timeout 60s dbus-run-session -- xvfb-run -a python3 e2e/pr117/main_ipc.py target/debug/rustdesk
+
+      - name: Run the main IPC peer UID regression test
+        id: peer-uid
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          test_name=ipc::unix_credentials::tests::main_ipc_connection_checks_peer_uid
+          timeout 60s cargo test --locked --lib "$test_name" -- --exact | tee "$RUNNER_TEMP/pr117-test.txt"
+          grep -Fx "test $test_name ... ok" "$RUNNER_TEMP/pr117-test.txt"
+
+      - name: Record test results
+        if: always()
+        env:
+          SAME_USER_RESULT: ${{ steps.same-user.outcome }}
+          PEER_UID_RESULT: ${{ steps.peer-uid.outcome }}
+        run: |
+          result="$RUNNER_TEMP/pr117-main-ipc.txt"
+          printf 'Ubuntu 24.04 at commit `%s`\n\n- Same-user main IPC: %s\n- Peer UID regression: %s\n' \
+            "$GITHUB_SHA" "$SAME_USER_RESULT" "$PEER_UID_RESULT" > "$result"
+          cat "$result" >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: always()
+        with:
+          name: pr117-main-ipc-result
+          path: ${{ runner.temp }}/pr117-main-ipc.txt
+          retention-days: 7
