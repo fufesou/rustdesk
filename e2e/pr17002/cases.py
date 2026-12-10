@@ -17,13 +17,13 @@ from ime import (
     expect_text,
     key,
     keyboard_is_visible,
-    long_press_space,
     open_keyboard,
     remote_keybar_is_visible,
     run_test,
     screen,
     screenshot,
     shell,
+    switch_gboard_language,
     tap,
     wait_for,
 )
@@ -139,12 +139,7 @@ def korean_keyboard():
     key("Return")
     prefix = "des\na\ntomorrow works\nhello\n"
     expect_text(prefix, "Native Return finished the English text")
-    long_press_space()
-    tap_gboard_label("두벌식")
-    wait_for("Gboard's keyboard picker did not close", lambda: not gboard_bounds("Change keyboard"))
-    if not keyboard_is_visible():
-        print("The Gboard picker dismissed the keyboard; reopening it for the Korean input case.", flush=True)
-        open_keyboard()
+    switch_gboard_language()
     screenshot("korean-keyboard")
     # On the 2-Bulsik layout, the QWERTY positions r and k are ㄱ and ㅏ.
     for button, syllable, action in (
