@@ -461,11 +461,7 @@ class InputModel {
   int _lastButtons = 0;
   int _pressedMouseButtons = 0;
   Offset lastMousePos = Offset.zero;
-  // Latest local pointer position mapped to absolute remote desktop coordinates.
-  // Used to select the native cursor's display scale in Linux All Displays mode,
-  // without waiting for a host position update. Keep it separate from the
-  // host-reported position used to paint the remote cursor.
-  final remotePointerPosition = Rxn<Offset>();
+  final localCursorDisplayScale = Rxn<double>();
   int _lastWheelTsUs = 0;
 
   // Wheel acceleration thresholds.
@@ -2303,21 +2299,17 @@ class InputModel {
       onExit: onExit,
       buttons: buttons,
     );
-    _rememberRemotePointer(point, isMoveEvent);
-    return point;
-  }
-
-  void _rememberRemotePointer(Point? point, bool isMove) {
-    final peer = parent.target!.ffiModel;
-    if (point == null ||
-        !isMove ||
-        !(isDesktop || isWebDesktop) ||
-        peer.pi.currentDisplay != kAllDisplayValue ||
-        !peer.isPeerLinux) {
-      return;
+    // A drag can reach a different window without hovering its display widget.
+    if (point != null &&
+        isMoveEvent &&
+        buttons != 0 &&
+        (isDesktop || isWebDesktop) &&
+        ffiModel.isPeerLinux &&
+        ffiModel.pi.currentDisplay == kAllDisplayValue) {
+      localCursorDisplayScale.value = ffiModel.pi
+          .displayScaleAt(Offset(point.x.toDouble(), point.y.toDouble()));
     }
-    remotePointerPosition.value =
-        Offset(point.x.toDouble(), point.y.toDouble());
+    return point;
   }
 
   bool _isInCurrentWindow(double x, double y) {
