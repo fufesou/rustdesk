@@ -87,8 +87,6 @@ jobs:
       matrix:
         suite: [cold-100-100, cold-100-200, cold-200-100, cold-200-200, compat, overlay, drag, replay]
     env:
-      PR80_EVIDENCE: ${{ runner.temp }}/pr80-evidence
-      PR80_PACKAGES: ${{ runner.temp }}/pr80-packages
       PR80_SUITE: ${{ matrix.suite }}
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
@@ -100,9 +98,12 @@ jobs:
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
         with:
           pattern: peer-*
-          path: ${{ env.PR80_PACKAGES }}
+          path: ${{ runner.temp }}/pr80-packages
       - name: Install the packages' runtime and X11 tools
+        if: '!cancelled()'
         id: runtime
+        env:
+          PR80_PACKAGES: ${{ runner.temp }}/pr80-packages
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq xvfb xdotool openbox xsettingsd dbus-x11 x11-utils x11-xserver-utils \
@@ -117,6 +118,8 @@ jobs:
       - name: Run real desktop cases
         if: '!cancelled()'
         env:
+          PR80_EVIDENCE: ${{ runner.temp }}/pr80-evidence
+          PR80_PACKAGES: ${{ runner.temp }}/pr80-packages
           PR80_SETUP: ${{ steps.runtime.outcome }}
           PYTHONPATH: ${{ runner.temp }}/pr80-proto
         run: /usr/bin/python3 -u e2e/pr80/cases.py
@@ -124,7 +127,7 @@ jobs:
         if: always()
         with:
           name: x11-${{ matrix.suite }}
-          path: ${{ env.PR80_EVIDENCE }}
+          path: ${{ runner.temp }}/pr80-evidence
           if-no-files-found: error
           retention-days: 7
           overwrite: true
