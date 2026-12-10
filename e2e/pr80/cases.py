@@ -86,7 +86,6 @@ def peer_settings(folder):
     fields = {"view_style": {"adaptive", "original", "custom"},
               "scroll_style": {"scrollbar", "scrollauto", "scrolledge"},
               "show_remote_cursor": {True, False}}
-    options = {"zoom-cursor": {"Y", "N"}, "custom_scale_percent": {"75"}}
     configs = []
     for path in sorted(folder.glob("**/viewer/config/rustdesk/peers/*.toml")):
         try:
@@ -95,8 +94,8 @@ def peer_settings(folder):
             configs.append({"settings": "invalid TOML"})
             continue
         visible = {key: safe_setting(config.get(key), allowed) for key, allowed in fields.items()}
-        visible.update({key: safe_setting(config.get("options", {}).get(key), allowed)
-                        for key, allowed in options.items()})
+        visible["zoom-cursor"] = safe_setting(config.get("options", {}).get("zoom-cursor"), {"Y", ""})
+        visible["custom_scale_percent"] = safe_setting(config.get("ui_flutter", {}).get("custom_scale_percent"), {"75"})
         visible["saved_session"] = bool(config.get("info", {}).get("platform"))
         configs.append(visible)
     return configs
