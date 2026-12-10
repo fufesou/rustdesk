@@ -3,15 +3,14 @@ set -euo pipefail
 
 share=/mnt/pr118
 mode=$1
-export DISPLAY=:0 XAUTHORITY="$HOME/.Xauthority" XDG_SESSION_TYPE=x11
+desktop=$2
+export XDG_SESSION_TYPE="$desktop"
 export XDG_RUNTIME_DIR="/run/user/$(id -u)"
 export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"
 
-install_desktop() {
-    sudo apt-get update -qq
+install_x11() {
     sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq \
-        lightdm lightdm-gtk-greeter openbox xserver-xorg xserver-xorg-input-libinput \
-        x11-utils xinput dbus-x11 python3-gi gir1.2-gtk-3.0 python3-evdev libayatana-appindicator3-1
+        lightdm lightdm-gtk-greeter openbox xserver-xorg xserver-xorg-input-libinput x11-utils xinput
     sudo install -d /etc/lightdm/lightdm.conf.d
     sudo tee /etc/lightdm/lightdm.conf.d/90-pr118.conf >/dev/null <<'EOF'
 [Seat:*]
@@ -25,16 +24,47 @@ EOF
     sudo systemctl restart lightdm
 }
 
-wait_for_x11() {
+install_wayland() {
+    sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq \
+        gdm3 gnome-session gnome-shell xdg-desktop-portal-gnome pipewire wireplumber
+    sudo tee /etc/gdm3/custom.conf >/dev/null <<'EOF'
+[daemon]
+WaylandEnable=true
+AutomaticLoginEnable=true
+AutomaticLogin=e2e
+DefaultSession=gnome.desktop
+EOF
+    sudo systemctl enable gdm3
+    sudo systemctl restart gdm3
+}
+
+wait_for_desktop() {
     for attempt in {1..40}; do
         session=$(loginctl list-sessions --no-legend | awk '$3 == "e2e" && $4 == "seat0" { print $1; exit }')
-        if [[ -n "$session" ]] && [[ $(loginctl show-session "$session" -p Type --value) == x11 ]] \
-            && xdpyinfo >/dev/null 2>&1; then
+        if [[ -n "$session" && $(loginctl show-session "$session" -p Type --value) == "$desktop" ]] \
+            && select_display >/dev/null 2>&1; then
             return
         fi
         sleep 1
     done
-    echo 'The dedicated guest did not start a native Xorg logind session' >&2
+    echo "The dedicated guest did not start a native $desktop logind session" >&2
+    return 1
+}
+
+select_display() {
+    if [[ "$desktop" == x11 ]]; then
+        export DISPLAY=:0 XAUTHORITY="$HOME/.Xauthority" GDK_BACKEND=x11
+        xdpyinfo >/dev/null
+        return
+    fi
+    sockets=("$XDG_RUNTIME_DIR"/wayland-[0-9]*)
+    for socket in "${sockets[@]}"; do
+        if [[ -S "$socket" ]]; then
+            export WAYLAND_DISPLAY="${socket##*/}" GDK_BACKEND=wayland
+            return
+        fi
+    done
+    echo 'The Wayland session did not create a compositor socket' >&2
     return 1
 }
 
@@ -66,8 +96,15 @@ wait_for_target() {
     return 1
 }
 
-install_desktop
-wait_for_x11
+sudo apt-get update -qq
+sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq \
+    dbus-x11 python3-gi gir1.2-gtk-3.0 python3-evdev libinput-tools libayatana-appindicator3-1
+case "$desktop" in
+    x11) install_x11 ;;
+    wayland) install_wayland ;;
+    *) echo "Unknown guest desktop: $desktop" >&2; exit 1 ;;
+esac
+wait_for_desktop
 install_rustdesk
 nohup /usr/bin/python3 "$share/portable.py" --target-only "$share/position" \
     > "$share/guest-target.log" 2>&1 </dev/null &
@@ -76,5 +113,5 @@ if [[ "$mode" == high-resolution ]]; then
         > "$share/guest-wheel.log" 2>&1 </dev/null &
 fi
 wait_for_target
-printf 'guest=%s\nguest_kernel=%s\nbackend=installed Xorg + libinput\n' \
-    "$(lsb_release -ds)" "$(uname -r)"
+printf 'guest=%s\nguest_kernel=%s\nbackend=installed %s + libinput\n' \
+    "$(lsb_release -ds)" "$(uname -r)" "$desktop"

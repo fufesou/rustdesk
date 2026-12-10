@@ -5,6 +5,11 @@ state=$1
 package=$2
 mode=$3
 [[ "$mode" == legacy || "$mode" == high-resolution ]]
+case "$PR118_BACKEND" in
+    installed) desktop=x11 ;;
+    installed-wayland) desktop=wayland ;;
+    *) echo "Unknown installed guest backend: $PR118_BACKEND" >&2; exit 1 ;;
+esac
 scripts=$(cd -- "$(dirname -- "$0")" && pwd)
 share="$state/share"
 image=noble-server-cloudimg-amd64.img
@@ -65,7 +70,7 @@ wait_for_ssh() {
 
 mkdir -m 700 -p "$state" "$share"
 cp "$package" "$share/rustdesk.deb"
-cp "$scripts/guest_x11.sh" "$scripts/portable.py" "$scripts/wheel_probe.py" "$share/"
+cp "$scripts/guest_desktop.sh" "$scripts/portable.py" "$scripts/wheel_probe.py" "$share/"
 (umask 077; python3 -c 'import secrets; print(secrets.token_hex(16), end="")' > "$share/password")
 fetch_image
 cloud_init_seed
@@ -73,4 +78,4 @@ start_guest
 wait_for_ssh
 guest 'sudo cloud-init status --wait'
 guest 'sudo mkdir -p /mnt/pr118 && sudo mount -t 9p -o trans=virtio,version=9p2000.L pr118 /mnt/pr118'
-guest "bash /mnt/pr118/guest_x11.sh $mode"
+guest "bash /mnt/pr118/guest_desktop.sh $mode $desktop"
