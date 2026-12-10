@@ -37,6 +37,7 @@ ICON_WHITE = bytes((255, 255, 255))
 GBOARD_PACKAGE = GBOARD.split("/")[0]
 GBOARD_SETTINGS = f"{GBOARD_PACKAGE}/com.google.android.apps.inputmethod.latin.preference.SettingsActivity"
 EDITABLE_LABEL_CLASSES = {"android.widget.EditText", "android.widget.AutoCompleteTextView"}
+PIXEL_LAUNCHER = "com.google.android.apps.nexuslauncher"
 
 
 def gboard_bounds(label, *, selected=False):
@@ -69,6 +70,8 @@ def gboard_search_is_focused():
 
 def enable_korean():
     shell("am", "start", "-W", "-n", GBOARD_SETTINGS)
+    # The unused launcher can show an ANR dialog over Settings on a cold boot.
+    shell("am", "force-stop", PIXEL_LAUNCHER)
     tap_gboard_label("Languages")
     tap_gboard_label("Add keyboard")
     tap_gboard_label("Search for a language")
@@ -124,7 +127,10 @@ def korean_keyboard():
     expect_text(prefix, "Native Return finished the English text")
     long_press_space()
     tap_gboard_label("두벌식")
-    wait_for("Gboard was hidden after switching to Korean", keyboard_is_visible)
+    wait_for(
+        "Gboard did not finish switching to the Korean keyboard",
+        lambda: not gboard_bounds("Change keyboard") and keyboard_is_visible(),
+    )
     screenshot("korean-keyboard")
     # On the 2-Bulsik layout, the QWERTY positions r and k are ㄱ and ㅏ.
     for button, syllable, action in (
