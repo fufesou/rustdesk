@@ -164,10 +164,10 @@ class ScrollTarget {
 void main() {
   testWidgets('RustDesk direct scroll to the native desktop target',
       (tester) async {
+    isTest = true;
     final library = DynamicLibrary.open(setting('LIBRARY'));
     platformFFI.setBindingForTesting(RustdeskImpl(library));
     await initGlobalFFI();
-    final session = RemoteSession(gFFI, setting('ADDRESS'));
     await tester.pumpWidget(RawPointerMouseRegion(
         inputModel: gFFI.inputModel, child: const SizedBox.expand()));
     final listener = tester.widget<Listener>(find
@@ -176,6 +176,7 @@ void main() {
             matching: find.byType(Listener))
         .first);
     await tester.runAsync(() async {
+      final session = RemoteSession(gFFI, setting('ADDRESS'));
       await bind.mainInit(appDir: setting('HOME'), customClientConfig: '');
       session.start(File(setting('PASSWORD_FILE')).readAsStringSync().trim());
       try {

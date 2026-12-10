@@ -46,8 +46,6 @@ jobs:
           - { role: master, kind: bridge }
           - { role: release, kind: deb }
           - { role: release, kind: bridge }
-    env:
-      PR118_EVIDENCE: ${{ runner.temp }}/pr118-evidence
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
         with:
@@ -56,12 +54,14 @@ jobs:
       - name: Verify exact dispatch artifact
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 e2e/pr118/inputs.py "${{ matrix.role }}" "${{ matrix.kind }}" "$RUNNER_TEMP/input"
+        run: |
+          export PR118_EVIDENCE="$RUNNER_TEMP/pr118-evidence"
+          python3 e2e/pr118/inputs.py "${{ matrix.role }}" "${{ matrix.kind }}" "$RUNNER_TEMP/input"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         if: always()
         with:
           name: input-${{ matrix.role }}-${{ matrix.kind }}
-          path: ${{ env.PR118_EVIDENCE }}
+          path: ${{ runner.temp }}/pr118-evidence
           if-no-files-found: ignore
           retention-days: 7
 
@@ -70,8 +70,6 @@ jobs:
     if: github.repository == 'fufesou/rustdesk'
     runs-on: ubuntu-24.04
     timeout-minutes: 115
-    env:
-      PR118_EVIDENCE: ${{ runner.temp }}/pr118-evidence
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
         with:
@@ -85,6 +83,8 @@ jobs:
       - name: Record source and runner
         run: |
           test "$(git -C app rev-parse HEAD)" = "$PR118_PR_SHA"
+          PR118_EVIDENCE="$RUNNER_TEMP/pr118-evidence"
+          printf 'PR118_EVIDENCE=%s\n' "$PR118_EVIDENCE" >> "$GITHUB_ENV"
           mkdir -p "$PR118_EVIDENCE"
           printf 'controller=%s\nhost=%s\nrunner=%s %s %s\nbackend=portable Xvfb X11\n' \
             "$PR118_PR_SHA" "$PR118_PR_SHA" "$ImageOS" "$ImageVersion" "$RUNNER_ARCH" \
@@ -167,7 +167,7 @@ jobs:
         if: always()
         with:
           name: linux-portable-evidence
-          path: ${{ env.PR118_EVIDENCE }}
+          path: ${{ runner.temp }}/pr118-evidence
           if-no-files-found: error
           retention-days: 7
 
@@ -183,8 +183,6 @@ jobs:
           - { runner: macos-26, flutter: '3.44.9', bridge: bridge-macos-arm }
           - { runner: macos-26-intel, flutter: '3.24.5', bridge: bridge }
           - { runner: windows-2022, flutter: '3.24.5', bridge: bridge }
-    env:
-      PR118_EVIDENCE: ${{ runner.temp }}/pr118-evidence
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
         with:
@@ -200,6 +198,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           test "$(git -C app rev-parse HEAD)" = "$PR118_PR_SHA"
+          export PR118_EVIDENCE="$RUNNER_TEMP/pr118-evidence"
+          printf 'PR118_EVIDENCE=%s\n' "$PR118_EVIDENCE" >> "$GITHUB_ENV"
           mkdir -p "$PR118_EVIDENCE"
           printf 'source=%s\nrunner=%s %s %s\n' "$PR118_PR_SHA" "$ImageOS" "$ImageVersion" "$RUNNER_ARCH" \
             | tee "$PR118_EVIDENCE/environment.txt" >> "$GITHUB_STEP_SUMMARY"
@@ -231,6 +231,6 @@ jobs:
         if: always()
         with:
           name: desktop-handlers-${{ matrix.runner }}
-          path: ${{ env.PR118_EVIDENCE }}
+          path: ${{ runner.temp }}/pr118-evidence
           if-no-files-found: error
           retention-days: 7
