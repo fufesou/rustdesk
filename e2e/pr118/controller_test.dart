@@ -3,7 +3,6 @@ import 'dart:convert';
 import 'dart:ffi';
 import 'dart:io';
 
-import 'package:flutter/gestures.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_hbb/common.dart';
 import 'package:flutter_hbb/common/widgets/remote_input.dart';
@@ -12,18 +11,14 @@ import 'package:flutter_hbb/models/model.dart';
 import 'package:flutter_hbb/models/platform_model.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'scroll_target.dart';
+
 String setting(String name) => Platform.environment['PR118_$name']!;
 
-const highResolution = 'supports_high_resolution_scroll';
 const smooth = 'supports_smooth_scroll';
 const targetLoginTimeout = Duration(seconds: 15);
 const testTimeout = Duration(seconds: 55);
 const closeTimeout = Duration(seconds: 5);
-const tick = Duration(milliseconds: 16);
-const held = Duration(milliseconds: 1000);
-const settle = Duration(milliseconds: 250);
-const detentGesturePoints = 16.0;
-const detentGestureUpdates = 4;
 
 class RemoteSession {
   final FFI ffi;
@@ -71,13 +66,7 @@ class RemoteSession {
       case 'peer_info':
         if (loggedIn.isCompleted) return;
         try {
-          final additions = message['platform_additions'] as String? ?? '';
-          ffi.ffiModel.pi
-            ..version = message['version'] as String
-            ..platform = message['platform'] as String
-            ..platformAdditions = additions.isEmpty
-                ? {}
-                : jsonDecode(additions) as Map<String, dynamic>;
+          await ffi.ffiModel.handlePeerInfo(message, address, false);
           loggedIn.complete();
         } catch (error, stack) {
           loggedIn.completeError(error, stack);
@@ -97,67 +86,6 @@ class RemoteSession {
     await bind.sessionClose(sessionId: ffi.sessionId).timeout(closeTimeout);
     // The bridge's receive port can outlive the native session-close request.
     unawaited(subscription.cancel());
-  }
-}
-
-class ScrollTarget {
-  final File samples = File(setting('TARGET'));
-  final Listener listener;
-  final Stopwatch time = Stopwatch()..start();
-
-  ScrollTarget(this.listener);
-
-  List<double> position() =>
-      samples.readAsStringSync().trim().split(',').map(double.parse).toList();
-
-  Future<double> motion(int axis, void Function() send) async {
-    final before = position()[axis];
-    send();
-    await Future<void>.delayed(settle);
-    return position()[axis] - before;
-  }
-
-  Future<void> gesture(Offset delta) async {
-    listener.onPointerPanZoomStart!(
-        PointerPanZoomStartEvent(timeStamp: time.elapsed));
-    for (var sample = 1; sample <= detentGestureUpdates; sample++) {
-      await Future<void>.delayed(tick);
-      listener.onPointerPanZoomUpdate!(PointerPanZoomUpdateEvent(
-        timeStamp: time.elapsed,
-        pan: delta * sample.toDouble(),
-        panDelta: delta,
-      ));
-    }
-    // Give the target time to apply the drag before interrupting legacy inertia.
-    await Future<void>.delayed(settle);
-    listener
-        .onPointerPanZoomEnd!(PointerPanZoomEndEvent(timeStamp: time.elapsed));
-    listener.onPointerPanZoomStart!(
-        PointerPanZoomStartEvent(timeStamp: time.elapsed));
-  }
-
-  Future<double> gestureMotion(int axis, Offset delta) async {
-    final before = position()[axis];
-    await gesture(delta);
-    return position()[axis] - before;
-  }
-
-  Future<void> checkDirections() async {
-    for (final (axis, step) in [(0, Offset(1, 0)), (1, Offset(0, 1))]) {
-      final down = await motion(axis, () {
-        listener.onPointerSignal!(PointerScrollEvent(scrollDelta: step));
-      });
-      final up = await motion(axis, () {
-        listener.onPointerSignal!(PointerScrollEvent(scrollDelta: -step));
-      });
-      expect(down, greaterThan(0), reason: 'ordinary wheel axis $axis');
-      expect(up, lessThan(0), reason: 'reverse wheel axis $axis');
-      final delta = step * detentGesturePoints;
-      final positive = await gestureMotion(axis, delta);
-      final negative = await gestureMotion(axis, -delta);
-      expect(positive * negative, lessThan(0), reason: 'trackpad axis $axis');
-      print('Axis $axis: wheel $down/$up, trackpad $positive/$negative');
-    }
   }
 }
 
@@ -194,7 +122,14 @@ void main() {
             setting('MODE') == 'high-resolution');
         expect(peer.platformAdditions[smooth] ?? false, isFalse);
         print('Peer ${peer.version}: ${setting('MODE')}, direct X11');
-        await ScrollTarget(listener).checkDirections();
+        final target = ScrollTarget(listener, File(setting('TARGET')));
+        await target.checkDirections();
+        if (Platform.environment['PR118_CHECKS'] == 'regressions') {
+          await target.checkRelease();
+          await target.checkControls(gFFI);
+          await target.checkCapabilityWithdrawal(
+              gFFI, Directory(setting('GUEST_DIR')));
+        }
       } finally {
         gFFI.inputModel.waitLastFlingDone();
         await session.close();

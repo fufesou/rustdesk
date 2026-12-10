@@ -65,11 +65,22 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
-  linux-portable:
-    name: Linux portable X11 / PR → PR
+  linux-x11:
+    name: X11 ${{ matrix.backend }} / ${{ matrix.controller }} → ${{ matrix.host }}
     if: github.repository == 'fufesou/rustdesk'
     runs-on: ubuntu-24.04
-    timeout-minutes: 115
+    timeout-minutes: 130
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { backend: portable, controller: PR, host: PR, mode: legacy, checks: compatibility }
+          - { backend: installed, controller: PR, host: PR, mode: high-resolution, checks: regressions }
+          - { backend: installed, controller: MASTER, host: MASTER, mode: legacy, checks: compatibility }
+          - { backend: installed, controller: PR, host: MASTER, mode: legacy, checks: compatibility }
+          - { backend: installed, controller: MASTER, host: PR, mode: high-resolution, checks: compatibility }
+          - { backend: installed, controller: PR, host: RELEASE, mode: legacy, checks: compatibility }
+          - { backend: installed, controller: RELEASE, host: PR, mode: high-resolution, checks: compatibility }
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
         with:
@@ -77,96 +88,59 @@ jobs:
           sparse-checkout: e2e/pr118
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
         with:
-          ref: ${{ env.PR118_PR_SHA }}
+          ref: ${{ env[format('PR118_{0}_SHA', matrix.controller)] }}
           path: app
           persist-credentials: false
-      - name: Record source and runner
+      - name: Record sources and runner
+        env:
+          CONTROLLER_SHA: ${{ env[format('PR118_{0}_SHA', matrix.controller)] }}
+          HOST_SHA: ${{ env[format('PR118_{0}_SHA', matrix.host)] }}
         run: |
-          test "$(git -C app rev-parse HEAD)" = "$PR118_PR_SHA"
+          test "$(git -C app rev-parse HEAD)" = "$CONTROLLER_SHA"
           PR118_EVIDENCE="$RUNNER_TEMP/pr118-evidence"
           printf 'PR118_EVIDENCE=%s\n' "$PR118_EVIDENCE" >> "$GITHUB_ENV"
           mkdir -p "$PR118_EVIDENCE"
-          printf 'controller=%s\nhost=%s\nrunner=%s %s %s\nbackend=portable Xvfb X11\n' \
-            "$PR118_PR_SHA" "$PR118_PR_SHA" "$ImageOS" "$ImageVersion" "$RUNNER_ARCH" \
+          printf 'controller=%s\nhost=%s\nrunner=%s %s %s\nexpected_backend=%s\n' \
+            "$CONTROLLER_SHA" "$HOST_SHA" "$ImageOS" "$ImageVersion" "$RUNNER_ARCH" "${{ matrix.backend }}" \
             | tee "$PR118_EVIDENCE/environment.txt" >> "$GITHUB_STEP_SUMMARY"
-      - name: Fetch packaged host and matching controller bridge
+      - name: Fetch exact controller and host inputs
         env:
           GH_TOKEN: ${{ github.token }}
+          CONTROLLER_ROLE: ${{ matrix.controller }}
+          HOST_ROLE: ${{ matrix.host }}
         run: |
-          python3 e2e/pr118/inputs.py pr bridge app
-          python3 e2e/pr118/inputs.py pr deb "$RUNNER_TEMP/pr118-deb"
+          controller_pool="$RUNNER_TEMP/pr118-controller-deb"
+          host_pool="$RUNNER_TEMP/pr118-host-deb"
+          python3 e2e/pr118/inputs.py "${CONTROLLER_ROLE,,}" bridge app
+          python3 e2e/pr118/inputs.py "${CONTROLLER_ROLE,,}" deb "$controller_pool"
+          if [[ "$CONTROLLER_ROLE" == "$HOST_ROLE" ]]; then
+            mkdir -p "$host_pool"
+            cp "$controller_pool/"*.deb "$host_pool/"
+          else
+            python3 e2e/pr118/inputs.py "${HOST_ROLE,,}" deb "$host_pool"
+          fi
       - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
         with:
           flutter-version: '3.24.5'
           channel: stable
-      - name: Prepare the controller
+      - name: Prepare the matching Flutter controller
         run: |
           sdk=$(dirname "$(dirname "$(command -v flutter)")")
           git -C "$sdk" apply "$GITHUB_WORKSPACE/app/.github/patches/flutter_3.24.4_dropdown_menu_enableFilter.diff"
           cp e2e/pr118/controller_test.dart app/flutter/test/pr118_controller_test.dart
+          cp e2e/pr118/scroll_target.dart app/flutter/test/scroll_target.dart
           cd app/flutter
           flutter pub get --enforce-lockfile
-      - name: Prepare the native X11 runtime
-        run: |
-          deb="$RUNNER_TEMP/pr118-deb/rustdesk-1.5.5-x86_64.deb"
-          sudo apt-get update -qq
-          sudo apt-get -y -qq satisfy "$(dpkg-deb -f "$deb" Depends)"
-          sudo apt-get install -y -qq dbus-x11 gir1.2-gtk-3.0 python3-gi xauth xvfb \
-            libayatana-appindicator3-1 libegl1 libgl1-mesa-dri
-          dpkg-deb -x "$deb" "$RUNNER_TEMP/pr118-package"
-      - name: Run Flutter gestures over a direct connection
-        run: |
-          test_dir=$(mktemp -d /tmp/pr118.XXXXXX)
-          chmod 755 "$test_dir"
-          mkdir -m 700 "$test_dir/controller" "$test_dir/controller/runtime"
-          sudo useradd --system --no-create-home --home-dir "$test_dir/host" pr118host
-          sudo install -d -m 755 -o pr118host "$test_dir/host"
-          sudo install -d -m 700 -o pr118host "$test_dir/host/runtime"
-          password_file="$test_dir/controller/password"
-          (umask 077; python3 -c 'import secrets; print(secrets.token_hex(16))' > "$password_file")
-          sudo install -m 600 -o pr118host "$password_file" "$test_dir/host/password"
-          trap 'sudo pkill -u pr118host || true' EXIT
-          host_script="$GITHUB_WORKSPACE/e2e/pr118/portable.py"
-          bundle="$RUNNER_TEMP/pr118-package"
-          library="$bundle/usr/share/rustdesk/lib"
-          sudo -u pr118host env -i PATH=/usr/bin:/bin HOME="$test_dir/host" \
-            XDG_CONFIG_HOME="$test_dir/host/config" XDG_RUNTIME_DIR="$test_dir/host/runtime" \
-            XDG_SESSION_TYPE=x11 LD_LIBRARY_PATH="$library" \
-            dbus-run-session -- xvfb-run -a -s '-screen 0 1280x800x24 -nolisten tcp' \
-            /usr/bin/python3 "$host_script" "$bundle" "$test_dir/host/password" \
-            "$test_dir/host/position" > "$RUNNER_TEMP/pr118-host.log" 2>&1 &
-          host_pid=$!
-          for attempt in {1..35}; do
-            if [[ -s "$test_dir/host/position" ]]; then break; fi
-            kill -0 "$host_pid"
-            sleep 1
-          done
-          test -s "$test_dir/host/position"
-          cd app/flutter
-          PR118_HOME="$test_dir/controller" PR118_LIBRARY="$library/librustdesk.so" \
-            PR118_ADDRESS=127.0.0.1:21118 PR118_PASSWORD_FILE="$password_file" \
-            PR118_TARGET="$test_dir/host/position" PR118_MODE=legacy \
-            PUB_CACHE="${PUB_CACHE:-$HOME/.pub-cache}" HOME="$test_dir/controller" \
-            NO_PROXY=127.0.0.1,localhost no_proxy=127.0.0.1,localhost \
-            XDG_CONFIG_HOME="$test_dir/controller/config" XDG_RUNTIME_DIR="$test_dir/controller/runtime" \
-            XDG_SESSION_TYPE=x11 LD_LIBRARY_PATH="$library" \
-            dbus-run-session -- xvfb-run -a -s '-screen 0 1280x800x24 -nolisten tcp' \
-            flutter --no-version-check test --no-pub --reporter expanded test/pr118_controller_test.dart \
-            > "$RUNNER_TEMP/pr118-controller.log" 2>&1
-      - name: Collect sanitized portable X11 results
-        if: always()
-        run: |
-          for source in host controller; do
-            log="$RUNNER_TEMP/pr118-$source.log"
-            if [[ -f "$log" ]]; then
-              sed -E 's/\b[[:digit:]]{6,}\b/<number>/g; s/\b[[:xdigit:]]{32,}\b/<redacted>/g' "$log" \
-                | tee "$PR118_EVIDENCE/$source.log"
-            fi
-          done
+      - name: Check the backend and deliver gestures
+        env:
+          PR118_BACKEND: ${{ matrix.backend }}
+          PR118_MODE: ${{ matrix.mode }}
+          PR118_CHECKS: ${{ matrix.checks }}
+        run: bash e2e/pr118/run_linux.sh
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         if: always()
         with:
-          name: linux-portable-evidence
+          name: linux-${{ matrix.backend }}-${{ matrix.controller }}-${{ matrix.host }}
           path: ${{ runner.temp }}/pr118-evidence
           if-no-files-found: error
           retention-days: 7
