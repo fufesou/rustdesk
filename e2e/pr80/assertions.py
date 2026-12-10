@@ -75,25 +75,36 @@ def connect(viewer, binary, password, *, address=ADDRESS):
 
 def resize_default(viewer, window, case):
     viewer.fit_window(window, ADAPTIVE_SIZE if case.view == "adaptive" else UNSCALED_SIZE)
-    return wait_for(f"Video did not adopt the requested {case.view} view", lambda: styled_scene(viewer, window, case.view))
+    return await_view_style(viewer, window, case.view)
 
 
-def styled_scene(viewer, window, style):
+def await_view_style(viewer, window, style, *, source_size=HOST_SIZE):
+    try:
+        return wait_for(f"Video did not adopt the requested {style} view",
+                        lambda: styled_scene(viewer, window, style, source_size=source_size))
+    except AssertionError as error:
+        shot = viewer.visible_frame(window)
+        if shot is not None:
+            assert_view_style(Scene(*shot), style, source_size=source_size)
+        raise AssertionError(f"{error}; viewport {viewer.window_bounds(window)}") from error
+
+
+def styled_scene(viewer, window, style, *, source_size=HOST_SIZE):
     shot = viewer.visible_frame(window)
     if shot is None:
         return None
     snapshot = Scene(*shot)
     try:
-        assert_view_style(snapshot, style)
+        assert_view_style(snapshot, style, source_size=source_size)
     except AssertionError:
         return None
     return snapshot
 
 
-def assert_view_style(snapshot, style):
+def assert_view_style(snapshot, style, *, source_size=HOST_SIZE):
     width, height = snapshot.image.size
     targets = {"original": 1, "custom75": 0.75,
-               "adaptive": min(width / HOST_SIZE[0], height / HOST_SIZE[1])}
+               "adaptive": min(width / source_size[0], height / source_size[1])}
     close(snapshot.ratio, targets[style], GEOMETRY_ERROR, f"Effective {style} view scale")
 
 
@@ -164,9 +175,18 @@ def assert_events(host, start, expected, *, tolerance):
 
 def click(viewer, host, snapshot, *, target):
     start = len(host.input_events())
-    viewer.xdo("mousemove", *snapshot.screen_point(target), "click", 1)
+    point = snapshot.screen_point(target)
+    before = cursor_image(host.display).pointer
+    viewer.xdo("mousemove", *point)
+    wait_for("The viewer pointer did not reach the video marker", lambda: cursor_image(viewer.display).pointer == point)
+    wait_for("Moving to the viewer marker did not move the host pointer",
+             lambda: cursor_image(host.display).pointer != before)
+    viewer.xdo("click", 1)
     tolerance = math.ceil(PIXEL_ERROR / snapshot.ratio)
-    return assert_events(host, start, [("press", target), ("release", target)], tolerance=tolerance)
+    try:
+        return assert_events(host, start, [("press", target), ("release", target)], tolerance=tolerance)
+    except AssertionError as error:
+        raise AssertionError(f"{error}; viewer point {point}, viewport {snapshot.box}, video scale {snapshot.scales}") from error
 
 
 def check_cursor(viewer, case, window, *, source, shape, evidence):

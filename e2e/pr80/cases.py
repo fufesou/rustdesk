@@ -7,6 +7,7 @@ from pathlib import Path
 import re
 import subprocess
 import tempfile
+import tomllib
 import traceback
 
 from inputs import peer_input
@@ -76,6 +77,35 @@ def write_diagnostics(folder, evidence, password):
             diagnostics[str(path.relative_to(folder))] = safe[-DIAGNOSTIC_LINES:]
     if diagnostics:
         (evidence / "diagnostics.json").write_text(json.dumps(diagnostics, indent=2) + "\n")
+    configs = peer_settings(folder)
+    if configs:
+        (evidence / "peer-settings.json").write_text(json.dumps(configs, indent=2) + "\n")
+
+
+def peer_settings(folder):
+    fields = {"view_style": {"adaptive", "original", "custom"},
+              "scroll_style": {"scrollbar", "scrollauto", "scrolledge"},
+              "show_remote_cursor": {True, False}}
+    options = {"zoom-cursor": {"Y", "N"}, "custom_scale_percent": {"75"}}
+    configs = []
+    for path in sorted(folder.glob("**/viewer/config/rustdesk/peers/*.toml")):
+        try:
+            config = tomllib.loads(path.read_text())
+        except tomllib.TOMLDecodeError:
+            configs.append({"settings": "invalid TOML"})
+            continue
+        visible = {key: safe_setting(config.get(key), allowed) for key, allowed in fields.items()}
+        visible.update({key: safe_setting(config.get("options", {}).get(key), allowed)
+                        for key, allowed in options.items()})
+        visible["saved_session"] = bool(config.get("info", {}).get("platform"))
+        configs.append(visible)
+    return configs
+
+
+def safe_setting(value, allowed):
+    if value is None:
+        return None
+    return value if isinstance(value, (bool, str)) and value in allowed else "unexpected"
 
 
 def inventory(directory, packages, cases):
