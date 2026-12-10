@@ -1,0 +1,180 @@
+"""Geometry and visible-cursor assertions based on captured pixels and input."""
+
+from dataclasses import dataclass
+import math
+import re
+
+from desktop import ADDRESS, capture_log, wait_for
+from fixture import CURSOR_COLORS, HOST_SIZE, MARKERS, make_cursor
+from x11 import color_bounds, cursor_image
+
+
+PIXEL_ERROR = 2
+COLOR_ERROR = 36
+GEOMETRY_ERROR = 0.03
+MIN_CURSOR_SIDE = 12
+SAVE_PADDING = 36
+ADAPTIVE_SIZE = (840, 780)
+UNSCALED_SIZE = (1160, 790)
+
+
+def close(actual, expected, tolerance, label):
+    if abs(actual - expected) > tolerance:
+        raise AssertionError(f"{label}: measured {actual}, expected {expected} ± {tolerance}")
+
+
+@dataclass
+class Scene:
+    box: tuple
+    image: object
+    points: list
+
+    @property
+    def scales(self):
+        left, right = (marker[0] for marker in MARKERS)
+        return tuple((b - a) / (r - l) for a, b, l, r in zip(*self.points, left, right))
+
+    @property
+    def ratio(self):
+        x, y = self.scales
+        close(y, x, GEOMETRY_ERROR, "Video x/y scale agreement")
+        return x
+
+    def point(self, host_position):
+        return tuple((value - source) * scale + target for value, source, scale, target in
+                     zip(host_position, MARKERS[0][0], self.scales, self.points[0]))
+
+    def screen_point(self, host_position):
+        return tuple(round(relative + offset) for relative, offset in zip(self.point(host_position), self.box[:2]))
+
+    def save(self, destination):
+        (x1, y1), (x2, y2) = self.points
+        self.image.crop((max(0, x1 - SAVE_PADDING), max(0, y1 - SAVE_PADDING),
+                         min(x2 + SAVE_PADDING, self.image.width),
+                         min(y2 + SAVE_PADDING, self.image.height))).save(destination)
+
+
+def scene(viewer, window):
+    return Scene(*wait_for("The remote view did not show both independent video markers",
+                           lambda: viewer.visible_frame(window)))
+
+
+def connected_window(viewer, excluded):
+    def matched():
+        return next((window for window in reversed(viewer.windows()) if window not in excluded
+                     and viewer.visible_frame(window)), None)
+
+    return wait_for("RustDesk did not show the receiver fixture in a new viewer window", matched)
+
+
+def connect(viewer, binary, password, *, address=ADDRESS):
+    excluded = set(viewer.windows())
+    viewer.launch(binary, "--connect", address, "--password", password)
+    return connected_window(viewer, excluded)
+
+
+def resize_default(viewer, window, case):
+    viewer.fit_window(window, ADAPTIVE_SIZE if case.view == "adaptive" else UNSCALED_SIZE)
+    return wait_for(f"Video did not adopt the requested {case.view} view", lambda: styled_scene(viewer, window, case.view))
+
+
+def styled_scene(viewer, window, style):
+    shot = viewer.visible_frame(window)
+    if shot is None:
+        return None
+    snapshot = Scene(*shot)
+    try:
+        assert_view_style(snapshot, style)
+    except AssertionError:
+        return None
+    return snapshot
+
+
+def assert_view_style(snapshot, style):
+    width, height = snapshot.image.size
+    targets = {"original": 1, "custom75": 0.75,
+               "adaptive": min(width / HOST_SIZE[0], height / HOST_SIZE[1])}
+    close(snapshot.ratio, targets[style], GEOMETRY_ERROR, f"Effective {style} view scale")
+
+
+def pixel_factor(case, ratio, source, dpr):
+    if case.view == "original" or case.zoom:
+        return max(ratio, MIN_CURSOR_SIDE * dpr / source.image.width)
+    if case.host == "pr":
+        return dpr / (case.host_dpi / 100)
+    return 1.0
+
+
+def shape_pixels(cursor, shape):
+    return [color_bounds(cursor.image.convert("RGB"), color, COLOR_ERROR) for color in CURSOR_COLORS[shape]]
+
+
+def assert_native_shape(viewer, case, snapshot, *, source, shape):
+    viewer.xdo("mousemove", *snapshot.screen_point(MARKERS[0][0]))
+
+    def visible():
+        current = cursor_image(viewer.display)
+        if all(shape_pixels(current, shape)):
+            return current
+        return None
+
+    actual = wait_for(f"The native viewer cursor never showed the two colors of {shape}", visible)
+    factor = pixel_factor(case, snapshot.ratio, source, viewer.density)
+    validate_raster(actual, source, shape, factor)
+    return actual
+
+
+def validate_raster(actual, source, shape, scale):
+    regions = [(actual.image.size, source.image.size, "Bitmap"),
+               (actual.hotspot, source.hotspot, "Hotspot"),
+               (actual.image.getbbox(), source.image.getbbox(), "Visible alpha extent")]
+    for current, expected, label in regions:
+        for value, origin in zip(current, expected):
+            close(value, origin * scale, PIXEL_ERROR, label)
+    for current, expected in zip(shape_pixels(actual, shape), shape_pixels(source, shape)):
+        for value, origin in zip(current, expected):
+            close(value, origin * scale, PIXEL_ERROR, "Visible artwork")
+
+
+def registration_keys(viewer, cursor_id):
+    keys = re.findall(r"Register custom cursor with key (\S+) \(", capture_log(viewer.log))
+    if cursor_id is None:
+        return [key for key in keys if len(key.split("_")) >= 6 and key.split("_")[-4] not in {"-1", "-2"}]
+    return [key for key in keys if str(cursor_id) in key.split("_")]
+
+
+def measured_dpr(viewer, cursor_id):
+    def supported():
+        keys = registration_keys(viewer, cursor_id)
+        return keys[-1] if keys and keys[-1].endswith(f"_{viewer.density:.1f}") else None
+
+    key = wait_for(f"Candidate did not register the measured cursor at DPR {viewer.density}", supported)
+    return float(key.rsplit("_", 1)[1])
+
+
+def assert_events(host, start, expected, *, tolerance):
+    events = wait_for("The host did not receive a new button release",
+                      lambda: new if (new := host.input_events()[start:]) and new[-1]["event"] == "release" else None)
+    for kind, (x, y) in expected:
+        candidates = [entry for entry in events if entry["event"] == kind]
+        if not any(abs(event["x"] - x) <= tolerance and abs(event["y"] - y) <= tolerance for event in candidates):
+            raise AssertionError(f"Expected {kind} at ({x}, {y}) ± {tolerance}; received {events}")
+    return events
+
+
+def click(viewer, host, snapshot, *, target):
+    start = len(host.input_events())
+    viewer.xdo("mousemove", *snapshot.screen_point(target), "click", 1)
+    tolerance = math.ceil(PIXEL_ERROR / snapshot.ratio)
+    return assert_events(host, start, [("press", target), ("release", target)], tolerance=tolerance)
+
+
+def check_cursor(viewer, case, window, *, source, shape, evidence):
+    snapshot = scene(viewer, window)
+    assert_view_style(snapshot, case.view)
+    actual = assert_native_shape(viewer, case, snapshot, source=source, shape=shape)
+    actual.image.save(evidence / f"native-{shape}.png")
+    source.image.save(evidence / f"source-{shape}.png")
+    snapshot.save(evidence / f"view-{shape}.png")
+    return snapshot, {"source": source.evidence(), "native": actual.evidence(), "video_scale": snapshot.scales,
+                      "expected_pixel_factor": pixel_factor(case, snapshot.ratio, source, viewer.density)}

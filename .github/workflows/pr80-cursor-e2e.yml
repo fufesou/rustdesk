@@ -1,0 +1,211 @@
+name: PR 80 cursor E2E
+
+on:
+  push:
+    branches: [e2e/pr80-cursor]
+
+permissions:
+  actions: read
+  contents: read
+
+concurrency:
+  group: pr80-cursor-e2e
+  cancel-in-progress: true
+
+jobs:
+  packages:
+    if: github.repository == 'fufesou/rustdesk'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    outputs:
+      pr: ${{ steps.pr.outputs.found }}
+      master: ${{ steps.master.outputs.found }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          persist-credentials: false
+          sparse-checkout: e2e/pr80
+      - id: pr
+        run: python3 -u e2e/pr80/inputs.py fetch pr "$RUNNER_TEMP/peer-pr"
+      - id: master
+        if: '!cancelled()'
+        run: python3 -u e2e/pr80/inputs.py fetch master "$RUNNER_TEMP/peer-master"
+      - id: release
+        if: '!cancelled()'
+        run: python3 -u e2e/pr80/inputs.py fetch 1.4.9 "$RUNNER_TEMP/peer-1.4.9"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: ${{ !cancelled() && steps.pr.outputs.found == 'true' }}
+        with:
+          name: peer-pr
+          path: ${{ runner.temp }}/peer-pr
+          if-no-files-found: error
+          retention-days: 7
+          overwrite: true
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: ${{ !cancelled() && steps.master.outputs.found == 'true' }}
+        with:
+          name: peer-master
+          path: ${{ runner.temp }}/peer-master
+          if-no-files-found: error
+          retention-days: 7
+          overwrite: true
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: ${{ !cancelled() && steps.release.outputs.found == 'true' }}
+        with:
+          name: peer-1.4.9
+          path: ${{ runner.temp }}/peer-1.4.9
+          if-no-files-found: error
+          retention-days: 7
+          overwrite: true
+
+  build-pr:
+    needs: packages
+    if: ${{ !cancelled() && github.repository == 'fufesou/rustdesk' && needs.packages.outputs.pr != 'true' }}
+    uses: ./.github/workflows/pr80-linux-package.yml
+    with:
+      peer: pr
+      source: 00885e9627c31c3210dea2b962e6b70ff9d9bcf3
+
+  build-master:
+    needs: packages
+    if: ${{ !cancelled() && github.repository == 'fufesou/rustdesk' && needs.packages.outputs.master != 'true' }}
+    uses: ./.github/workflows/pr80-linux-package.yml
+    with:
+      peer: master
+      source: 689a3d0e9d2298ba9640ad24c74bcb642ee941fe
+
+  x11:
+    name: X11 ${{ matrix.suite }}
+    if: ${{ !cancelled() && github.repository == 'fufesou/rustdesk' }}
+    needs: [packages, build-pr, build-master]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [cold-100-100, cold-100-200, cold-200-100, cold-200-200, compat, overlay, drag, replay]
+    env:
+      PR80_EVIDENCE: ${{ runner.temp }}/pr80-evidence
+      PR80_PACKAGES: ${{ runner.temp }}/pr80-packages
+      PR80_SUITE: ${{ matrix.suite }}
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            e2e/pr80
+            libs/base/protos
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          pattern: peer-*
+          path: ${{ env.PR80_PACKAGES }}
+      - name: Install the packages' runtime and X11 tools
+        id: runtime
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq xvfb xdotool openbox xsettingsd dbus-x11 x11-utils x11-xserver-utils \
+            libxcursor1 libxfixes3 libayatana-appindicator3-1 libegl1 libgl1-mesa-dri ffmpeg \
+            protobuf-compiler python3-protobuf python3-pil python3-zstandard
+          shopt -s nullglob
+          for deb in "$PR80_PACKAGES"/peer-*/*.deb; do
+            sudo apt-get -y -qq satisfy "$(dpkg-deb -f "$deb" Depends)"
+          done
+          mkdir -p "$RUNNER_TEMP/pr80-proto"
+          protoc -I libs/base/protos --python_out="$RUNNER_TEMP/pr80-proto" libs/base/protos/message.proto
+      - name: Run real desktop cases
+        if: '!cancelled()'
+        env:
+          PR80_SETUP: ${{ steps.runtime.outcome }}
+          PYTHONPATH: ${{ runner.temp }}/pr80-proto
+        run: /usr/bin/python3 -u e2e/pr80/cases.py
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: always()
+        with:
+          name: x11-${{ matrix.suite }}
+          path: ${{ env.PR80_EVIDENCE }}
+          if-no-files-found: error
+          retention-days: 7
+          overwrite: true
+
+  regression:
+    name: ${{ matrix.check }} cursor regressions
+    if: ${{ !cancelled() && github.repository == 'fufesou/rustdesk' }}
+    needs: [packages, build-pr]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        check: [rust, flutter]
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          persist-credentials: false
+          sparse-checkout: e2e/pr80
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          ref: 00885e9627c31c3210dea2b962e6b70ff9d9bcf3
+          path: app
+          persist-credentials: false
+          submodules: recursive
+      - uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9 # v1
+        if: matrix.check == 'rust'
+        with:
+          toolchain: '1.75'
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        if: matrix.check == 'flutter'
+        with:
+          name: peer-pr
+          path: ${{ runner.temp }}/peer-pr
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
+        if: matrix.check == 'flutter'
+        with:
+          flutter-version: '3.24.5'
+          channel: stable
+      - name: Install dependencies and run Rust tests
+        if: matrix.check == 'rust'
+        run: |
+          bash e2e/pr80/linux-build.sh deps
+          bash e2e/pr80/linux-build.sh rust-tests
+      - name: Check the bridge and run Flutter tests
+        if: matrix.check == 'flutter'
+        run: |
+          PYTHONPATH=e2e/pr80 python3 -c 'import os; from pathlib import Path; from inputs import peer_input; peer_input(Path(os.environ["RUNNER_TEMP"]), "pr")'
+          cp -a "$RUNNER_TEMP/peer-pr/bridge/." app/
+          bash e2e/pr80/linux-build.sh flutter-tests
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: always() && matrix.check == 'rust'
+        with:
+          name: pr80-rust-checks
+          path: ${{ runner.temp }}/pr80-*-cursor-tests.txt
+          if-no-files-found: warn
+          retention-days: 7
+          overwrite: true
+
+  acceptance:
+    if: ${{ !cancelled() && github.repository == 'fufesou/rustdesk' }}
+    needs: x11
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          persist-credentials: false
+          sparse-checkout: e2e/pr80
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          pattern: x11-*
+          path: ${{ runner.temp }}/pr80-results
+      - name: Require a passing result for each of the 57 case IDs
+        if: '!cancelled()'
+        run: python3 e2e/pr80/matrix.py "$RUNNER_TEMP/pr80-results" "$RUNNER_TEMP/pr80-report.json"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: always()
+        with:
+          name: pr80-cursor-report
+          path: ${{ runner.temp }}/pr80-report.json
+          if-no-files-found: error
+          retention-days: 7
+          overwrite: true

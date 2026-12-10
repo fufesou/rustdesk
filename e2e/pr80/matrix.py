@@ -1,0 +1,126 @@
+"""Case identifiers and the first-phase acceptance check."""
+
+from dataclasses import asdict, dataclass
+from itertools import product
+import json
+import os
+from pathlib import Path
+import sys
+
+
+DPIS = (100, 200)
+VIEWS = ("original", "adaptive", "custom75")
+CURSORS = ("custom32", "custom64")
+PEERS = (("pr", "pr"), ("master", "master"), ("pr", "master"),
+         ("master", "pr"), ("pr", "1.4.9"), ("1.4.9", "pr"))
+
+
+@dataclass(frozen=True)
+class Case:
+    id: str
+    suite: str
+    controller: str = "pr"
+    host: str = "pr"
+    controller_dpi: int = 100
+    host_dpi: int = 100
+    view: str = "adaptive"
+    zoom: bool = False
+    cursor: str = "custom32"
+
+
+def first_phase():
+    for viewer, host, view, zoom, cursor in product(DPIS, DPIS, VIEWS, (False, True), CURSORS):
+        toggle = "on" if zoom else "off"
+        yield Case(f"x11-cold-{viewer}-{host}-{view}-zoom-{toggle}-{cursor}",
+                   f"cold-{viewer}-{host}", controller_dpi=viewer, host_dpi=host,
+                   view=view, zoom=zoom, cursor=cursor)
+    for controller, host in PEERS:
+        yield Case(f"x11-compat-{controller}-to-{host}", "compat", controller=controller, host=host)
+    for suite in ("overlay", "drag", "replay"):
+        yield Case(f"x11-{suite}", suite)
+
+
+def rows_for_pair(pair, dpi_pairs, reason):
+    for (controller, host), view, zoom, cursor in product(dpi_pairs, VIEWS, (False, True), CURSORS):
+        toggle = "on" if zoom else "off"
+        yield {"id": f"gui-{pair}-{controller}-{host}-{view}-zoom-{toggle}-{cursor}",
+               "status": "blocked", "reason": reason}
+
+
+def desktop_matrix():
+    desktop = "Requires the named physical display and an authorized test relay"
+    browser = "Requires pinned Web Flutter and transport artifacts and a WebSocket test endpoint"
+    for platform in ("windows", "macos", "kde"):
+        yield from rows_for_pair(f"{platform}-to-physical-x11", product(DPIS, DPIS), desktop)
+    for platform in ("chrome", "firefox", "safari"):
+        yield from rows_for_pair(f"{platform}-to-physical-x11", product(DPIS, DPIS), browser)
+    for platform in ("windows", "macos", "kde-wayland"):
+        yield from rows_for_pair(f"physical-x11-to-{platform}", product(DPIS, DPIS), desktop)
+    yield from rows_for_pair("windows-to-windows", ((100, 200),), desktop)
+    yield from rows_for_pair("macos-to-windows", ((100, 200), (200, 200)), desktop)
+    for output in ("edp-1920x1200", "hdmi-1920x1080", "edp-2560x1600"):
+        yield from rows_for_pair(f"macos-to-x11-{output}", ((200, 100),), desktop)
+
+
+EXTENSIONS = {
+    "dpi-and-view-presets": ([1, 2], "Requires fractional DPI, additional view presets and standard shapes"),
+    "live-dpi-and-output-changes": ([3, 7], "Requires movable windows and GNOME/KDE output reconfiguration"),
+    "all-displays-and-drm": ([4, 6], "Requires mixed-density displays and a physical DRM cursor plane"),
+    "overlay-renderers-and-scroll": ([5, 13, 14], "Requires both renderers and overflow/edge-scroll coverage"),
+    "macos-retina-legacy-and-sciter": ([8, 9], "Requires a Retina host, 1.4.9 macOS, x86 Sciter and a test relay"),
+    "thin-alpha-and-predefined": ([10, 11], "Requires GUI fixtures for thin, translucent and predefined cursors"),
+    "win32-xor-cursor-and-keyboard-permission": ([12, 15], "Requires a Win32 monochrome cursor and permission toggles"),
+    "web-cache-and-click": ([16], "Requires matching Web builds and browser endpoints"),
+    "windows-7-8": ([], "Requires an isolated Windows 7/8 VM and a compatible PR package"),
+    "mobile-cursor-session": ([], "Requires a matching Android APK and emulator session"),
+}
+
+
+def extension_matrix():
+    for name, (items, reason) in EXTENSIONS.items():
+        yield {"id": f"extended-{name}", "pr_items": items, "status": "blocked", "reason": reason}
+
+
+def acceptance(directory):
+    expected = {case.id: asdict(case) for case in first_phase()}
+    results = {key: [] for key in expected}
+    errors = []
+    for path in sorted(directory.glob("*/results.json")):
+        for result in json.loads(path.read_text()):
+            key = result["id"]
+            if key not in expected:
+                errors.append(f"Unexpected result: {key}")
+                continue
+            results[key].append(result)
+    report = []
+    for key, entries in results.items():
+        if len(entries) == 1 and entries[0]["status"] in {"passed", "failed", "blocked"}:
+            report.append(entries[0])
+        else:
+            reason = f"Expected one valid result, received {len(entries)}"
+            report.append({**expected[key], "status": "missing" if not entries else "failed", "reason": reason})
+    return report, errors
+
+
+def write_report(evidence, output):
+    report, errors = acceptance(evidence)
+    counts = {status: sum(item["status"] == status for item in report)
+              for status in ("passed", "failed", "blocked", "missing")}
+    extra = [*desktop_matrix(), *extension_matrix()]
+    output.write_text(json.dumps({"test_commit": os.environ.get("GITHUB_SHA"), "required": report,
+                                 "extended": extra, "counts": counts, "errors": errors}, indent=2) + "\n")
+    summary = f"Required X11 cases ({len(report)}) · " + " · ".join(f"{key} {n}" for key, n in counts.items())
+    print(summary)
+    if step_summary := os.environ.get("GITHUB_STEP_SUMMARY"):
+        with open(step_summary, "a") as file:
+            file.write(f"## PR 80 cursor E2E\n\n{summary}\n\nPhysical and extended cases with prerequisites: {len(extra)}.\n\n")
+            for item in report:
+                if item["status"] != "passed":
+                    file.write(f"- `{item['id']}` {item['status']} · {item.get('reason', 'see suite evidence')}\n")
+            for error in errors:
+                file.write(f"- {error}\n")
+    return int(counts["passed"] != len(report) or bool(errors))
+
+
+if __name__ == "__main__":
+    raise SystemExit(write_report(Path(sys.argv[1]), Path(sys.argv[2])))

@@ -1,0 +1,67 @@
+name: PR 80 pinned Linux X11 test package
+
+on:
+  workflow_call:
+    inputs:
+      peer:
+        type: string
+        required: true
+      source:
+        type: string
+        required: true
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  bridge:
+    uses: ./.github/workflows/bridge.yml
+    with:
+      use-cache: false
+      source-ref: ${{ inputs.source }}
+      artifact-prefix: pr80-${{ inputs.peer }}-
+
+  build:
+    needs: bridge
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      PEER: ${{ inputs.peer }}
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          persist-credentials: false
+          sparse-checkout: e2e/pr80
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          ref: ${{ inputs.source }}
+          path: app
+          persist-credentials: false
+          submodules: recursive
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          name: pr80-${{ inputs.peer }}-bridge-artifact
+          path: ${{ runner.temp }}/peer-${{ inputs.peer }}/bridge
+      - uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9 # v1
+        with:
+          toolchain: '1.75'
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
+        with:
+          flutter-version: '3.24.5'
+          channel: stable
+      - name: Install Linux X11 build dependencies
+        run: bash e2e/pr80/linux-build.sh deps
+      - name: Build the standalone X11 test package from the pinned checkout
+        run: |
+          export PR80_PEER_DIR="$RUNNER_TEMP/peer-$PEER"
+          cp -a "$PR80_PEER_DIR/bridge/." app/
+          bash e2e/pr80/linux-build.sh package
+          python3 e2e/pr80/inputs.py built "$PEER" "$PR80_PEER_DIR"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: peer-${{ inputs.peer }}
+          path: ${{ runner.temp }}/peer-${{ inputs.peer }}
+          if-no-files-found: error
+          retention-days: 7
+          overwrite: true
