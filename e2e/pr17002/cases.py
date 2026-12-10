@@ -62,7 +62,7 @@ def dismiss_keyboard():
 
 def dismiss_and_type(expected):
     dismiss_keyboard()
-    shell("input", "keyevent", "KEYCODE_A")
+    send_hardware_events(((KEY_A, KEY_DOWN), (KEY_A, KEY_UP)))
     expect_text(expected, "A physical key still reached the editor after dismissal")
     if remote_keybar_is_visible() or keyboard_is_visible():
         raise AssertionError("A physical key reopened the dismissed Android IME")
@@ -72,8 +72,8 @@ def english_keyboard():
     open_keyboard_in_editor()
     for letter in "des":
         key(letter)
-    expect_text("des", "Native keyboard composition reached the X11 editor")
-    send_shift_tab_during_composition()
+    expect_text("des", "The X11 editor received the English prefix from Gboard")
+    send_hardware_chord(KEY_LEFT_SHIFT, KEY_TAB)
     expect_shift_tab()
     key("k")
     expect_text("desk", "Native typing resumed after Shift+Tab")
@@ -151,10 +151,6 @@ def tab_events():
     return TAB_EVENTS.read_text().splitlines() if TAB_EVENTS.exists() else []
 
 
-def send_shift_tab_during_composition():
-    send_hardware_chord(KEY_LEFT_SHIFT, KEY_TAB)
-
-
 def expect_shift_tab():
     events = wait_for(
         "X11 did not receive both key releases",
@@ -171,7 +167,7 @@ def korean_shift_tab():
     for letter in "rkr":
         key(letter)
     expect_text("각", "Gboard composed a Korean syllable before Shift+Tab")
-    send_shift_tab_during_composition()
+    send_hardware_chord(KEY_LEFT_SHIFT, KEY_TAB)
     wait_for("X11 did not receive Tab up", lambda: any("Tab up " in event for event in tab_events()))
     key("Return")
     for letter in "rk":
@@ -265,6 +261,12 @@ def legacy_dismissal():
     bounds = wait_for("API 29 Gboard did not expose its touchable keyboard rectangle", legacy_keyboard_bounds)
     key("c", bounds)
     expect_text("bca", "Native input resumed at the X11 cursor after reopening Gboard")
+    key("Backspace", bounds)
+    expect_text("ba", "Backspace removed the letter typed after reopening Gboard")
+    key("Backspace", bounds)
+    expect_text("a", "Backspace removed the preceding remote letter and preserved the suffix")
+    key("c", bounds)
+    expect_text("ca", "Typing continued before the retained suffix")
     if (events := LEFT_ARROW_EVENTS.read_text().splitlines()) != LEFT_EVENTS:
         raise AssertionError(f"Expected only one Left Arrow press and release, got {events!r}")
 
