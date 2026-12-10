@@ -20,6 +20,9 @@ mod cm;
 #[cfg(feature = "inline")]
 pub mod inline;
 pub mod remote;
+#[cfg(all(test, windows))]
+#[path = "ipc/windows_cm_listener_tests.rs"]
+mod windows_cm_listener_tests;
 
 #[allow(dead_code)]
 type Status = (i32, bool, i64, String);

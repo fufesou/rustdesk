@@ -20,7 +20,7 @@ use std::os::unix::fs::MetadataExt;
 use std::os::unix::io::RawFd;
 #[cfg(windows)]
 use std::os::windows::io::AsRawHandle;
-#[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "windows", target_os = "macos"))]
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -139,6 +139,14 @@ pub(crate) fn is_allowed_windows_session_scoped_peer(
             (client_session_id, expected_session_id),
             (Some(client), Some(expected)) if client == expected
         )
+}
+
+#[cfg(windows)]
+fn is_allowed_windows_main_peer_account(
+    peer_sid: Option<&str>,
+    expected_sid: Option<&str>,
+) -> bool {
+    peer_sid.is_some_and(|sid| sid == super::ipc_windows::SYSTEM_SID || Some(sid) == expected_sid)
 }
 
 #[cfg(windows)]
@@ -272,6 +280,8 @@ fn peer_pid_from_fd(fd: RawFd) -> Option<u32> {
 #[cfg(target_os = "linux")]
 #[inline]
 fn peer_cred_from_fd(fd: RawFd) -> Option<libc::ucred> {
+    // SO_PEERCRED identifies the peer at connect/listen time. Other processes
+    // can hold the same socket.
     let mut cred: libc::ucred = unsafe { std::mem::zeroed() };
     let mut len = std::mem::size_of::<libc::ucred>() as _;
     let rc = unsafe {
@@ -290,7 +300,7 @@ fn peer_cred_from_fd(fd: RawFd) -> Option<libc::ucred> {
     }
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 #[inline]
 fn current_exe_canonical_path() -> ResultType<PathBuf> {
     let current = std::env::current_exe()
@@ -299,27 +309,6 @@ fn current_exe_canonical_path() -> ResultType<PathBuf> {
         anyhow::anyhow!(
             "Failed to canonicalize current executable path '{}': {}",
             current.display(),
-            err
-        )
-        .into()
-    })
-}
-
-#[cfg(target_os = "linux")]
-#[inline]
-fn peer_exe_canonical_path_by_pid(peer_pid: u32) -> ResultType<PathBuf> {
-    let proc_exe = PathBuf::from(format!("/proc/{peer_pid}/exe"));
-    let peer_exe = fs::read_link(&proc_exe).map_err(|err| {
-        anyhow::anyhow!(
-            "Failed to read peer executable link '{}': {}",
-            proc_exe.display(),
-            err
-        )
-    })?;
-    fs::canonicalize(&peer_exe).map_err(|err| {
-        anyhow::anyhow!(
-            "Failed to canonicalize peer executable path '{}': {}",
-            peer_exe.display(),
             err
         )
         .into()
@@ -367,7 +356,7 @@ fn peer_exe_canonical_path_by_pid(peer_pid: u32) -> ResultType<PathBuf> {
     })
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 #[inline]
 pub(crate) fn executable_paths_match(left: &Path, right: &Path) -> bool {
     #[cfg(target_os = "windows")]
@@ -388,10 +377,6 @@ pub(crate) fn executable_paths_match(left: &Path, right: &Path) -> bool {
     #[cfg(target_os = "macos")]
     {
         return paths_refer_to_same_file(left, right);
-    }
-    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
-    {
-        left == right
     }
 }
 
@@ -471,7 +456,23 @@ fn portable_service_helper_is_trusted(
     peer_hash == current_hash
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+#[cfg(target_os = "linux")]
+fn ensure_peer_executable_matches_current_by_pid(peer_pid: u32, postfix: &str) -> ResultType<()> {
+    use hbb_common::anyhow::Context;
+    use std::{fs, os::unix::fs::MetadataExt};
+
+    // /proc/<pid>/exe still refers to the running file after its directory entry
+    // is replaced. Looking up the pathname from read_link() can select a different file.
+    let current = fs::metadata("/proc/self/exe").context("Failed to inspect current executable")?;
+    let peer = fs::metadata(format!("/proc/{peer_pid}/exe"))
+        .with_context(|| format!("Failed to inspect IPC peer executable for PID {peer_pid}"))?;
+    if peer.dev() != current.dev() || peer.ino() != current.ino() {
+        bail!("IPC peer (PID {peer_pid}) is running a different executable on channel '{postfix}'");
+    }
+    Ok(())
+}
+
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 #[inline]
 fn ensure_peer_executable_matches_current_by_pid(peer_pid: u32, postfix: &str) -> ResultType<()> {
     let peer_exe = peer_exe_canonical_path_by_pid(peer_pid)?;
@@ -764,7 +765,7 @@ where
 
 #[cfg(windows)]
 impl ConnectionTmpl<parity_tokio_ipc::Connection> {
-    fn peer_pid(&self) -> Option<u32> {
+    pub(super) fn peer_pid(&self) -> Option<u32> {
         let pipe_handle = self.inner.get_ref().as_raw_handle();
         if pipe_handle.is_null() {
             return None;
@@ -789,20 +790,23 @@ impl ConnectionTmpl<parity_tokio_ipc::Connection> {
         Option<bool>,
         Option<bool>,
     ) {
+        use crate::platform::windows as platform;
+
         let peer_pid = self.peer_pid();
-        let server_session_id = crate::platform::windows::get_current_process_session_id();
-        let peer_session_id =
-            peer_pid.and_then(crate::platform::windows::get_session_id_of_process);
-        let peer_is_system_result =
-            peer_pid.map(crate::platform::windows::is_process_running_as_system);
-        let peer_is_system = peer_is_system_result
+        let server_session_id = platform::get_current_process_session_id();
+        let peer_session_id = peer_pid.and_then(platform::get_session_id_of_process);
+        let peer_sid_result = peer_pid.map(platform::process_user_sid_string);
+        let peer_sid = peer_sid_result
             .as_ref()
-            .and_then(|r| r.as_ref().ok().copied());
-        let session_authorized = is_allowed_windows_session_scoped_peer(
-            peer_is_system.unwrap_or(false),
-            peer_session_id,
-            server_session_id,
-        );
+            .and_then(|result| result.as_deref().ok());
+        let peer_is_system = peer_sid.map(|sid| sid == super::ipc_windows::SYSTEM_SID);
+        let expected_sid_result = server_session_id
+            .filter(|session| peer_session_id == Some(*session) && peer_is_system == Some(false))
+            .map(platform::ipc_session_user_sid_string);
+        let expected_sid = expected_sid_result
+            .as_ref()
+            .and_then(|result| result.as_deref().ok());
+        let session_authorized = is_allowed_windows_main_peer_account(peer_sid, expected_sid);
         let peer_is_elevated_result = if session_authorized {
             None
         } else {
@@ -823,16 +827,15 @@ impl ConnectionTmpl<parity_tokio_ipc::Connection> {
                 peer_session_id
             );
         }
-        // Main IPC trusts same-session peers, LocalSystem, and elevated administrators.
+        // Main IPC trusts the expected account in this session, LocalSystem, and elevated administrators.
         // Service-scoped IPC channels keep their own stricter authorization paths.
         let authorized = session_authorized || peer_is_elevated.unwrap_or(false);
         if !authorized {
-            if let (Some(pid), Some(Err(err))) = (peer_pid, peer_is_system_result.as_ref()) {
-                log::debug!(
-                    "Failed to determine whether peer process is SYSTEM, pid={}, err={}",
-                    pid,
-                    err
-                );
+            if let Some(Err(err)) = peer_sid_result {
+                log::trace!("Failed to read main IPC client SID: {err:#}");
+            }
+            if let Some(Err(err)) = expected_sid_result {
+                log::trace!("Failed to read expected main IPC user SID: {err:#}");
             }
             if let (Some(pid), Some(Err(err))) = (peer_pid, peer_is_elevated_result.as_ref()) {
                 log::debug!(
@@ -954,6 +957,29 @@ mod tests {
             None,
             Some(1)
         ));
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn windows_main_peer_requires_the_expected_account() {
+        use super::is_allowed_windows_main_peer_account;
+
+        let expected = "S-1-5-21-1-2-3-1000";
+        let other = "S-1-5-21-1-2-3-1001";
+        assert!(is_allowed_windows_main_peer_account(
+            Some(expected),
+            Some(expected)
+        ));
+        assert!(is_allowed_windows_main_peer_account(
+            Some(super::super::ipc_windows::SYSTEM_SID),
+            None
+        ));
+        assert!(!is_allowed_windows_main_peer_account(
+            Some(other),
+            Some(expected)
+        ));
+        assert!(!is_allowed_windows_main_peer_account(Some(expected), None));
+        assert!(!is_allowed_windows_main_peer_account(None, None));
     }
 
     #[test]

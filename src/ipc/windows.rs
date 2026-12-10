@@ -27,12 +27,15 @@ use windows::{
     },
 };
 
+#[path = "windows_cm.rs"]
+pub(super) mod cm;
+
 // FILE_GENERIC_WRITE includes FILE_CREATE_PIPE_INSTANCE, so clients request only data writes.
 // https://learn.microsoft.com/en-us/windows/win32/ipc/named-pipe-security-and-access-rights
 const CLIENT_ACCESS: u32 = FILE_GENERIC_READ.0 | FILE_WRITE_DATA.0;
 const PIPE_BUSY_RETRY: Duration = Duration::from_millis(50);
 const AUTH_LOG_INTERVAL: Duration = Duration::from_secs(5);
-const SYSTEM_SID: &str = "S-1-5-18";
+pub(super) const SYSTEM_SID: &str = "S-1-5-18";
 const ACCESS_ALLOWED_ACE_TYPE_U8: u8 = 0;
 
 struct LocalAllocation(*mut c_void);
@@ -80,23 +83,26 @@ fn open_pipe(path: &str) -> io::Result<ConnectionClient> {
     unsafe { ConnectionClient::from_raw_handle(file.into_raw_handle()) }
 }
 
-/// Authenticates a main/service pipe before exposing it for application data.
+async fn open_pipe_when_ready(path: &str) -> io::Result<ConnectionClient> {
+    loop {
+        match open_pipe(path) {
+            Err(error) if error.raw_os_error() == Some(ERROR_PIPE_BUSY.0 as i32) => {
+                sleep(PIPE_BUSY_RETRY).await;
+            }
+            result => return result,
+        }
+    }
+}
+
+/// Authenticates a main, service or connection manager pipe before sending application data.
 /// All accepted pipes need a restricted DACL. Service pipes require SYSTEM
 /// ownership; main IPC also accepts same-user servers with a matching session
 /// and executable, and no lower elevation than the client.
 /// The caller must enforce the timeout, including retries while all instances are busy.
 pub(super) async fn connect(path: &str, postfix: &str) -> ResultType<ConnectionClient> {
-    let client = loop {
-        match open_pipe(path) {
-            Ok(client) => break client,
-            Err(error) if error.raw_os_error() == Some(ERROR_PIPE_BUSY.0 as i32) => {
-                sleep(PIPE_BUSY_RETRY).await;
-            }
-            Err(error) => return Err(error.into()),
-        }
-    };
+    let client = open_pipe_when_ready(path).await?;
     // The UI can own the main pipe while an installed service is unavailable.
-    if let Err(error) = ensure_server(&client, config::is_service_ipc_postfix(postfix)) {
+    if let Err(error) = ensure_server(&client, postfix) {
         hbb_common::throttled_log!(
             AUTH_LOG_INTERVAL,
             warn,
@@ -109,15 +115,13 @@ pub(super) async fn connect(path: &str, postfix: &str) -> ResultType<ConnectionC
     Ok(client)
 }
 
-fn ensure_server(client: &ConnectionClient, require_system: bool) -> ResultType<()> {
-    let pipe = HANDLE(client.as_raw_handle());
-    let mut pid = 0;
-    unsafe { GetNamedPipeServerProcessId(pipe, &mut pid) }
-        .context("Failed to resolve IPC server process")?;
-    if pid == 0 {
-        bail!("IPC server process is unavailable");
+fn ensure_server(client: &ConnectionClient, postfix: &str) -> ResultType<()> {
+    if postfix == cm::POSTFIX {
+        return cm::verify_server(client);
     }
-    if ensure_pipe_security(pipe, require_system)? {
+    let pipe = HANDLE(client.as_raw_handle());
+    let pid = server_pid(pipe)?;
+    if ensure_pipe_security(pipe, config::is_service_ipc_postfix(postfix))? {
         return Ok(());
     }
     let mut session = 0;
@@ -133,7 +137,35 @@ fn ensure_server(client: &ConnectionClient, require_system: bool) -> ResultType<
     Ok(())
 }
 
+fn server_pid(pipe: HANDLE) -> ResultType<u32> {
+    let mut pid = 0;
+    unsafe { GetNamedPipeServerProcessId(pipe, &mut pid) }
+        .context("Failed to resolve IPC server process")?;
+    if pid == 0 {
+        bail!("IPC server process is unavailable");
+    }
+    Ok(pid)
+}
+
 fn ensure_pipe_security(pipe: HANDLE, require_system: bool) -> ResultType<bool> {
+    with_pipe_security(pipe, |owner, dacl| {
+        let owner_string = sid_string(owner)?;
+        let system = owner_string == SYSTEM_SID;
+        if !system
+            && (require_system || owner_string != platform::current_process_user_sid_string()?)
+        {
+            bail!("IPC server is not owned by the expected identity");
+        }
+        // Check the DACL as well as the owner to authenticate installed pipes.
+        ensure_restricted_dacl(dacl, owner, CLIENT_ACCESS)?;
+        Ok(system)
+    })
+}
+
+fn with_pipe_security<T>(
+    pipe: HANDLE,
+    verify: impl FnOnce(PSID, *const ACL) -> ResultType<T>,
+) -> ResultType<T> {
     let mut owner = PSID::default();
     let mut dacl = std::ptr::null_mut();
     let mut descriptor = PSECURITY_DESCRIPTOR::default();
@@ -155,18 +187,10 @@ fn ensure_pipe_security(pipe: HANDLE, require_system: bool) -> ResultType<bool> 
     if owner.0.is_null() || dacl.is_null() {
         bail!("IPC server has no owner or restricted DACL");
     }
-    let owner_string = sid_string(owner)?;
-    let system = owner_string == SYSTEM_SID;
-    if !system && (require_system || owner_string != platform::current_process_user_sid_string()?) {
-        bail!("IPC server is not owned by the expected identity");
-    }
-    // SYSTEM ownership alone is insufficient: a legacy DACL allows rogue extra instances.
-    // Together these checks authenticate installed pipes without opening SYSTEM process tokens.
-    ensure_restricted_dacl(dacl, owner)?;
-    Ok(system)
+    verify(owner, dacl)
 }
 
-fn ensure_restricted_dacl(dacl: *const ACL, owner: PSID) -> ResultType<()> {
+fn ensure_restricted_dacl(dacl: *const ACL, owner: PSID, other_access: u32) -> ResultType<()> {
     for index in 0..unsafe { (*dacl).AceCount } {
         let mut ace = std::ptr::null_mut();
         unsafe { GetAce(dacl, index.into(), &mut ace) }
@@ -182,7 +206,7 @@ fn ensure_restricted_dacl(dacl: *const ACL, owner: PSID) -> ResultType<()> {
         let trusted = unsafe {
             EqualSid(sid, owner).is_ok() || IsWellKnownSid(sid, WinLocalSystemSid).as_bool()
         };
-        if !trusted && ace.Mask & !CLIENT_ACCESS != 0 {
+        if !trusted && ace.Mask & !other_access != 0 {
             bail!("IPC server grants untrusted users more than client access");
         }
     }
