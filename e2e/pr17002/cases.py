@@ -36,11 +36,12 @@ TOOLBAR_BLUE = bytes((0, 113, 255))
 ICON_WHITE = bytes((255, 255, 255))
 GBOARD_PACKAGE = GBOARD.split("/")[0]
 GBOARD_SETTINGS = f"{GBOARD_PACKAGE}/com.google.android.apps.inputmethod.latin.preference.SettingsActivity"
+EDITABLE_LABEL_CLASSES = {"android.widget.EditText", "android.widget.AutoCompleteTextView"}
 
 
 def gboard_bounds(label, *, selected=False):
     for node in screen().iter("node"):
-        if node.get("package") != GBOARD_PACKAGE or node.get("class") == "android.widget.EditText":
+        if node.get("package") != GBOARD_PACKAGE or node.get("class") in EDITABLE_LABEL_CLASSES:
             continue
         if label.casefold() not in (node.get("text", "").casefold(), node.get("content-desc", "").casefold()):
             continue
@@ -57,11 +58,21 @@ def tap_gboard_label(label):
     tap((left + right) / 2, (top + bottom) / 2)
 
 
+def gboard_search_is_focused():
+    return any(
+        node.get("package") == GBOARD_PACKAGE
+        and node.get("class") in EDITABLE_LABEL_CLASSES
+        and node.get("focused") == "true"
+        for node in screen().iter("node")
+    )
+
+
 def enable_korean():
     shell("am", "start", "-W", "-n", GBOARD_SETTINGS)
     tap_gboard_label("Languages")
     tap_gboard_label("Add keyboard")
     tap_gboard_label("Search for a language")
+    wait_for("Gboard language search did not take focus", gboard_search_is_focused)
     shell("input", "text", "Korean")
     tap_gboard_label("Korean")
     wait_for("Gboard did not select the Korean 2-Bulsik layout", lambda: gboard_bounds("2-Bulsik", selected=True))
