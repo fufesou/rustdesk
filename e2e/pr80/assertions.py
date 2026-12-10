@@ -55,20 +55,13 @@ class Scene:
                          min(y2 + SAVE_PADDING, self.image.height))).save(destination)
 
 
-def connected_window(viewer, excluded):
-    def matched():
-        return next((window for window in reversed(viewer.windows()) if window not in excluded
-                     and viewer.visible_frame(window)), None)
-
-    return wait_for("RustDesk did not show the receiver fixture in a new viewer window", matched)
-
-
 def connect(viewer, binary, password, *, address=ADDRESS, shared_session=False):
     excluded = set(viewer.windows())
     process = viewer.launch(binary, "--connect", address, "--password", password, shared_session=shared_session)
     if shared_session and process.wait(timeout=SETUP_TIMEOUT) != 0:
         raise AssertionError("The connection request failed to reach the running controller")
-    return connected_window(viewer, excluded)
+    return wait_for("RustDesk did not open a new Remote Desktop window",
+                    lambda: next((window for window in viewer.remote_windows() if window not in excluded), None))
 
 
 def resize_default(viewer, window, case):
@@ -124,17 +117,27 @@ def shape_pixels(cursor, shape):
 
 def assert_native_shape(viewer, case, snapshot, *, source, shape):
     viewer.xdo("mousemove", *snapshot.screen_point(MARKERS[0][0]))
+    factor = pixel_factor(case, snapshot.ratio, source, viewer.density)
+    mismatch = None
 
     def visible():
+        nonlocal mismatch
         current = cursor_image(viewer.display)
-        if all(shape_pixels(current, shape)):
-            return current
-        return None
+        if not all(shape_pixels(current, shape)):
+            return None
+        try:
+            validate_raster(current, source, shape, factor)
+        except AssertionError as error:
+            mismatch = error
+            return None
+        return current
 
-    actual = wait_for(f"The native viewer cursor never showed the two colors of {shape}", visible)
-    factor = pixel_factor(case, snapshot.ratio, source, viewer.density)
-    validate_raster(actual, source, shape, factor)
-    return actual
+    try:
+        return wait_for(f"The native viewer cursor never showed the expected raster for {shape}", visible)
+    except AssertionError as error:
+        if mismatch is not None:
+            raise AssertionError(f"{error}; last matching shape: {mismatch}") from error
+        raise
 
 
 def validate_raster(actual, source, shape, scale):

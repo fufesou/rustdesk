@@ -31,6 +31,7 @@ MARKER_SIZE_ERROR = 6
 BORDER = 20
 USER_PREFIX = "pr80-"
 SESSION_BUS_FILE = "pr80-session-bus"
+REMOTE_WINDOW_TITLE = "Remote Desktop - RustDesk"
 
 
 class Blocked(RuntimeError):
@@ -261,6 +262,11 @@ class Desktop:
     def windows(self):
         root = run("xprop", "-root", "_NET_CLIENT_LIST_STACKING", env=self.env, capture_output=True, text=True)
         return re.findall(r"0x[0-9a-f]+", root.stdout)
+
+    def remote_windows(self):
+        windows = run("wmctrl", "-l", env=self.env, capture_output=True, text=True)
+        return [hex(int(line.split(maxsplit=1)[0], 16)) for line in windows.stdout.splitlines()
+                if line.endswith(REMOTE_WINDOW_TITLE)]
 
     def fit_window(self, window, size, origin=(BORDER, BORDER)):
         run("wmctrl", "-ir", window, "-b", "remove,fullscreen", env=self.env)
