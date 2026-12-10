@@ -9,6 +9,7 @@ from ime import (
     EDITOR,
     GBOARD,
     HEIGHT,
+    TAB_EVENTS,
     WAIT_SECONDS,
     WIDTH,
     choose_tomorrow,
@@ -38,6 +39,12 @@ GBOARD_PACKAGE = GBOARD.split("/")[0]
 GBOARD_SETTINGS = f"{GBOARD_PACKAGE}/com.google.android.apps.inputmethod.latin.preference.SettingsActivity"
 EDITABLE_LABEL_CLASSES = {"android.widget.EditText", "android.widget.AutoCompleteTextView"}
 PIXEL_LAUNCHER = "com.google.android.apps.nexuslauncher"
+EMULATOR_KEYBOARD = r'(/dev/input/event\d+)\n\s+name:\s+"AT Translated Set 2 keyboard"'
+EV_KEY = "1"
+SYN_REPORT = ("0", "0", "0")
+KEY_LEFT_SHIFT, KEY_TAB = "42", "15"
+KEY_DOWN, KEY_UP = "1", "0"
+SHIFT_TAB_EVENTS = ["Shift_L down False", "ISO_Left_Tab down True", "ISO_Left_Tab up True", "Shift_L up True"]
 
 
 def gboard_bounds(label, *, selected=False):
@@ -119,11 +126,18 @@ def english_keyboard():
     for letter in "works":
         key(letter)
     expect_text("des\na\ntomorrow works", "Native typing continued after the correction")
+    key("Return")
+    for letter in "hell":
+        key(letter)
+    expect_text("des\na\ntomorrow works\nhell", "Gboard started a new composing word")
+    shift_tab_during_composition()
+    key("o")
+    expect_text("des\na\ntomorrow works\nhello", "Native typing resumed after Shift+Tab")
 
 
 def korean_keyboard():
     key("Return")
-    prefix = "des\na\ntomorrow works\n"
+    prefix = "des\na\ntomorrow works\nhello\n"
     expect_text(prefix, "Native Return finished the English text")
     long_press_space()
     tap_gboard_label("두벌식")
@@ -142,6 +156,41 @@ def korean_keyboard():
     ):
         key(button)
         expect_text(prefix + syllable, f"Gboard Korean {action}")
+
+
+def hardware_key(device, keycode, value):
+    shell("su", "0", "sendevent", device, EV_KEY, keycode, value)
+    shell("su", "0", "sendevent", device, *SYN_REPORT)
+
+
+def tab_events():
+    return TAB_EVENTS.read_text().splitlines() if TAB_EVENTS.exists() else []
+
+
+def shift_tab_during_composition():
+    if not keyboard_is_visible():
+        raise AssertionError("Gboard was hidden before the physical Shift+Tab")
+    devices = re.findall(EMULATOR_KEYBOARD, shell("su", "0", "getevent", "-p"))
+    if len(devices) != 1:
+        raise RuntimeError(f"Expected one emulator hardware keyboard, found {devices!r}")
+    (device,) = devices
+    hardware_key(device, KEY_LEFT_SHIFT, KEY_DOWN)
+    try:
+        wait_for("X11 did not receive Left Shift down", lambda: "Shift_L down False" in tab_events())
+        hardware_key(device, KEY_TAB, KEY_DOWN)
+        try:
+            wait_for("X11 did not receive Tab down", lambda: any("Tab down" in e for e in tab_events()))
+        finally:
+            hardware_key(device, KEY_TAB, KEY_UP)
+    finally:
+        hardware_key(device, KEY_LEFT_SHIFT, KEY_UP)
+    events = wait_for(
+        "X11 did not receive both key releases",
+        lambda: observed if len(observed := tab_events()) >= len(SHIFT_TAB_EVENTS) else None,
+    )
+    if events != SHIFT_TAB_EVENTS:
+        raise AssertionError(f"Expected one shifted Tab press and one Tab release, got {events!r}")
+    print("PASS X11 received exactly one shifted Tab press and one Tab release", flush=True)
 
 
 def native_keyboard():

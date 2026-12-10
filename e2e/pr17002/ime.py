@@ -14,6 +14,7 @@ TEMP = Path(os.environ["RUNNER_TEMP"])
 EVIDENCE = TEMP / "ime-evidence"
 HOST_LOG = EVIDENCE / "receiver-process.log"
 BUFFER = EVIDENCE / "received.txt"
+TAB_EVENTS = EVIDENCE / "tab-events.txt"
 EDITOR = "RustDesk IME E2E editor"
 APP = "com.carriez.flutter_hbb"
 GBOARD = "com.google.android.inputmethod.latin/com.android.inputmethod.latin.LatinIME"
@@ -67,15 +68,25 @@ def wait_for(description, probe, seconds=WAIT_SECONDS):
 
 def editor():
     import gi
-
+    gi.require_version("Gdk", "3.0")
     gi.require_version("Gtk", "3.0")
-    from gi.repository import Gtk
+    from gi.repository import Gdk, Gtk
+
+    def record_tab_chord(_, event):
+        if event.keyval not in (Gdk.KEY_Tab, Gdk.KEY_ISO_Left_Tab, Gdk.KEY_Shift_L):
+            return False
+        phase = "down" if event.type == Gdk.EventType.KEY_PRESS else "up"
+        with TAB_EVENTS.open("a") as events:
+            print(Gdk.keyval_name(event.keyval), phase, bool(event.state & Gdk.ModifierType.SHIFT_MASK), file=events)
+        return event.keyval != Gdk.KEY_Shift_L  # Keep focus until Tab is released.
 
     window = Gtk.Window(title=EDITOR)
     window.set_default_size(720, 420)
     view = Gtk.TextView()
     window.add(view)
     view.get_buffer().connect("changed", save_buffer)
+    for signal in ("key-press-event", "key-release-event"):
+        view.connect(signal, record_tab_chord)
     BUFFER.write_text("")
     window.connect("destroy", Gtk.main_quit)
     window.show_all()
