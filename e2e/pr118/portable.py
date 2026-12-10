@@ -92,13 +92,24 @@ def run(bundle, password_file, position_file):
     process = subprocess.Popen([binary, "--server"])
     try:
         wait_for_host(process)
-        GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGTERM, Gtk.main_quit)
-        Gtk.main()
-        window.destroy()
+        run_window(window)
     finally:
         process.terminate()
         process.wait(timeout=5)
 
 
+def run_window(window):
+    def quit_window():
+        Gtk.main_quit()
+        return GLib.SOURCE_REMOVE
+
+    GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGTERM, quit_window)
+    Gtk.main()
+    window.destroy()
+
+
 if __name__ == "__main__":
-    run(*sys.argv[1:])
+    if sys.argv[1] == "--target-only":
+        run_window(scroll_target(Path(sys.argv[2])))
+    else:
+        run(*sys.argv[1:])
