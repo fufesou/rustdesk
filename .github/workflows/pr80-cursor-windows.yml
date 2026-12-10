@@ -1,0 +1,125 @@
+name: PR 80 Windows cursor PE checks
+
+on:
+  push:
+    branches: [e2e/pr80-cursor]
+    paths:
+      - .github/workflows/pr80-cursor-windows.yml
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  windows-pe:
+    if: github.repository == 'fufesou/rustdesk'
+    runs-on: windows-2022
+    timeout-minutes: 70
+    env:
+      PR80_SOURCE: 00885e9627c31c3210dea2b962e6b70ff9d9bcf3
+      PR80_BRIDGE_RUN: '48570498106'
+      VCPKG_DEFAULT_HOST_TRIPLET: x64-windows-static
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          ref: ${{ env.PR80_SOURCE }}
+          persist-credentials: false
+          submodules: recursive
+      - name: Verify the candidate bridge source
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $sha = gh api "repos/$env:GITHUB_REPOSITORY/actions/runs/$env:PR80_BRIDGE_RUN" --jq .head_sha
+          if ($LASTEXITCODE -ne 0 -or $sha -ne $env:PR80_SOURCE) { throw 'Bridge run does not match the candidate' }
+          if ((git rev-parse HEAD) -ne $env:PR80_SOURCE) { throw 'Checkout does not match the candidate' }
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ env.PR80_BRIDGE_RUN }}
+          name: bridge-artifact
+      - uses: KyleMayes/install-llvm-action@ebc0426251bc40c7cd31162802432c68818ab8f0 # v2.0.9
+        with:
+          version: '15.0.6'
+      - uses: subosito/flutter-action@2783a3f08e1baf891508463f8c6653c258246225 # v2.12.0
+        with:
+          channel: stable
+          flutter-version: '3.24.5'
+          architecture: x64
+      - uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9 # v1
+        with:
+          toolchain: '1.75'
+          targets: x86_64-pc-windows-msvc
+      - uses: lukka/run-vcpkg@b1a0dd252f06b9e25b3c022a9a03bd7a427fb6a2 # v11
+        with:
+          vcpkgDirectory: C:\vcpkg
+          vcpkgGitCommitId: 9e593bb18ea69cc5095e012465dcd675a822ed0d
+      - id: vcpkg-cache
+        uses: ./.github/actions/vcpkg-cache-restore
+        with:
+          name: x86_64-pc-windows-msvc
+      - name: Install the candidate build dependencies
+        shell: bash
+        env:
+          VCPKG_BINARY_SOURCES: ${{ steps.vcpkg-cache.outputs.binary-sources }}
+        run: '"$VCPKG_ROOT/vcpkg" install --triplet "$VCPKG_DEFAULT_HOST_TRIPLET" --x-install-root="$VCPKG_ROOT/installed"'
+      - name: Build the x64 application with the pinned Windows engine
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          flutter precache --windows
+          $sdk = (Get-Item (Get-Command flutter).Source).Directory.Parent.FullName
+          $archive = Join-Path $env:RUNNER_TEMP 'windows-x64-release.zip'
+          $engine = Join-Path $env:RUNNER_TEMP 'pr80-engine'
+          Invoke-WebRequest -Uri https://github.com/rustdesk/engine/releases/download/main/windows-x64-release.zip -OutFile $archive
+          if ((Get-FileHash $archive -Algorithm SHA256).Hash -ne 'ec8cabf36ee4ff24c8d98de25b00e70781eb03876265aee84d0fe554a110036e') {
+            throw 'RustDesk Windows engine SHA-256 mismatch'
+          }
+          Expand-Archive $archive -DestinationPath $engine
+          Copy-Item -Recurse -Force "$engine/*" "$sdk/bin/cache/artifacts/engine/windows-x64-release/"
+          git -C $sdk apply "$env:GITHUB_WORKSPACE/.github/patches/flutter_3.24.4_dropdown_menu_enableFilter.diff"
+          Push-Location flutter
+          flutter pub get --enforce-lockfile
+          Pop-Location
+          python .\build.py --portable --flutter --skip-portable-pack --hwcodec --vram
+      - name: Check loaded client binaries for cursor DPI imports
+        run: |
+          $bundle = Resolve-Path 'flutter/build/windows/x64/runner/Release'
+          $report = New-Item -ItemType Directory (Join-Path $env:RUNNER_TEMP 'pr80-windows-pe')
+          $forbidden = '\b(GetDpiForMonitor|GetSystemMetricsForDpi|SetThreadDpiAwarenessContext)\b'
+          $files = foreach ($name in @('rustdesk.exe', 'librustdesk.dll')) {
+            $path = Join-Path $bundle $name
+            $imports = llvm-readobj --coff-imports $path | Out-String
+            if ($LASTEXITCODE -ne 0 -or $imports -notmatch '(?m)^Import \{') { throw "Could not inspect $name" }
+            $imports | Set-Content (Join-Path $report "$name.imports.txt")
+            if ($imports -match $forbidden) { throw "$name imports $($Matches[0]) at load time" }
+            [ordered]@{ file = $name; sha256 = (Get-FileHash $path -Algorithm SHA256).Hash }
+          }
+          $versionLog = Join-Path $report 'version.txt'
+          $app = Start-Process (Join-Path $bundle 'rustdesk.exe') -WorkingDirectory $bundle `
+            -ArgumentList '--version' -RedirectStandardOutput $versionLog -PassThru
+          if (!$app.WaitForExit(60000)) {
+            $app.Kill()
+            throw 'RustDesk CLI startup exceeded 60 seconds'
+          }
+          if ($app.ExitCode -ne 0 -or (Get-Content $versionLog -Raw) -notmatch '^\d+\.\d+\.\d+') {
+            throw "RustDesk CLI startup failed with exit code $($app.ExitCode)"
+          }
+          [ordered]@{
+            source = $env:PR80_SOURCE
+            bridge_run = $env:PR80_BRIDGE_RUN
+            runner_image = $env:ImageOS
+            runner_image_version = $env:ImageVersion
+            files = $files
+          } | ConvertTo-Json -Depth 4 | Set-Content (Join-Path $report 'manifest.json')
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: always()
+        with:
+          name: pr80-windows-pe
+          path: ${{ runner.temp }}/pr80-windows-pe
+          if-no-files-found: warn
+          retention-days: 7
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: pr80-peer-windows-x64
+          path: flutter/build/windows/x64/runner/Release/
+          if-no-files-found: error
+          retention-days: 7
