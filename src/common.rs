@@ -3215,6 +3215,39 @@ mod tests {
         }
     }
 
+    #[test]
+    fn cursor_density_and_physical_artwork_change_the_wire_id() {
+        const MAX_SAFE_INTEGER: u64 = (1 << 53) - 1;
+        let mut outer = CursorData {
+            width: 2,
+            height: 2,
+            hotx: 1,
+            hoty: 1,
+            colors: vec![255; 16].into(),
+            ..Default::default()
+        };
+        let legacy = cursor_data_content_id(&outer);
+        outer.scale = 1.0;
+        let density = cursor_data_content_id(&outer);
+        outer.high_resolution = Some(CursorData {
+            width: 4,
+            height: 4,
+            hotx: 2,
+            hoty: 2,
+            scale: 2.0,
+            colors: vec![255; 64].into(),
+            ..Default::default()
+        })
+        .into();
+        let physical = cursor_data_content_id(&outer);
+        outer.high_resolution.as_mut().unwrap().colors = vec![0; 64].into();
+        let changed_artwork = cursor_data_content_id(&outer);
+        let ids = [legacy, density, physical, changed_artwork];
+        assert!(ids.iter().all(|&id| id <= MAX_SAFE_INTEGER));
+        let distinct = ids.into_iter().collect::<std::collections::HashSet<_>>();
+        assert_eq!(distinct.len(), ids.len());
+    }
+
     fn interval_maker() -> Interval {
         interval(Duration::from_secs(1))
     }

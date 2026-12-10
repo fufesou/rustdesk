@@ -3365,6 +3365,25 @@ mod kept_cursor_tests {
         assert!(kept_cursor_rgba(bomb).is_err(), "more pixels than its size");
     }
 
+    #[test]
+    fn cursor_density_preserves_legacy_zero_and_rejects_invalid_values() {
+        const SIDE: i32 = 4;
+        for density in [0.0, 2.0] {
+            let mut cursor = compressed(SIDE, SIDE);
+            cursor.scale = density;
+            let decoded = kept_cursor_rgba(cursor).unwrap();
+            assert_eq!(decoded.scale, density);
+            assert_eq!(decoded.colors.len(), (SIDE * SIDE * 4) as usize);
+        }
+        let underscale = 1.0 / f64::from(crate::MAX_CURSOR_SIZE);
+        for density in [-1.0, f64::NAN, f64::INFINITY, underscale] {
+            let mut cursor = compressed(SIDE, SIDE);
+            cursor.scale = density;
+            let error = kept_cursor_rgba(cursor).unwrap_err().to_string();
+            assert!(error.contains("invalid cursor density"), "{error}");
+        }
+    }
+
     #[cfg(feature = "flutter")]
     #[test]
     fn physical_cursor_replay_preserves_pixels_density_and_outer_id() {
@@ -3372,12 +3391,27 @@ mod kept_cursor_tests {
         outer.id = 42;
         let mut physical = compressed(4, 4);
         physical.scale = 2.0;
+        physical.hotx = 1;
+        physical.hoty = 3;
         outer.high_resolution = Some(physical).into();
         let compressed = cursor_shape_source(&outer).colors.clone();
         let decoded = decode_cursor_data(outer).unwrap();
         assert_eq!(decoded.id, 42);
         let replay = kept_cursor_rgba(cursor_shape(42, &decoded, &compressed)).unwrap();
         assert_eq!((replay.width, replay.height, replay.scale), (4, 4, 2.0));
+        assert_eq!((replay.id, replay.hotx, replay.hoty), (42, 1, 3));
         assert_eq!(replay.colors, decoded.colors);
+    }
+
+    #[cfg(feature = "flutter")]
+    #[test]
+    fn invalid_physical_cursor_is_reported_with_a_valid_legacy_image() {
+        let mut outer = compressed(2, 2);
+        assert_eq!(decode_cursor_data(outer.clone()).unwrap().colors.len(), 16);
+        let mut physical = compressed(4, 4);
+        physical.scale = f64::NAN;
+        outer.high_resolution = Some(physical).into();
+        let error = decode_cursor_data(outer).unwrap_err().to_string();
+        assert!(error.contains("invalid cursor density"), "{error}");
     }
 }

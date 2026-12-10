@@ -185,13 +185,13 @@ void main() {
   }
   for (final (style, zoom) in [
     (kRemoteViewStyleOriginal, false),
+    (kRemoteViewStyleOriginal, true),
     (kRemoteViewStyleAdaptive, false),
     (kRemoteViewStyleAdaptive, true),
     (kRemoteViewStyleCustom, false),
     (kRemoteViewStyleCustom, true),
   ]) {
-    for (final density
-        in style == kRemoteViewStyleAdaptive ? [0.0, 2.0] : [0.0]) {
+    for (final density in [0.0, 2.0]) {
       testWidgets(
           '$style zoom=$zoom density=$density uses live DPR and peer display scale',
           (tester) => tester.runAsync(() => _checkView(
