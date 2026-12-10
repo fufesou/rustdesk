@@ -1,0 +1,139 @@
+"""Tap the iOS Pinyin keyboard and check every edit on the macOS receiver.
+
+Connect iOS RustDesk to this Mac, open the remote keyboard, and select Simplified
+Pinyin (QWERTY). With WebDriverAgent attached to RustDesk, run on the receiver:
+  python3 ios_pinyin.py http://127.0.0.1:8100/session/<id> <new-evidence-directory>
+The test opens its own blank editor. Its receiver.jsonl contains the text history.
+"""
+
+import argparse
+from contextlib import contextmanager
+import json
+from pathlib import Path
+import subprocess
+import time
+import urllib.request
+import xml.etree.ElementTree as ET
+
+
+TIMEOUT = 15
+POLL = 0.2
+
+
+def wait_for(description, probe):
+    deadline = time.monotonic() + TIMEOUT
+    while time.monotonic() < deadline:
+        if result := probe():
+            return result
+        time.sleep(POLL)
+    raise AssertionError(description)
+
+
+class Keyboard:
+    def __init__(self, session_url, check_receiver):
+        self.url = session_url.rstrip("/")
+        self.check_receiver = check_receiver
+
+    def request(self, path, payload=None):
+        body = json.dumps(payload).encode() if payload is not None else None
+        request = urllib.request.Request(self.url + path, body, {"Content-Type": "application/json"})
+        with urllib.request.urlopen(request, timeout=TIMEOUT) as response:
+            return json.load(response)["value"]
+
+    def locate(self, kind, label):
+        def probe():
+            root = ET.fromstring(self.request("/source"))
+            # UIKit exposes the candidate bar beside the keyboard on iPad.
+            areas = (root.iterfind(".//*[@name='SystemInputAssistantView']")
+                     if kind == "Cell" else root.iter("XCUIElementTypeKeyboard"))
+            matches = [
+                node for area in areas for node in area.iter("XCUIElementType" + kind)
+                if node.get("visible") == "true" and node.get("name", "").casefold() == label.casefold()
+            ]
+            if len(matches) > 1:
+                raise AssertionError(f"Multiple visible keyboard {kind} elements named {label!r}")
+            return matches[0].attrib if matches else None
+
+        return wait_for(f"Native keyboard {kind} {label!r} did not appear", probe)
+
+    def tap(self, node):
+        x = float(node["x"]) + float(node["width"]) / 2
+        y = float(node["y"]) + float(node["height"]) / 2
+        self.check_receiver()
+        self.request("/wda/tap", {"x": x, "y": y})
+
+
+@contextmanager
+def receiver(directory):
+    directory.mkdir(parents=True)
+    binary = directory / "macos-editor"
+    source = Path(__file__).with_name("macos_editor.swift")
+    subprocess.run(["xcrun", "swiftc", str(source), "-o", str(binary)], check=True)
+    history = directory / "receiver.jsonl"
+    with history.open("xb") as output:
+        editor = subprocess.Popen([str(binary.resolve())], stdout=output)
+        try:
+            def observations():
+                if editor.poll() is not None:
+                    raise RuntimeError(f"Receiver editor exited with status {editor.returncode}")
+                lines = history.read_bytes().splitlines(keepends=True)
+                rows = [json.loads(line) for line in lines if line.endswith(b"\n")]
+                if any(row["event"] == "blur" for row in rows):
+                    raise AssertionError("Receiver editor lost focus")
+                return rows
+
+            wait_for("Receiver editor did not get focus", lambda: any(
+                row["event"] == "focus" for row in observations()))
+            yield lambda: [row["text"] for row in observations() if row["event"] == "edit"]
+        finally:
+            editor.terminate()
+            editor.wait(timeout=TIMEOUT)
+
+
+def compose(keyboard, history, spelling, candidate):
+    before = history()
+    for letter in spelling:
+        key = keyboard.locate("Key", letter)
+        if history() != before:
+            raise AssertionError(f"Unconfirmed {spelling!r} changed the receiver: {history()!r}")
+        keyboard.tap(key)
+    cell = keyboard.locate("Cell", candidate)
+    if history() != before:
+        raise AssertionError(f"Receiver changed before selecting {candidate!r}: {history()!r}")
+    keyboard.tap(cell)
+
+
+def check_text(history, expected):
+    try:
+        wait_for(f"Expected receiver text {expected!r}", lambda: history()[-1:] == [expected])
+    except AssertionError as error:
+        raise AssertionError(f"{error}. Receiver edits: {history()!r}") from error
+
+
+def run(keyboard, history):
+    # Return confirms the receiver is live before checking that preedit stays local.
+    keyboard.tap(keyboard.locate("Button", "Return"))
+    check_text(history, "\n")
+    compose(keyboard, history, "nihao", "你好")
+    check_text(history, "\n你好")
+    keyboard.tap(keyboard.locate("Key", "delete"))
+    check_text(history, "\n你")
+    compose(keyboard, history, "hao", "好")
+    check_text(history, "\n你好")
+    keyboard.tap(keyboard.locate("Button", "Return"))
+    check_text(history, "\n你好\n")
+    # A receiver can insert the two selected characters together or one at a time.
+    expected = ["\n", "\n你好", "\n你", "\n你好", "\n你好\n"]
+    observed = history()
+    if observed not in (expected, expected[:1] + ["\n你"] + expected[1:]):
+        raise AssertionError(f"Unexpected receiver edit during Pinyin input: {observed!r}")
+    print("PASS: native Pinyin held nihao, committed 你好 once, deleted 好, and continued with hao → 好")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("wda_session", help="WebDriverAgent session URL for the iOS RustDesk app")
+    parser.add_argument("evidence", type=Path, help="New directory for the receiver trace")
+    args = parser.parse_args()
+    with receiver(args.evidence) as read_history:
+        run(Keyboard(args.wda_session, read_history), read_history)
