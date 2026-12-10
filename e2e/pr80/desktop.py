@@ -191,7 +191,8 @@ class Desktop:
         remote = "true" if show else "false"
         (peers / name).write_text(f"view_style = '{style}'\nscroll_style = 'scrollbar'\n"
                                   f"show_remote_cursor = {remote}\n[options]\n"
-                                  f"zoom-cursor = '{zoom}'\n[ui_flutter]\ncustom_scale_percent = '75'\n")
+                                  f"zoom-cursor = '{zoom}'\n[ui_flutter]\ncustom_scale_percent = '75'\n"
+                                  "[info]\nplatform = 'Linux'\n")
         if style != "custom":
             (self.config / "RustDesk_default.toml").write_text(f"[options]\nview_style = '{style}'\n")
 

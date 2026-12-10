@@ -96,7 +96,7 @@ def peer_settings(folder):
         visible = {key: safe_setting(config.get(key), allowed) for key, allowed in fields.items()}
         visible["zoom-cursor"] = safe_setting(config.get("options", {}).get("zoom-cursor"), {"Y", ""})
         visible["custom_scale_percent"] = safe_setting(config.get("ui_flutter", {}).get("custom_scale_percent"), {"75"})
-        visible["saved_session"] = bool(config.get("info", {}).get("platform"))
+        visible["saved_session"] = bool(config.get("info", {}).get("hostname"))
         configs.append(visible)
     return configs
 
