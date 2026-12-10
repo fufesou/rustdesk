@@ -5,7 +5,7 @@ import time
 
 import gi
 
-from ime import BUFFER, EDITOR, EVIDENCE, TAB_EVENTS
+from ime import BUFFER, EDITOR, EVIDENCE, LEFT_ARROW_EVENTS, TAB_EVENTS
 
 gi.require_version("Gdk", "3.0")
 gi.require_version("Gtk", "3.0")
@@ -19,6 +19,14 @@ def record_tab_chord(_, event):
     with TAB_EVENTS.open("a") as events:
         print(Gdk.keyval_name(event.keyval), phase, bool(event.state & Gdk.ModifierType.SHIFT_MASK), file=events)
     return event.keyval != Gdk.KEY_Shift_L  # Keep focus until Tab is released.
+
+
+def record_left_arrow(_, event):
+    if event.keyval == Gdk.KEY_Left:
+        phase = "down" if event.type == Gdk.EventType.KEY_PRESS else "up"
+        with LEFT_ARROW_EVENTS.open("a") as events:
+            print(phase, file=events)
+    return False
 
 
 def save_buffer(buffer):
@@ -40,6 +48,7 @@ def editor():
     buffer.connect("changed", save_buffer)
     for signal in ("key-press-event", "key-release-event"):
         view.connect(signal, record_tab_chord)
+        view.connect(signal, record_left_arrow)
     save_buffer(buffer)
     window.connect("destroy", Gtk.main_quit)
     window.show_all()

@@ -17,6 +17,7 @@ HOST_LOG = EVIDENCE / "receiver-process.log"
 RAW_HOST_LOG = TEMP / HOST_LOG.name
 BUFFER = EVIDENCE / "received.txt"
 TAB_EVENTS = EVIDENCE / "tab-events.txt"
+LEFT_ARROW_EVENTS = EVIDENCE / "left-arrow-events.txt"
 EDITOR = "RustDesk IME E2E editor"
 APP = "com.carriez.flutter_hbb"
 GBOARD = "com.google.android.inputmethod.latin/com.android.inputmethod.latin.LatinIME"

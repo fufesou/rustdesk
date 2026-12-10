@@ -9,6 +9,7 @@ import subprocess
 from ime import (
     EDITOR,
     HEIGHT,
+    LEFT_ARROW_EVENTS,
     TAB_EVENTS,
     WAIT_SECONDS,
     WIDTH,
@@ -40,8 +41,10 @@ EV_KEY = "1"
 SYN_REPORT = ("0", "0", "0")
 KEY_LEFT_SHIFT, KEY_TAB = "42", "15"
 KEY_RIGHT_ALT, KEY_E = "100", "18"
+KEY_A, KEY_LEFT, KEY_B = "30", "105", "48"
 KEY_DOWN, KEY_UP = "1", "0"
 SHIFT_TAB_EVENTS = ["Shift_L down False", "ISO_Left_Tab down True", "ISO_Left_Tab up True", "Shift_L up True"]
+LEFT_EVENTS = ["down", "up"]
 ENGLISH_TEXT = "des\na\ntomorrow works"
 KOREAN_TEXT = ENGLISH_TEXT + "\n각"
 
@@ -52,9 +55,13 @@ def open_keyboard_in_editor():
     screenshot("keyboard-open")
 
 
-def dismiss_and_type(expected):
+def dismiss_keyboard():
     shell("input", "keyevent", "KEYCODE_BACK")
     wait_for("System Back did not dismiss Gboard", lambda: not keyboard_is_visible() and not remote_keybar_is_visible())
+
+
+def dismiss_and_type(expected):
+    dismiss_keyboard()
     shell("input", "keyevent", "KEYCODE_A")
     expect_text(expected, "A physical key still reached the editor after dismissal")
     if remote_keybar_is_visible() or keyboard_is_visible():
@@ -121,19 +128,23 @@ def korean_keyboard():
         expect_text(prefix + syllable, f"Gboard Korean {action}")
 
 
-def send_hardware_chord(modifier, keycode):
-    if not keyboard_is_visible():
-        raise AssertionError("Gboard was hidden before the physical key chord")
+def send_hardware_events(transitions):
     devices = re.findall(EMULATOR_KEYBOARD, shell("su", "0", "getevent", "-p"))
     if len(devices) != 1:
         raise RuntimeError(f"Expected one emulator hardware keyboard, found {devices!r}")
     (device,) = devices
     commands = []
-    for code, value in ((modifier, KEY_DOWN), (keycode, KEY_DOWN), (keycode, KEY_UP), (modifier, KEY_UP)):
+    for code, value in transitions:
         commands.append(shlex.join(("sendevent", device, EV_KEY, code, value)))
         commands.append(shlex.join(("sendevent", device, *SYN_REPORT)))
     # Release on Android without waiting on X11, so a busy runner cannot hold a key across a repeat.
     shell(shlex.join(("su", "0", "sh", "-c", " && ".join(commands))))
+
+
+def send_hardware_chord(modifier, keycode):
+    if not keyboard_is_visible():
+        raise AssertionError("Gboard was hidden before the physical key chord")
+    send_hardware_events(((modifier, KEY_DOWN), (keycode, KEY_DOWN), (keycode, KEY_UP), (modifier, KEY_UP)))
 
 
 def tab_events():
@@ -221,18 +232,41 @@ def legacy_keyboard_bounds():
     return tuple(map(int, region.groups())) if region else None
 
 
+def complete_left_events():
+    if LEFT_ARROW_EVENTS.exists():
+        events = LEFT_ARROW_EVENTS.read_text().splitlines()
+        if len(events) >= len(LEFT_EVENTS):
+            return events
+    return None
+
+
+def type_with_dismissed_keyboard():
+    dismiss_keyboard()
+    for keycode, label, expected in ((KEY_A, "A", "a"), (KEY_LEFT, "Left", "a"), (KEY_B, "B", "ba")):
+        send_hardware_events(((keycode, KEY_DOWN), (keycode, KEY_UP)))
+        if keycode == KEY_LEFT:
+            events = wait_for("X11 did not receive a complete Left Arrow press and release", complete_left_events)
+            if events != LEFT_EVENTS:
+                raise AssertionError(f"Expected one Left Arrow press and release, got {events!r}")
+        expect_text(expected, f"X11 text after physical {label} with Gboard dismissed")
+        if remote_keybar_is_visible() or keyboard_is_visible():
+            raise AssertionError(f"Physical {label} reopened the dismissed Android IME")
+
+
 def legacy_dismissal():
     open_legacy_keyboard()
     command("wmctrl", "-a", EDITOR)
     screenshot("keyboard-open")
-    dismiss_and_type("a")
+    type_with_dismissed_keyboard()
     screenshot("keyboard-dismissed")
     open_legacy_keyboard()
     screenshot("keyboard-reopened")
-    expect_text("a", "A single tap reopened Gboard without changing the editor text")
+    expect_text("ba", "A single tap reopened Gboard without changing the editor text")
     bounds = wait_for("API 29 Gboard did not expose its touchable keyboard rectangle", legacy_keyboard_bounds)
-    key("b", bounds)
-    expect_text("ab", "Native input reached the editor after reopening Gboard")
+    key("c", bounds)
+    expect_text("bca", "Native input resumed at the X11 cursor after reopening Gboard")
+    if (events := LEFT_ARROW_EVENTS.read_text().splitlines()) != LEFT_EVENTS:
+        raise AssertionError(f"Expected only one Left Arrow press and release, got {events!r}")
 
 
 def main():
