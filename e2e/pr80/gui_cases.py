@@ -5,10 +5,10 @@ from dataclasses import replace
 import secrets
 import time
 
-from assertions import (MIN_CURSOR_SIDE, Scene, assert_events, assert_native_shape, check_cursor, click, connect,
-                        measured_dpr, registration_keys, resize_default, scene, styled_scene)
+from assertions import (MIN_CURSOR_SIDE, Scene, assert_events, assert_native_shape, await_view_style, check_cursor,
+                        click, connect, measured_dpr, registration_keys, resize_default, scene, styled_scene)
 from desktop import Blocked, Desktop, POLL_SECONDS, listening, wait_for
-from fixture import CURSOR_COLORS, MARKERS, make_cursor
+from fixture import CURSOR_COLORS, HOST_SIZE, MARKERS, make_cursor
 from protocol import REPLAY_DENSITY, REPLAY_IDS, observe, replay_peer
 from x11 import color_bounds, cursor_image
 
@@ -16,9 +16,11 @@ from x11 import color_bounds, cursor_image
 SECOND_ADDRESS = "127.0.0.2:21118"
 REPLAY_LARGE = (910, 750)
 REPLAY_SMALL = (585, 635)
-OVERLAY_SMALL = (330, 490)
+OVERLAY_SOURCE = (2560, 880)
+OVERLAY_SMALL = (620, 620)
 OVERLAY_OVERFLOW = (770, 570)
 OVERLAY_FULL = (1150, 780)
+OVERLAY_TARGETS = ((334, 291), (739, 463))
 DRAG_WINDOW = (655, 650)
 DRAG_ORIGINS = ((10, 55), (1130, 55))
 OVERLAY_TOLERANCE = 5
@@ -130,7 +132,7 @@ class GuiRun:
             case = replace(self.case, zoom=zoom)
             name = f"show-{int(show)}-zoom-{int(zoom)}"
             with self.overlay_session(case, name, show=show) as window:
-                results.append(self.overlay_state(window, show, name))
+                results.append(self.overlay_state(window, case, show=show, name=name))
         with self.overlay_session(replace(self.case, view="original"), "overflow", show=True) as window:
             overflow = self.overlay_scroll(window)
         return {"states": results, "overflow": overflow}
@@ -139,23 +141,30 @@ class GuiRun:
     def overlay_session(self, case, name, *, show):
         with ExitStack() as resources:
             self.viewer = resources.enter_context(Desktop(self.directory / name, "viewer", case.controller_dpi))
-            self.host = resources.enter_context(Desktop(self.directory / name, "host", case.host_dpi))
+            host_size = OVERLAY_SOURCE if case.view == "adaptive" else HOST_SIZE
+            self.host = resources.enter_context(Desktop(self.directory / name, "host", case.host_dpi,
+                                                       source_size=host_size))
             self.start_host()
             yield self.start_viewer(case, show=show)
 
-    def overlay_state(self, window, show, name):
+    def overlay_state(self, window, case, *, show, name):
+        self.viewer.fit_window(window, OVERLAY_FULL)
+        expanded = await_view_style(self.viewer, window, "adaptive", source_size=self.host.size)
+        source = self.host.source_cursor(self.case.cursor)
+        native = assert_native_shape(self.viewer, case, expanded, source=source, shape=self.case.cursor)
         self.viewer.xdo("mousemove", self.viewer.size[0] - 1, self.viewer.size[1] - 1)
         stationary = cursor_image(self.viewer.display).pointer
         self.viewer.fit_window(window, OVERLAY_SMALL)
-        small = wait_for("The small viewport did not settle", lambda: styled_scene(self.viewer, window, "adaptive"))
+        small = await_view_style(self.viewer, window, "adaptive", source_size=self.host.size)
         if small.ratio * make_cursor(self.case.cursor, 1).image.width >= MIN_CURSOR_SIDE:
             raise Blocked("Window minimum size prevented exercising the overlay's minimum raster size")
         small_result = self.overlay_motion(window, show, stationary=stationary)
         self.viewer.fit_window(window, OVERLAY_FULL)
-        snapshot = wait_for("The expanded viewport did not settle", lambda: styled_scene(self.viewer, window, "adaptive"))
+        snapshot = await_view_style(self.viewer, window, "adaptive", source_size=self.host.size)
         full_result = self.overlay_motion(window, show, stationary=stationary)
         snapshot.save(self.evidence / f"overlay-{name}.png")
-        return {"state": name, "stationary_pointer": stationary, "small": small_result, "expanded": full_result}
+        return {"state": name, "stationary_pointer": stationary, "native_cursor": native.evidence(),
+                "small": small_result, "expanded": full_result}
 
     def overlay_scroll(self, window):
         self.viewer.fit_window(window, OVERLAY_OVERFLOW)
@@ -179,7 +188,7 @@ class GuiRun:
 
     def overlay_motion(self, window, show, *, stationary):
         results = []
-        for target, _ in MARKERS:
+        for target in OVERLAY_TARGETS:
             self.host.xdo("mousemove", *target)
             started = time.monotonic()
             snapshot = wait_for("Viewer overlay did not reach the requested visibility and anchor",
@@ -220,6 +229,7 @@ class GuiRun:
         with replay_peer(self.password) as peer:
             window = self.start_viewer(case)
             self.viewer.fit_window(window, REPLAY_LARGE)
+            await_view_style(self.viewer, window, "adaptive")
             initial = self.replay_shape(peer, case, window, shape="custom32")
             switched = self.replay_shape(peer, case, window, shape="custom64")
             self.viewer.fit_window(window, REPLAY_SMALL)

@@ -118,11 +118,11 @@ def marker_error(first, second):
 
 
 class Desktop:
-    def __init__(self, directory, role, dpi):
+    def __init__(self, directory, role, dpi, *, source_size=HOST_SIZE):
         self.directory = directory / role
         self.role = role
         self.density = dpi // 100
-        self.size = HOST_SIZE if role == "host" else VIEWER_SIZE
+        self.size = source_size if role == "host" else VIEWER_SIZE
         self.config = self.directory / "config" / "rustdesk"
         self.log = self.directory / "rustdesk.log"
         self.resources = ExitStack()
@@ -192,6 +192,8 @@ class Desktop:
         (peers / name).write_text(f"view_style = '{style}'\nscroll_style = 'scrollbar'\n"
                                   f"show_remote_cursor = {remote}\n[options]\n"
                                   f"zoom-cursor = '{zoom}'\ncustom_scale_percent = '75'\n")
+        if style != "custom":
+            (self.config / "RustDesk_default.toml").write_text(f"[options]\nview_style = '{style}'\n")
 
     def launch(self, binary, *args):
         user = case_user(self.role)

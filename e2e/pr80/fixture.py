@@ -46,6 +46,9 @@ class Event(c.Union):
 
 
 ROOT = bind(X11, "XDefaultRootWindow", XID, PTR)
+SCREEN = bind(X11, "XDefaultScreen", INT, PTR)
+WIDTH = bind(X11, "XDisplayWidth", INT, PTR, INT)
+HEIGHT = bind(X11, "XDisplayHeight", INT, PTR, INT)
 WINDOW = bind(X11, "XCreateSimpleWindow", XID, PTR, XID, INT, INT, UINT, UINT, UINT, XID, XID)
 CHANGE = bind(X11, "XChangeWindowAttributes", INT, PTR, XID, XID, c.POINTER(Attributes))
 SELECT = bind(X11, "XSelectInput", INT, PTR, XID, c.c_long)
@@ -83,7 +86,9 @@ def rgb24(color):
 class Surface:
     def __init__(self, handle):
         self.handle = handle
-        self.window = WINDOW(handle, ROOT(handle), 0, 0, *HOST_SIZE, 0, 0, rgb24(BACKGROUND))
+        screen = SCREEN(handle)
+        size = (WIDTH(handle, screen), HEIGHT(handle, screen))
+        self.window = WINDOW(handle, ROOT(handle), 0, 0, *size, 0, 0, rgb24(BACKGROUND))
         CHANGE(handle, self.window, OVERRIDE_REDIRECT, c.byref(Attributes(override_redirect=True)))
         SELECT(handle, self.window, INPUT_EVENTS)
         self.gc = GC(handle, self.window, 0, None)
