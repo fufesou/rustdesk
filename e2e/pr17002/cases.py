@@ -8,7 +8,6 @@ import subprocess
 
 from ime import (
     EDITOR,
-    GBOARD,
     HEIGHT,
     TAB_EVENTS,
     WAIT_SECONDS,
@@ -22,12 +21,12 @@ from ime import (
     open_keyboard,
     remote_keybar_is_visible,
     run_test,
-    screen,
     screenshot,
     shell,
     tap,
     wait_for,
 )
+from keyboard_setup import HARDWARE_KEYBOARD, enable_korean, gboard_bounds, prepare_keyboard, tap_gboard_label
 
 RGBA_8888 = 1
 BYTES_PER_PIXEL = 4
@@ -36,59 +35,15 @@ LEGACY_KEYBOARD_ICON_EDGE = (180, 1235)
 LEGACY_TOOLBAR_SAMPLE = (180, 1228)
 TOOLBAR_BLUE = bytes((0, 113, 255))
 ICON_WHITE = bytes((255, 255, 255))
-GBOARD_PACKAGE = GBOARD.split("/")[0]
-GBOARD_SETTINGS = f"{GBOARD_PACKAGE}/com.google.android.apps.inputmethod.latin.preference.SettingsActivity"
-EDITABLE_LABEL_CLASSES = {"android.widget.EditText", "android.widget.AutoCompleteTextView"}
-PIXEL_LAUNCHER = "com.google.android.apps.nexuslauncher"
-EMULATOR_KEYBOARD = r'(/dev/input/event\d+)\n\s+name:\s+"AT Translated Set 2 keyboard"'
+EMULATOR_KEYBOARD = rf'(/dev/input/event\d+)\n\s+name:\s+"{re.escape(HARDWARE_KEYBOARD)}"'
 EV_KEY = "1"
 SYN_REPORT = ("0", "0", "0")
 KEY_LEFT_SHIFT, KEY_TAB = "42", "15"
+KEY_RIGHT_ALT, KEY_E = "100", "18"
 KEY_DOWN, KEY_UP = "1", "0"
 SHIFT_TAB_EVENTS = ["Shift_L down False", "ISO_Left_Tab down True", "ISO_Left_Tab up True", "Shift_L up True"]
-
-
-def gboard_bounds(label, *, selected=False):
-    for node in screen().iter("node"):
-        if node.get("package") != GBOARD_PACKAGE or node.get("class") in EDITABLE_LABEL_CLASSES:
-            continue
-        if label.casefold() not in (node.get("text", "").casefold(), node.get("content-desc", "").casefold()):
-            continue
-        if selected and node.get("selected") != "true":
-            continue
-        left, top, right, bottom = map(int, re.findall(r"\d+", node.get("bounds", "")))
-        if right > left and bottom > top:
-            return left, top, right, bottom
-    return None
-
-
-def tap_gboard_label(label):
-    left, top, right, bottom = wait_for(f"Gboard did not show {label!r}", lambda: gboard_bounds(label))
-    tap((left + right) / 2, (top + bottom) / 2)
-
-
-def gboard_search_is_focused():
-    return any(
-        node.get("package") == GBOARD_PACKAGE
-        and node.get("class") in EDITABLE_LABEL_CLASSES
-        and node.get("focused") == "true"
-        for node in screen().iter("node")
-    )
-
-
-def enable_korean():
-    shell("am", "start", "-W", "-n", GBOARD_SETTINGS)
-    # The unused launcher can show an ANR dialog over Settings on a cold boot.
-    shell("am", "force-stop", PIXEL_LAUNCHER)
-    tap_gboard_label("Languages")
-    tap_gboard_label("Add keyboard")
-    tap_gboard_label("Search for a language")
-    wait_for("Gboard language search did not take focus", gboard_search_is_focused)
-    shell("input", "text", "Korean")
-    tap_gboard_label("Korean")
-    wait_for("Gboard did not select the Korean 2-Bulsik layout", lambda: gboard_bounds("2-Bulsik", selected=True))
-    tap_gboard_label("Done")
-    wait_for("Gboard did not enable the Korean 2-Bulsik layout", lambda: gboard_bounds("Korean, 2-Bulsik"))
+ENGLISH_TEXT = "des\na\ntomorrow works"
+KOREAN_TEXT = ENGLISH_TEXT + "\n각"
 
 
 def open_keyboard_in_editor():
@@ -121,31 +76,37 @@ def english_keyboard():
     expect_text("des\n", "Native Return inserted a line break")
     dismiss_and_type("des\na")
     open_keyboard()
+    expect_text("des\na", "A single tap reopened Gboard without changing the X11 editor text")
     key("Return")
+    expect_text("des\na\n", "Return reached X11 after reopening Gboard")
     for letter in "tomorow":
         key(letter)
-    expect_text("des\na\ntomorow", "A single tap reopened Gboard and fresh input reached the editor")
+    expect_text("des\na\ntomorow", "Gboard typing after reopening reached the X11 editor")
     choose_tomorrow()
     # Gboard can defer the space after a candidate until the next letter.
     expect_text(("des\na\ntomorrow", "des\na\ntomorrow "), "Selecting the Gboard candidate corrected the composing word")
     for letter in "works":
         key(letter)
-    expect_text("des\na\ntomorrow works", "Native typing continued after the correction")
+    expect_text(ENGLISH_TEXT, "Native typing continued after the correction")
+
+
+def select_gboard_layout(label):
+    long_press_space()
+    tap_gboard_label(label)
+    wait_for("Gboard's keyboard picker did not close", lambda: not gboard_bounds("Change keyboard"))
+    if not keyboard_is_visible():
+        print("The Gboard picker dismissed the keyboard; reopening it after changing layouts.", flush=True)
+        open_keyboard()
 
 
 def open_korean_keyboard():
-    long_press_space()
-    tap_gboard_label("두벌식")
-    wait_for("Gboard's keyboard picker did not close", lambda: not gboard_bounds("Change keyboard"))
-    if not keyboard_is_visible():
-        print("The Gboard picker dismissed the keyboard; reopening it for the Korean input case.", flush=True)
-        open_keyboard()
+    select_gboard_layout("두벌식")
     screenshot("korean-keyboard")
 
 
 def korean_keyboard():
     key("Return")
-    prefix = "des\na\ntomorrow works\n"
+    prefix = ENGLISH_TEXT + "\n"
     expect_text(prefix, "Native Return finished the English text")
     open_korean_keyboard()
     # On the 2-Bulsik layout, the QWERTY positions r and k are ㄱ and ㅏ.
@@ -160,17 +121,18 @@ def korean_keyboard():
         expect_text(prefix + syllable, f"Gboard Korean {action}")
 
 
-def send_shift_tab(device):
+def send_hardware_chord(modifier, keycode):
+    if not keyboard_is_visible():
+        raise AssertionError("Gboard was hidden before the physical key chord")
+    devices = re.findall(EMULATOR_KEYBOARD, shell("su", "0", "getevent", "-p"))
+    if len(devices) != 1:
+        raise RuntimeError(f"Expected one emulator hardware keyboard, found {devices!r}")
+    (device,) = devices
     commands = []
-    for keycode, value in (
-        (KEY_LEFT_SHIFT, KEY_DOWN),
-        (KEY_TAB, KEY_DOWN),
-        (KEY_TAB, KEY_UP),
-        (KEY_LEFT_SHIFT, KEY_UP),
-    ):
-        commands.append(shlex.join(("sendevent", device, EV_KEY, keycode, value)))
+    for code, value in ((modifier, KEY_DOWN), (keycode, KEY_DOWN), (keycode, KEY_UP), (modifier, KEY_UP)):
+        commands.append(shlex.join(("sendevent", device, EV_KEY, code, value)))
         commands.append(shlex.join(("sendevent", device, *SYN_REPORT)))
-    # Release Tab on Android without waiting on X11, so a busy runner cannot hold it across a repeat.
+    # Release on Android without waiting on X11, so a busy runner cannot hold a key across a repeat.
     shell(shlex.join(("su", "0", "sh", "-c", " && ".join(commands))))
 
 
@@ -179,13 +141,7 @@ def tab_events():
 
 
 def send_shift_tab_during_composition():
-    if not keyboard_is_visible():
-        raise AssertionError("Gboard was hidden before the physical Shift+Tab")
-    devices = re.findall(EMULATOR_KEYBOARD, shell("su", "0", "getevent", "-p"))
-    if len(devices) != 1:
-        raise RuntimeError(f"Expected one emulator hardware keyboard, found {devices!r}")
-    (device,) = devices
-    send_shift_tab(device)
+    send_hardware_chord(KEY_LEFT_SHIFT, KEY_TAB)
 
 
 def expect_shift_tab():
@@ -213,9 +169,22 @@ def korean_shift_tab():
     expect_shift_tab()
 
 
+def altgr_keyboard():
+    key("Return")
+    prefix = KOREAN_TEXT + "\n"
+    expect_text(prefix, "Native Return finished the Korean text")
+    select_gboard_layout("QWERTY")
+    command("setxkbmap", "de")
+    send_hardware_chord(KEY_RIGHT_ALT, KEY_E)
+    expect_text(prefix + "€", "Physical German AltGr+E inserted € while Gboard was open")
+    key("a")
+    expect_text(prefix + "€a", "Native typing continued after releasing physical AltGr")
+
+
 def native_keyboard():
     english_keyboard()
     korean_keyboard()
+    altgr_keyboard()
 
 
 def legacy_toolbar_visible():
@@ -278,7 +247,8 @@ def main():
         raise RuntimeError(f"Expected Android API {args.api}, got {actual}")
     exercise = korean_shift_tab if args.korean_shift_tab else {"29": legacy_dismissal, "34": native_keyboard}[args.api]
     print(f"Running the end-to-end cases on Android API {actual}", flush=True)
-    run_test(exercise, setup_keyboard={"34": enable_korean}.get(args.api))
+    setup_keyboard = enable_korean if args.korean_shift_tab else {"34": prepare_keyboard}.get(args.api)
+    run_test(exercise, setup_keyboard=setup_keyboard)
 
 
 if __name__ == "__main__":
