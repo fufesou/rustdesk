@@ -34,9 +34,10 @@ TOOLBAR_START = HEIGHT * 0.85
 KEY_ROWS = [("qwertyuiop", .05, 113), ("asdfghjkl", .10, 200), ("zxcvbnm", .20, 288)]
 KEY_SPACING = .10
 ACTION_COLUMN = .92
-ACTION_ROWS = {"Backspace": 288, "Return": 376}
-THIRD_SUGGESTION_COLUMN = .78
+BOTTOM_ROW = 376
+ACTION_ROWS = {"Backspace": 288, "Return": BOTTOM_ROW}
 SUGGESTION_ROW = 34
+SPACE_LONG_PRESS_MS = 650
 
 
 def command(*args, timeout=WAIT_SECONDS):
@@ -107,7 +108,7 @@ def listening():
         return connection.connect_ex(("127.0.0.1", PORT)) == 0
 
 
-def configure_phone():
+def configure_phone(setup_keyboard):
     adb("wait-for-device")
     adb("install", "--no-incremental", "-g", str(TEMP / "rustdesk.apk"), timeout=APK_INSTALL_TIMEOUT_SECONDS)
     app_data = f"/data/user/0/{APP}"
@@ -130,6 +131,8 @@ def configure_phone():
         raise RuntimeError("The Google APIs emulator did not activate Gboard")
     shell("input", "keyevent", "KEYCODE_WAKEUP")
     shell("wm", "dismiss-keyguard")
+    if setup_keyboard is not None:
+        setup_keyboard()
     shell("am", "start", "-W", "-a", "android.intent.action.MAIN", "-n", f"{APP}/.MainActivity")
 
 
@@ -206,8 +209,8 @@ def keyboard_bounds():
     return tuple(map(int, region.groups()[:3]))
 
 
-def key(letter):
-    left, top, right = keyboard_bounds()
+def key(letter, bounds=None):
+    left, top, right = keyboard_bounds() if bounds is None else bounds
     for row, start, offset in KEY_ROWS:
         if letter in row:
             tap(left + (start + KEY_SPACING * row.index(letter)) * (right - left), top + offset)
@@ -215,11 +218,18 @@ def key(letter):
     tap(left + ACTION_COLUMN * (right - left), top + ACTION_ROWS[letter])
 
 
-def choose_hello():
+def choose_tomorrow():
     left, top, right = keyboard_bounds()
     screenshot("candidates")
-    # The emulator's English Gboard offers "hello" in the third slot for "hell".
-    tap(left + THIRD_SUGGESTION_COLUMN * (right - left), top + SUGGESTION_ROW)
+    # The English Gboard offers "tomorrow" in the middle slot for "tomorow".
+    tap((left + right) / 2, top + SUGGESTION_ROW)
+
+
+def long_press_space():
+    left, top, right = keyboard_bounds()
+    x = str((left + right) // 2)
+    y = str(top + BOTTOM_ROW)
+    shell("input", "swipe", x, y, x, y, str(SPACE_LONG_PRESS_MS))
 
 
 def expect_text(expected, case):
@@ -233,7 +243,7 @@ def expect_text(expected, case):
         summary.write(f"- PASS {case}.\n")
 
 
-def run(exercise):
+def run(exercise, setup_keyboard):
     print(f"::add-mask::{PASSWORD}", flush=True)
     os.environ.update(
         XDG_CONFIG_HOME=str(TEMP / "ime-config"), XDG_RUNTIME_DIR=str(TEMP / "ime-runtime"),
@@ -242,7 +252,7 @@ def run(exercise):
     )
     Path(os.environ["XDG_RUNTIME_DIR"]).mkdir(mode=0o700)
     configure_host()
-    configure_phone()
+    configure_phone(setup_keyboard)
     binary = TEMP / "desktop/usr/share/rustdesk/rustdesk"
     with HOST_LOG.open("w") as log, subprocess.Popen(["openbox"], stdout=log, stderr=log) as wm:
         with subprocess.Popen([binary, "--server"], stdout=log, stderr=log) as server:
@@ -265,9 +275,9 @@ def capture_results():
     (EVIDENCE / "android-ui.xml").write_text(ET.tostring(screen(), encoding="unicode").replace(PASSWORD, "<redacted>"))
 
 
-def run_test(exercise):
+def run_test(exercise, setup_keyboard=None):
     try:
-        run(exercise)
+        run(exercise, setup_keyboard)
     finally:
         try:
             capture_results()

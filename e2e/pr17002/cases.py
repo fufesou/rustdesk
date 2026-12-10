@@ -1,19 +1,22 @@
 """Run native keyboard scenarios against the Android and X11 fixture."""
 
+import re
 import struct
 import subprocess
 import sys
 
 from ime import (
     EDITOR,
+    GBOARD,
     HEIGHT,
     WAIT_SECONDS,
     WIDTH,
-    choose_hello,
+    choose_tomorrow,
     command,
     expect_text,
     key,
     keyboard_is_visible,
+    long_press_space,
     open_keyboard,
     remote_keybar_is_visible,
     run_test,
@@ -31,6 +34,39 @@ LEGACY_KEYBOARD_ICON_EDGE = (180, 1235)
 LEGACY_TOOLBAR_SAMPLE = (180, 1228)
 TOOLBAR_BLUE = bytes((0, 113, 255))
 ICON_WHITE = bytes((255, 255, 255))
+GBOARD_PACKAGE = GBOARD.split("/")[0]
+GBOARD_SETTINGS = f"{GBOARD_PACKAGE}/com.google.android.apps.inputmethod.latin.preference.SettingsActivity"
+
+
+def gboard_bounds(label, *, selected=False):
+    for node in screen().iter("node"):
+        if node.get("package") != GBOARD_PACKAGE or node.get("class") == "android.widget.EditText":
+            continue
+        if label.casefold() not in (node.get("text", "").casefold(), node.get("content-desc", "").casefold()):
+            continue
+        if selected and node.get("selected") != "true":
+            continue
+        left, top, right, bottom = map(int, re.findall(r"\d+", node.get("bounds", "")))
+        if right > left and bottom > top:
+            return left, top, right, bottom
+    return None
+
+
+def tap_gboard_label(label):
+    left, top, right, bottom = wait_for(f"Gboard did not show {label!r}", lambda: gboard_bounds(label))
+    tap((left + right) / 2, (top + bottom) / 2)
+
+
+def enable_korean():
+    shell("am", "start", "-W", "-n", GBOARD_SETTINGS)
+    tap_gboard_label("Languages")
+    tap_gboard_label("Add keyboard")
+    tap_gboard_label("Search for a language")
+    shell("input", "text", "Korean")
+    tap_gboard_label("Korean")
+    wait_for("Gboard did not select the Korean 2-Bulsik layout", lambda: gboard_bounds("2-Bulsik", selected=True))
+    tap_gboard_label("Done")
+    wait_for("Gboard did not enable the Korean 2-Bulsik layout", lambda: gboard_bounds("Korean, 2-Bulsik"))
 
 
 def open_keyboard_in_editor():
@@ -48,7 +84,7 @@ def dismiss_and_type(expected):
         raise AssertionError("A physical key reopened the dismissed Android IME")
 
 
-def native_keyboard():
+def english_keyboard():
     open_keyboard_in_editor()
     for letter in "desk":
         key(letter)
@@ -59,13 +95,41 @@ def native_keyboard():
     expect_text("des\n", "Native Return inserted a line break")
     dismiss_and_type("des\na")
     open_keyboard()
-    for letter in "hell":
+    key("Return")
+    for letter in "tomorow":
         key(letter)
-    expect_text("des\nahell", "A single tap reopened Gboard and fresh input reached the editor")
-    choose_hello()
-    screen()
-    # Gboard may append a space when it commits the candidate.
-    expect_text(("des\nahello", "des\nahello "), "Selecting a native Gboard completion replaced its composing text")
+    expect_text("des\na\ntomorow", "A single tap reopened Gboard and fresh input reached the editor")
+    choose_tomorrow()
+    # Gboard can defer the space after a candidate until the next letter.
+    expect_text(("des\na\ntomorrow", "des\na\ntomorrow "), "Selecting the Gboard candidate corrected the composing word")
+    for letter in "works":
+        key(letter)
+    expect_text("des\na\ntomorrow works", "Native typing continued after the correction")
+
+
+def korean_keyboard():
+    key("Return")
+    prefix = "des\na\ntomorrow works\n"
+    expect_text(prefix, "Native Return finished the English text")
+    long_press_space()
+    tap_gboard_label("두벌식")
+    wait_for("Gboard was hidden after switching to Korean", keyboard_is_visible)
+    screenshot("korean-keyboard")
+    # On the 2-Bulsik layout, the QWERTY positions r and k are ㄱ and ㅏ.
+    for button, syllable, action in (
+        ("r", "ㄱ", "started the syllable"),
+        ("k", "가", "composed the vowel"),
+        ("r", "각", "composed the final consonant"),
+        ("Backspace", "가", "deleted the final consonant"),
+        ("r", "각", "retyped the final consonant"),
+    ):
+        key(button)
+        expect_text(prefix + syllable, f"Gboard Korean {action}")
+
+
+def native_keyboard():
+    english_keyboard()
+    korean_keyboard()
 
 
 def legacy_toolbar_visible():
@@ -93,6 +157,15 @@ def open_legacy_keyboard():
     wait_for("A single tap on RustDesk's keyboard button did not show Gboard", keyboard_is_visible)
 
 
+def legacy_keyboard_bounds():
+    status = shell("dumpsys", "input")
+    region = re.search(
+        r"name='Window\{[^}]+ InputMethod\}'[^\n]*visible=true[^\n]*touchableRegion=\[(\d+),(\d+)\]\[(\d+),\d+\]",
+        status,
+    )
+    return tuple(map(int, region.groups())) if region else None
+
+
 def legacy_dismissal():
     open_legacy_keyboard()
     command("wmctrl", "-a", EDITOR)
@@ -102,6 +175,9 @@ def legacy_dismissal():
     open_legacy_keyboard()
     screenshot("keyboard-reopened")
     expect_text("a", "A single tap reopened Gboard without changing the editor text")
+    bounds = wait_for("API 29 Gboard did not expose its touchable keyboard rectangle", legacy_keyboard_bounds)
+    key("b", bounds)
+    expect_text("ab", "Native input reached the editor after reopening Gboard")
 
 
 if __name__ == "__main__":
@@ -110,4 +186,4 @@ if __name__ == "__main__":
     if actual != api:
         raise RuntimeError(f"Expected Android API {api}, got {actual}")
     print(f"Running the end-to-end cases on Android API {actual}", flush=True)
-    run_test({"29": legacy_dismissal, "34": native_keyboard}[api])
+    run_test({"29": legacy_dismissal, "34": native_keyboard}[api], setup_keyboard={"34": enable_korean}.get(api))
