@@ -23,6 +23,7 @@ OVERLAY_FULL = (1150, 780)
 OVERLAY_TARGETS = ((334, 291), (739, 463))
 DRAG_WINDOW = (655, 650)
 DRAG_ORIGINS = ((10, 55), (1130, 55))
+DRAG_WAYPOINT = (480, 330)
 OVERLAY_TOLERANCE = 5
 OVERLAY_COLOR_ERROR = 70
 MAPPING_TOLERANCE = 4
@@ -107,7 +108,8 @@ class GuiRun:
 
     def drag(self):
         first = self.start_viewer(self.case, other_peer=True)
-        second = connect(self.viewer, self.binaries[self.case.controller], self.password, address=SECOND_ADDRESS)
+        second = connect(self.viewer, self.binaries[self.case.controller], self.password,
+                         address=SECOND_ADDRESS, shared_session=True)
         for window, origin in zip((first, second), DRAG_ORIGINS):
             self.viewer.fit_window(window, DRAG_WINDOW, origin)
         wait_for("The controller windows remained overlapped after moving them",
@@ -115,8 +117,13 @@ class GuiRun:
         left, right = (await_view_style(self.viewer, window, self.case.view) for window in (first, second))
         start, end = [marker[0] for marker in MARKERS]
         before = len(self.host.input_events())
-        self.viewer.xdo("windowactivate", "--sync", first, "mousemove", *left.screen_point(start), "mousedown", 1)
-        self.viewer.xdo("mousemove", *right.screen_point(end), "mouseup", 1)
+        self.viewer.xdo("windowactivate", "--sync", first, "mousemove", "--sync", *left.screen_point(start), "mousedown", 1)
+        try:
+            for snapshot, target in ((left, DRAG_WAYPOINT), (right, end)):
+                self.viewer.xdo("mousemove", "--sync", *snapshot.screen_point(target))
+                wait_for(f"The host did not receive a held drag at {target}", lambda: self.saw_drag(before, target))
+        finally:
+            self.viewer.xdo("mouseup", 1)
         events = assert_events(self.host, before, [("press", start), ("drag", end), ("release", end)],
                                tolerance=MAPPING_TOLERANCE)
         source = self.host.source_cursor(self.case.cursor)
@@ -125,6 +132,10 @@ class GuiRun:
         left.save(self.evidence / "origin-view.png")
         right.save(self.evidence / "destination-view.png")
         return {"input": events, "destination_cursor": actual.evidence(), "view_scales": [left.scales, right.scales]}
+
+    def saw_drag(self, before, target):
+        return any(entry["event"] == "drag" and abs(entry["x"] - target[0]) <= MAPPING_TOLERANCE
+                   and abs(entry["y"] - target[1]) <= MAPPING_TOLERANCE for entry in self.host.input_events()[before:])
 
     def overlay(self):
         results = []

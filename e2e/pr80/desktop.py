@@ -30,6 +30,7 @@ MARKER_SCALE_ERROR = 0.04
 MARKER_SIZE_ERROR = 6
 BORDER = 20
 USER_PREFIX = "pr80-"
+SESSION_BUS_FILE = "pr80-session-bus"
 
 
 class Blocked(RuntimeError):
@@ -196,7 +197,7 @@ class Desktop:
         if style != "custom":
             (self.config / "RustDesk_default.toml").write_text(f"[options]\nview_style = '{style}'\n")
 
-    def launch(self, binary, *args):
+    def launch(self, binary, *args, shared_session=False):
         user = case_user(self.role)
         for name in ("home", "config", "tmp", "runtime"):
             run("sudo", "-n", "chown", "-R", f"{user.pw_uid}:{user.pw_gid}", self.directory / name)
@@ -204,11 +205,22 @@ class Desktop:
         # Sharing the host network and abstract X11 socket keeps direct access local. The
         # mount namespace also isolates the old peer's non-UID-qualified RustDesk IPC path.
         script = 'mount --bind "$1" /tmp && chmod 1777 /tmp && shift && exec "$@"'
+        peer_command = self.session_command(user.pw_name, shared_session=shared_session)
         command = ["sudo", "-n", "unshare", "--mount", "--pid", "--fork", "--kill-child=KILL",
                    "/bin/sh", "-ec", script, "pr80", self.directory / "tmp", "setpriv",
                    f"--reuid={user.pw_uid}", f"--regid={user.pw_gid}", "--init-groups",
-                   "env", "-i", *env, "dbus-run-session", "--", binary, *args]
+                   "env", "-i", *env, *peer_command, binary, *args]
         return start(self.resources, command, self.log)
+
+    def session_command(self, username, *, shared_session):
+        if shared_session:
+            path = self.directory / "runtime" / SESSION_BUS_FILE
+            address = run("sudo", "-n", "-u", username, "cat", path, capture_output=True, text=True).stdout.strip()
+            if not address:
+                raise AssertionError("The original controller session did not publish its D-Bus address")
+            return [f"DBUS_SESSION_BUS_ADDRESS={address}"]
+        publish = f'printf "%s\\n" "$DBUS_SESSION_BUS_ADDRESS" > "$XDG_RUNTIME_DIR/{SESSION_BUS_FILE}"\nexec "$@"'
+        return ["dbus-run-session", "--", "/bin/sh", "-ec", publish, "pr80-session"]
 
     def app_environment(self, username):
         return [f"DISPLAY={self.display}", f"HOME={self.directory / 'home'}", f"USER={username}",

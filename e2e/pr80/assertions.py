@@ -4,7 +4,7 @@ from dataclasses import dataclass
 import math
 import re
 
-from desktop import ADDRESS, capture_log, wait_for
+from desktop import ADDRESS, SETUP_TIMEOUT, capture_log, wait_for
 from fixture import CURSOR_COLORS, HOST_SIZE, MARKERS, make_cursor
 from x11 import color_bounds, cursor_image
 
@@ -63,9 +63,11 @@ def connected_window(viewer, excluded):
     return wait_for("RustDesk did not show the receiver fixture in a new viewer window", matched)
 
 
-def connect(viewer, binary, password, *, address=ADDRESS):
+def connect(viewer, binary, password, *, address=ADDRESS, shared_session=False):
     excluded = set(viewer.windows())
-    viewer.launch(binary, "--connect", address, "--password", password)
+    process = viewer.launch(binary, "--connect", address, "--password", password, shared_session=shared_session)
+    if shared_session and process.wait(timeout=SETUP_TIMEOUT) != 0:
+        raise AssertionError("The connection request failed to reach the running controller")
     return connected_window(viewer, excluded)
 
 
