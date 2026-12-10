@@ -10,7 +10,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: pr119-desktop-ipc
+  group: pr119-desktop-ipc-${{ github.sha }}
   cancel-in-progress: true
 
 env:
@@ -140,16 +140,60 @@ jobs:
             python3 ../e2e/pr119/main_ipc.py target/debug/rustdesk \
             | tee "$RUNNER_TEMP/pr119-evidence/linux-main.txt"
 
+      - name: Fetch and verify Linux compatibility artifacts
+        id: compat-assets
+        if: runner.os == 'Linux' && matrix.version == 'pr' && !cancelled()
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          assets="$RUNNER_TEMP/pr119-compat"
+          mkdir -p "$assets"
+          package=rustdesk-1.5.5-x86_64.deb
+          gh release download 1.5.5 --repo rustdesk/rustdesk \
+            --pattern "$package" --dir "$assets"
+          printf '%s  %s\n' '351ad84e10042e061170287ef5332c9fd8d2c8a41596441ea1fefbc452f4f26f' "$assets/$package" | sha256sum --check
+
+          producer="repos/$GITHUB_REPOSITORY/actions/runs/$PR_BRIDGE_RUN"
+          run_sha="$(gh api "$producer" --jq 'select(.path == ".github/workflows/flutter-ci.yml") | .head_sha')"
+          test "$run_sha" = "$RD_SOURCE"
+          artifact="$(gh api "$producer/artifacts" --jq '.artifacts[] | select(.expired == false and .id == 16429426068) | [.name, .id, .digest] | @tsv')"
+          if [[ -z "$artifact" ]]; then
+            echo "::error::Linux package is missing from the matching Flutter CI run $PR_BRIDGE_RUN"
+            exit 1
+          fi
+          IFS=$'\t' read -r artifact_name artifact_id artifact_digest <<< "$artifact"
+          test "$artifact_name" = "$package"
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$artifact_id/zip" > "$RUNNER_TEMP/pr119-linux.zip"
+          printf '%s  %s\n' "${artifact_digest#sha256:}" "$RUNNER_TEMP/pr119-linux.zip" | sha256sum --check
+          unzip -p "$RUNNER_TEMP/pr119-linux.zip" "$artifact_name" > "$assets/pr.deb"
+          out="$RUNNER_TEMP/pr119-evidence/provenance.txt"
+          printf 'Release asset: rustdesk/rustdesk 1.5.5, ID 850316596\nFlutter producer: %s\nFlutter package: %s\n' "$PR_BRIDGE_RUN" "$artifact" >> "$out"
+          sha256sum "$assets/$package" "$assets/pr.deb" >> "$out"
+
+      - name: Test both Linux remote-control directions with the 1.5.5 Flutter package
+        id: compatibility
+        if: steps.compat-assets.outcome == 'success'
+        shell: bash
+        run: |
+          assets="$RUNNER_TEMP/pr119-compat"
+          docker build --tag pr119-compat:pr --file e2e/pr119/compat.Dockerfile --build-arg PACKAGE=pr.deb "$assets"
+          docker build --tag pr119-compat:release --file e2e/pr119/compat.Dockerfile --build-arg PACKAGE=rustdesk-1.5.5-x86_64.deb "$assets"
+          python e2e/pr119/compat.py pr119-compat:pr pr119-compat:release 2>&1 \
+            | tee "$RUNNER_TEMP/pr119-evidence/linux-compat.txt"
+
       - name: Summarize results
         if: always()
         shell: bash
         env:
           NATIVE_RESULT: ${{ steps.native.outcome }}
           MAIN_RESULT: ${{ steps.main-ipc.outcome }}
+          COMPAT_RESULT: ${{ steps.compatibility.outcome }}
         run: |
           out="$RUNNER_TEMP/pr119-evidence"
           mkdir -p "$out"
-          printf 'Native IPC: %s\nLinux main IPC: %s\n' "$NATIVE_RESULT" "$MAIN_RESULT" > "$out/results.txt"
+          printf 'Native IPC: %s\nLinux main IPC: %s\nLinux 1.5.5 compatibility: %s\n' \
+            "$NATIVE_RESULT" "$MAIN_RESULT" "$COMPAT_RESULT" > "$out/results.txt"
           cat "$out/results.txt" >> "$GITHUB_STEP_SUMMARY"
           if [[ -f "$out/provenance.txt" ]]; then
             printf '\n' >> "$GITHUB_STEP_SUMMARY"
