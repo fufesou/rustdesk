@@ -8,6 +8,10 @@ permissions:
   actions: read
   contents: read
 
+env:
+  # Build the matching Full Flutter CI artifacts when advancing this SHA.
+  PR17002_SOURCE: '1d7fffb1da9a89ea7f446cfc7919102d05fec6fa'
+
 concurrency:
   group: pr17002-mobile-ime-e2e
   cancel-in-progress: true
@@ -33,24 +37,16 @@ jobs:
         with:
           persist-credentials: false
           sparse-checkout: e2e/pr17002
-      - name: Select the controller and receiver source
-        id: source
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          sha=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/fix/ios-ime-input" --jq .object.sha)
-          [[ "$sha" =~ ^[0-9a-f]{40}$ ]]
-          echo "sha=$sha" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
         with:
-          ref: ${{ steps.source.outputs.sha }}
+          ref: ${{ env.PR17002_SOURCE }}
           path: app
           persist-credentials: false
           submodules: recursive
       - name: Fetch the matching native build and generated bridge
         env:
           GH_TOKEN: ${{ github.token }}
-          SOURCE: ${{ steps.source.outputs.sha }}
+          SOURCE: ${{ env.PR17002_SOURCE }}
         run: python3 e2e/pr17002/inputs.py
       - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
         with:
