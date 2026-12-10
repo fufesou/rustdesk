@@ -1,5 +1,6 @@
 """Tap the Android keyboard in RustDesk and read the real X11 editor buffer."""
 
+from contextlib import ExitStack
 import os
 from pathlib import Path
 import re
@@ -13,6 +14,7 @@ import xml.etree.ElementTree as ET
 TEMP = Path(os.environ["RUNNER_TEMP"])
 EVIDENCE = TEMP / "ime-evidence"
 HOST_LOG = EVIDENCE / "receiver-process.log"
+RAW_HOST_LOG = TEMP / HOST_LOG.name
 BUFFER = EVIDENCE / "received.txt"
 TAB_EVENTS = EVIDENCE / "tab-events.txt"
 EDITOR = "RustDesk IME E2E editor"
@@ -64,40 +66,6 @@ def wait_for(description, probe, seconds=WAIT_SECONDS):
             return value
         time.sleep(POLL_SECONDS)
     raise AssertionError(description)
-
-
-def editor():
-    import gi
-    gi.require_version("Gdk", "3.0")
-    gi.require_version("Gtk", "3.0")
-    from gi.repository import Gdk, Gtk
-
-    def record_tab_chord(_, event):
-        if event.keyval not in (Gdk.KEY_Tab, Gdk.KEY_ISO_Left_Tab, Gdk.KEY_Shift_L):
-            return False
-        phase = "down" if event.type == Gdk.EventType.KEY_PRESS else "up"
-        with TAB_EVENTS.open("a") as events:
-            print(Gdk.keyval_name(event.keyval), phase, bool(event.state & Gdk.ModifierType.SHIFT_MASK), file=events)
-        return event.keyval != Gdk.KEY_Shift_L  # Keep focus until Tab is released.
-
-    window = Gtk.Window(title=EDITOR)
-    window.set_default_size(720, 420)
-    view = Gtk.TextView()
-    window.add(view)
-    view.get_buffer().connect("changed", save_buffer)
-    for signal in ("key-press-event", "key-release-event"):
-        view.connect(signal, record_tab_chord)
-    BUFFER.write_text("")
-    window.connect("destroy", Gtk.main_quit)
-    window.show_all()
-    view.grab_focus()
-    Gtk.main()
-
-
-def save_buffer(buffer):
-    current = BUFFER.with_suffix(".tmp")
-    current.write_text(buffer.get_text(buffer.get_start_iter(), buffer.get_end_iter(), True))
-    current.replace(BUFFER)
 
 
 def configure_host():
@@ -254,7 +222,7 @@ def expect_text(expected, case):
         summary.write(f"- PASS {case}.\n")
 
 
-def run(exercise, setup_keyboard):
+def run(exercise, setup_keyboard, resources):
     print(f"::add-mask::{PASSWORD}", flush=True)
     os.environ.update(
         XDG_CONFIG_HOME=str(TEMP / "ime-config"), XDG_RUNTIME_DIR=str(TEMP / "ime-runtime"),
@@ -265,36 +233,39 @@ def run(exercise, setup_keyboard):
     configure_host()
     configure_phone(setup_keyboard)
     binary = TEMP / "desktop/usr/share/rustdesk/rustdesk"
-    with HOST_LOG.open("w") as log, subprocess.Popen(["openbox"], stdout=log, stderr=log) as wm:
-        with subprocess.Popen([binary, "--server"], stdout=log, stderr=log) as server:
-            with subprocess.Popen([sys.executable, __file__, "editor"], stdout=log, stderr=log) as view:
-                try:
-                    wait_for("The packaged receiver did not listen on its direct access port", listening)
-                    connect()
-                    exercise()
-                finally:
-                    for process in (view, server, wm):
-                        process.terminate()
+    log = resources.enter_context(RAW_HOST_LOG.open("w"))
+    for args in (["openbox"], [binary, "--server"], [sys.executable, Path(__file__).with_name("editor.py")]):
+        process = resources.enter_context(subprocess.Popen(args, stdout=log, stderr=log))
+        resources.callback(process.terminate)
+    wait_for("The packaged receiver did not listen on its direct access port", listening)
+    connect()
+    exercise()
 
 
 def capture_results():
-    if HOST_LOG.exists():
-        HOST_LOG.write_text(HOST_LOG.read_text(errors="replace").replace(PASSWORD, "<redacted>"))
-    screenshot("android-final")
-    windows = shell("dumpsys", "window", "windows").replace(PASSWORD, "<redacted>")
-    (EVIDENCE / "android-windows.txt").write_text(windows)
-    (EVIDENCE / "android-ui.xml").write_text(ET.tostring(screen(), encoding="unicode").replace(PASSWORD, "<redacted>"))
+    try:
+        screenshot("android-final")
+        for name, args in (("windows", ("window", "windows")), ("ime", ("input_method",))):
+            data = shell("dumpsys", *args).replace(PASSWORD, "<redacted>")
+            (EVIDENCE / f"android-{name}.txt").write_text(data)
+        ui = ET.tostring(screen(), encoding="unicode").replace(PASSWORD, "<redacted>")
+        (EVIDENCE / "android-ui.xml").write_text(ui)
+    except (ET.ParseError, OSError, RuntimeError, subprocess.SubprocessError) as error:
+        print(f"::warning::Could not collect the Android diagnostics: {error}", file=sys.stderr)
+
+
+def save_receiver_log():
+    if RAW_HOST_LOG.exists():
+        try:
+            HOST_LOG.write_text(RAW_HOST_LOG.read_text(errors="replace").replace(PASSWORD, "<redacted>"))
+        except OSError as error:
+            print(f"::warning::Could not collect the receiver log: {error}", file=sys.stderr)
 
 
 def run_test(exercise, setup_keyboard=None):
-    try:
-        run(exercise, setup_keyboard)
-    finally:
+    with ExitStack() as resources:
+        resources.callback(save_receiver_log)
         try:
+            run(exercise, setup_keyboard, resources)
+        finally:
             capture_results()
-        except (ET.ParseError, OSError, RuntimeError, subprocess.SubprocessError) as error:
-            print(f"::warning::Could not collect the Android diagnostics: {error}", file=sys.stderr)
-
-
-if __name__ == "__main__" and sys.argv[1:] == ["editor"]:
-    editor()
