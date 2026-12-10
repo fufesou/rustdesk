@@ -43,6 +43,7 @@ KEY_LEFT_SHIFT, KEY_TAB = "42", "15"
 KEY_RIGHT_ALT, KEY_E = "100", "18"
 KEY_A, KEY_LEFT, KEY_B = "30", "105", "48"
 KEY_DOWN, KEY_UP = "1", "0"
+HARDWARE_KEY_INTERVAL_SECONDS = 0.15
 SHIFT_TAB_EVENTS = ["Shift_L down False", "ISO_Left_Tab down True", "ISO_Left_Tab up True", "Shift_L up True"]
 LEFT_EVENTS = ["down", "up"]
 ENGLISH_TEXT = "des\na\ntomorrow works"
@@ -135,6 +136,8 @@ def send_hardware_events(transitions):
     (device,) = devices
     commands = []
     for code, value in transitions:
+        if commands:
+            commands.append(f"sleep {HARDWARE_KEY_INTERVAL_SECONDS}")
         commands.append(shlex.join(("sendevent", device, EV_KEY, code, value)))
         commands.append(shlex.join(("sendevent", device, *SYN_REPORT)))
     # Release on Android without waiting on X11, so a busy runner cannot hold a key across a repeat.

@@ -61,17 +61,26 @@ def gboard_search_is_focused():
     )
 
 
+def focus_gboard_languages():
+    for row in screen().iter("node"):
+        if row.get("focused") != "true" or row.get("clickable") != "true":
+            continue
+        if next(matching_labels(row, GBOARD_PACKAGE, "Languages", selected=False), None) is not None:
+            return True
+    shell("input", "keyevent", "KEYCODE_TAB")
+    return False
+
+
 def enable_korean():
     # The unused launcher can show an ANR dialog over Settings on a cold boot.
     shell("am", "force-stop", PIXEL_LAUNCHER)
     shell("am", "start", "-W", "-n", GBOARD_SETTINGS)
-    languages = wait_for(
-        "Gboard Settings did not show the Languages row",
-        lambda: label_bounds(GBOARD_PACKAGE, "Languages", clickable=True),
-    )
-    tap_center(languages)
+    wait_for("Gboard Settings did not show the Languages row", lambda: gboard_bounds("Languages"))
+    # The list can move on startup. Activate the focused row by name.
+    wait_for("Gboard did not focus its Languages row", focus_gboard_languages)
+    shell("input", "keyevent", "KEYCODE_DPAD_CENTER")
     add_keyboard = wait_for(
-        "Gboard did not open Languages after tapping its settings row",
+        "Gboard did not open the focused Languages row",
         lambda: gboard_bounds("Add keyboard"),
     )
     tap_center(add_keyboard)
