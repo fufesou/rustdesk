@@ -127,10 +127,10 @@ def korean_keyboard():
     expect_text(prefix, "Native Return finished the English text")
     long_press_space()
     tap_gboard_label("두벌식")
-    wait_for(
-        "Gboard did not finish switching to the Korean keyboard",
-        lambda: not gboard_bounds("Change keyboard") and keyboard_is_visible(),
-    )
+    wait_for("Gboard's keyboard picker did not close", lambda: not gboard_bounds("Change keyboard"))
+    if not keyboard_is_visible():
+        print("The Gboard picker dismissed the keyboard; reopening it for the Korean input case.", flush=True)
+        open_keyboard()
     screenshot("korean-keyboard")
     # On the 2-Bulsik layout, the QWERTY positions r and k are ㄱ and ㅏ.
     for button, syllable, action in (
