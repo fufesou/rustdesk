@@ -109,11 +109,16 @@ def set_cursor(handle, window, cursor):
 
 
 def root_setting(handle):
-    owner = OWNER(handle, ATOM(handle, b"_XSETTINGS_S0", True))
+    selection = ATOM(handle, b"_XSETTINGS_S0", True)
+    if not selection:
+        return b""
+    owner = OWNER(handle, selection)
     if not owner:
         return b""
     kind, size, count, extra, value = XID(), INT(), XID(), XID(), PTR()
     name = ATOM(handle, b"_XSETTINGS_SETTINGS", True)
+    if not name:
+        return b""
     status = PROPERTY(handle, owner, name, 0, 16384, False, name, kind, size, count, extra, value)
     try:
         if status != 0 or size.value != 8 or extra.value != 0:

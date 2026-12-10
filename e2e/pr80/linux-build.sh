@@ -71,7 +71,7 @@ case "$1" in
     cd app
     flutter_packages
     cd flutter
-    flutter test --no-pub --timeout 60s test/cursor_density_test.dart test/cursor_size_test.dart \
+    flutter test --no-pub --timeout 60s test/cursor_default_test.dart test/cursor_density_test.dart test/cursor_size_test.dart \
       test/cursor_replay_test.dart test/web_cursor_image_test.dart test/floating_mouse_cursor_offset_test.dart
     ;;
   *) echo "Unknown Linux cursor check: $1" >&2; exit 2 ;;

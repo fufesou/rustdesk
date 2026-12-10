@@ -4,6 +4,7 @@ from dataclasses import asdict
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import tempfile
 import traceback
@@ -16,6 +17,10 @@ RUNNER_TEMPORARY = Path("/var/tmp")
 COMMAND_TIMEOUT = 60
 RESULTS_NAME = "results.json"
 BINARY_PATH = "usr/share/rustdesk/rustdesk"
+DIAGNOSTIC_LINES = 30
+SENSITIVE_LINE = re.compile(r"\b(password|credential|secret|token|keypair|private.key)\b", re.IGNORECASE)
+EPHEMERAL_ID = re.compile(r"\b(?:\d{9,}|[a-f0-9]{24,}|[a-f0-9]{8}(?:-[a-f0-9]+){4})\b", re.IGNORECASE)
+DIAGNOSTIC_LINE = re.compile(r"error|failed|warning|denied|cannot|not found", re.IGNORECASE)
 
 
 def write_results(directory, results):
@@ -42,8 +47,9 @@ def run_case(case, *, environment, evidence, binaries):
     with tempfile.TemporaryDirectory(dir=environment, prefix="session-") as directory:
         folder = Path(directory)
         folder.chmod(0o755)
+        session = GuiRun(case, directory=folder, binaries=binaries, evidence=evidence)
         try:
-            outcome = GuiRun(case, directory=folder, binaries=binaries, evidence=evidence).run()
+            outcome = session.run()
         except Blocked as error:
             return {"status": "blocked", "reason": str(error)}
         except subprocess.CalledProcessError as error:
@@ -54,7 +60,22 @@ def run_case(case, *, environment, evidence, binaries):
             return {"status": "failed", "reason": str(error)}
         finally:
             run("sudo", "-n", "chown", "-R", f"{os.getuid()}:{os.getgid()}", folder)
+            write_diagnostics(folder, evidence, session.password)
     return {"status": "passed", "assertions": outcome}
+
+
+def write_diagnostics(folder, evidence, password):
+    diagnostics = {}
+    for path in folder.rglob("*.log"):
+        if path.name.startswith(".") or "config" in path.relative_to(folder).parts:
+            continue
+        lines = path.read_text(errors="replace").splitlines()
+        safe = [EPHEMERAL_ID.sub("<id>", line) for line in lines
+                if password not in line and not SENSITIVE_LINE.search(line) and DIAGNOSTIC_LINE.search(line)]
+        if safe:
+            diagnostics[str(path.relative_to(folder))] = safe[-DIAGNOSTIC_LINES:]
+    if diagnostics:
+        (evidence / "diagnostics.json").write_text(json.dumps(diagnostics, indent=2) + "\n")
 
 
 def inventory(directory, packages, cases):
