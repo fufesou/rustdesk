@@ -11,7 +11,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: pr80-cursor-e2e
+  group: pr80-cursor-x11-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
