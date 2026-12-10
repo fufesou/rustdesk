@@ -1,0 +1,106 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+scripts=$(cd -- "$(dirname -- "$0")" && pwd)
+test_dir=$(mktemp -d /tmp/pr118.XXXXXX)
+chmod 755 "$test_dir"
+controller_packages=("$RUNNER_TEMP"/pr118-controller-deb/*.deb)
+host_packages=("$RUNNER_TEMP"/pr118-host-deb/*.deb)
+[[ ${#controller_packages[@]} == 1 && -f "${controller_packages[0]}" ]]
+[[ ${#host_packages[@]} == 1 && -f "${host_packages[0]}" ]]
+
+prepare_controller() {
+    controller_bundle="$test_dir/controller-package"
+    dpkg-deb -x "${controller_packages[0]}" "$controller_bundle"
+    export PR118_HOME="$test_dir/controller"
+    mkdir -m 700 "$PR118_HOME" "$PR118_HOME/runtime"
+    export PR118_LIBRARY="$controller_bundle/usr/share/rustdesk/lib/librustdesk.so"
+    export PR118_ADDRESS=127.0.0.1:21118
+}
+
+install_runtime() {
+    sudo apt-get update -qq
+    sudo apt-get -y -qq satisfy "$(dpkg-deb -f "${controller_packages[0]}" Depends)"
+    sudo apt-get install -y -qq dbus-x11 gir1.2-gtk-3.0 python3-gi xauth xvfb \
+        libayatana-appindicator3-1 libegl1 libgl1-mesa-dri
+}
+
+start_portable() {
+    host_home="$test_dir/host"
+    bundle="$test_dir/host-package"
+    dpkg-deb -x "${host_packages[0]}" "$bundle"
+    sudo useradd --system --no-create-home --home-dir "$host_home" pr118host
+    sudo install -d -m 755 -o pr118host "$host_home"
+    sudo install -d -m 700 -o pr118host "$host_home/runtime"
+    export PR118_PASSWORD_FILE="$PR118_HOME/password" PR118_TARGET="$host_home/position"
+    (umask 077; python3 -c 'import secrets; print(secrets.token_hex(16))' > "$PR118_PASSWORD_FILE")
+    sudo install -m 600 -o pr118host "$PR118_PASSWORD_FILE" "$host_home/password"
+    sudo -u pr118host env -i PATH=/usr/bin:/bin HOME="$host_home" \
+        XDG_CONFIG_HOME="$host_home/config" XDG_RUNTIME_DIR="$host_home/runtime" \
+        XDG_SESSION_TYPE=x11 LD_LIBRARY_PATH="$bundle/usr/share/rustdesk/lib" \
+        dbus-run-session -- xvfb-run -a -s '-screen 0 1280x800x24 -nolisten tcp' \
+        /usr/bin/python3 "$scripts/portable.py" "$bundle" "$host_home/password" "$PR118_TARGET" \
+        > "$test_dir/host.log" 2>&1 &
+    host_pid=$!
+    for attempt in {1..35}; do
+        if [[ -s "$PR118_TARGET" ]]; then return; fi
+        kill -0 "$host_pid"
+        sleep 1
+    done
+    echo 'The portable RustDesk host did not expose the X11 target' >&2
+    return 1
+}
+
+start_installed() {
+    sudo apt-get install -y -qq acl cloud-image-utils qemu-system-x86 qemu-utils
+    test -c /dev/kvm
+    sudo setfacl -m "u:$(id -u):rw" /dev/kvm
+    export PR118_GUEST_DIR="$test_dir/guest/share"
+    bash "$scripts/boot_guest.sh" "$test_dir/guest" "${host_packages[0]}" "$PR118_MODE" \
+        > "$test_dir/guest.log" 2>&1
+    export PR118_PASSWORD_FILE="$PR118_GUEST_DIR/password" PR118_TARGET="$PR118_GUEST_DIR/position"
+}
+
+run_controller() {
+    cd "$GITHUB_WORKSPACE/app/flutter"
+    PUB_CACHE="${PUB_CACHE:-$HOME/.pub-cache}" HOME="$PR118_HOME" \
+        NO_PROXY=127.0.0.1,localhost no_proxy=127.0.0.1,localhost \
+        XDG_CONFIG_HOME="$PR118_HOME/config" XDG_RUNTIME_DIR="$PR118_HOME/runtime" \
+        XDG_SESSION_TYPE=x11 LD_LIBRARY_PATH="$(dirname "$PR118_LIBRARY")" \
+        dbus-run-session -- xvfb-run -a -s '-screen 0 1280x800x24 -nolisten tcp' \
+        flutter --no-version-check test --no-pub --reporter expanded test/pr118_controller_test.dart \
+        > "$test_dir/controller.log" 2>&1
+}
+
+publish_logs() {
+    for log in "$test_dir/"*.log "$test_dir/guest/share/guest-"*.log; do
+        if [[ -f "$log" ]]; then
+            sed -E 's/\b[[:digit:]]{6,}\b/<number>/g; s/\b[[:xdigit:]]{32,}\b/<redacted>/g' "$log" \
+                | tee "$PR118_EVIDENCE/$(basename "$log")"
+        fi
+    done
+}
+
+finish() {
+    if [[ "$PR118_BACKEND" == portable ]] && id pr118host >/dev/null 2>&1; then
+        sudo pkill -u pr118host || true
+    fi
+    if [[ -f "$test_dir/guest/qemu.pid" ]]; then
+        kill "$(cat "$test_dir/guest/qemu.pid")" || true
+    fi
+    publish_logs
+}
+
+trap finish EXIT
+install_runtime
+prepare_controller
+case "$PR118_BACKEND" in
+    portable) start_portable ;;
+    installed) start_installed ;;
+    *) echo "Unknown X11 backend: $PR118_BACKEND" >&2; exit 1 ;;
+esac
+run_controller
+if [[ "$PR118_CHECKS" == regressions ]]; then
+    cp "$PR118_GUEST_DIR/wheel.json" "$PR118_EVIDENCE/"
+    python3 "$scripts/wheel_probe.py" verify "$PR118_GUEST_DIR" | tee "$PR118_EVIDENCE/wheel-events.txt"
+fi

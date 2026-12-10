@@ -15,6 +15,7 @@ typedef Scroll = (String, int, int);
 
 class ScrollCapture extends Fake implements RustdeskImpl {
   final scroll = <Scroll>[];
+  final scales = <int>[];
 
   @override
   Future<void> sessionSendMouse(
@@ -25,9 +26,10 @@ class ScrollCapture extends Fake implements RustdeskImpl {
 
   @override
   Future<void> sessionSendPointer(
-      {required SessionID sessionId,
-      required String msg,
-      dynamic hint}) async {}
+      {required SessionID sessionId, required String msg, dynamic hint}) async {
+    final event = jsonDecode(msg)['v'] as Map<String, dynamic>;
+    if (event['t'] == 'scale') scales.add(event['v'] as int);
+  }
 }
 
 class Session extends Fake implements FFI {
@@ -48,6 +50,7 @@ const pause = Duration(seconds: 1);
 const timeForFling = Duration(seconds: 4);
 const fractionalDrag = Offset(0, 3);
 const windowsDrag = Offset(0, 32);
+const pinchScale = 1.2;
 
 Session sessionWith(String platform, Map<String, dynamic> capabilities) {
   final session = Session();
@@ -130,6 +133,25 @@ void main() {
       drag(input, clock, windowsDrag);
       expect(capture.scroll.last.$1, 'trackpad');
       expect(capture.scroll.last.$3, greaterThan(0));
+    });
+  });
+
+  test('pinch keeps the scale event and sends zero wheel motion', () {
+    fakeAsync((clock) {
+      final session = sessionWith(kPeerPlatformLinux, {
+        kPlatformAdditionsSupportsHighResolutionScroll: true,
+      });
+      final input = session.inputModel;
+      input.onPointerPanZoomStart(
+          PointerPanZoomStartEvent(timeStamp: clock.elapsed));
+      clock.elapse(frame);
+      input.onPointerPanZoomUpdate(PointerPanZoomUpdateEvent(
+          scale: pinchScale, timeStamp: clock.elapsed));
+      clock.elapse(frame);
+      input.onPointerPanZoomEnd(
+          PointerPanZoomEndEvent(timeStamp: clock.elapsed));
+      expect(capture.scales, [greaterThan(0), 0]);
+      expect(capture.scroll, isEmpty);
     });
   });
 }

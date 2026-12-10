@@ -1,0 +1,76 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+state=$1
+package=$2
+mode=$3
+[[ "$mode" == legacy || "$mode" == high-resolution ]]
+scripts=$(cd -- "$(dirname -- "$0")" && pwd)
+share="$state/share"
+image=noble-server-cloudimg-amd64.img
+image_url=https://cloud-images.ubuntu.com/noble/current
+ssh_port=2222
+direct_port=21118
+
+fetch_image() {
+    curl --fail --silent --show-error --location --retry 3 "$image_url/$image" -o "$state/$image"
+    curl --fail --silent --show-error --location --retry 3 "$image_url/SHA256SUMS" -o "$state/SHA256SUMS"
+    (cd "$state" && sha256sum --check --ignore-missing SHA256SUMS)
+    qemu-img create -q -F qcow2 -b "$state/$image" -f qcow2 "$state/guest.qcow2" 24G
+    sha256sum "$state/$image" | awk '{print "guest_image_sha256=" $1}'
+}
+
+cloud_init_seed() {
+    ssh-keygen -q -t ed25519 -N '' -f "$state/key"
+    cat > "$state/user-data" <<EOF
+#cloud-config
+users:
+  - name: e2e
+    uid: $(id -u)
+    shell: /bin/bash
+    groups: [adm, sudo, video, input]
+    sudo: ALL=(ALL) NOPASSWD:ALL
+    ssh_authorized_keys:
+      - $(cat "$state/key.pub")
+ssh_pwauth: false
+EOF
+    printf 'instance-id: pr118\nlocal-hostname: pr118-guest\n' > "$state/meta-data"
+    cloud-localds "$state/seed.img" "$state/user-data" "$state/meta-data"
+}
+
+start_guest() {
+    qemu-system-x86_64 -enable-kvm -cpu host -smp 4 -m 4096 -display none -vga virtio \
+        -drive "if=virtio,format=qcow2,file=$state/guest.qcow2" \
+        -drive "if=virtio,format=raw,file=$state/seed.img,readonly=on" \
+        -nic "user,model=virtio-net-pci,hostfwd=tcp:127.0.0.1:$ssh_port-:22,hostfwd=tcp:127.0.0.1:$direct_port-:21118" \
+        -virtfs "local,path=$share,mount_tag=pr118,security_model=none" \
+        -serial "file:$state/guest-console.log" -daemonize -pidfile "$state/qemu.pid"
+}
+
+guest() {
+    ssh -i "$state/key" -p "$ssh_port" -o BatchMode=yes -o ConnectTimeout=3 \
+        -o StrictHostKeyChecking=accept-new -o "UserKnownHostsFile=$state/known_hosts" \
+        e2e@127.0.0.1 "$@"
+}
+
+wait_for_ssh() {
+    for attempt in {1..90}; do
+        if guest true 2>/dev/null; then return; fi
+        kill -0 "$(cat "$state/qemu.pid")"
+        sleep 2
+    done
+    echo 'The dedicated Linux guest did not start SSH' >&2
+    return 1
+}
+
+mkdir -m 700 -p "$state" "$share"
+cp "$package" "$share/rustdesk.deb"
+cp "$scripts/guest_x11.sh" "$scripts/portable.py" "$scripts/wheel_probe.py" "$share/"
+(umask 077; python3 -c 'import secrets; print(secrets.token_hex(16), end="")' > "$share/password")
+fetch_image
+cloud_init_seed
+start_guest
+wait_for_ssh
+guest 'sudo cloud-init status --wait'
+guest 'sudo mkdir -p /mnt/pr118 && sudo mount -t 9p -o trans=virtio,version=9p2000.L pr118 /mnt/pr118'
+guest "bash /mnt/pr118/guest_x11.sh $mode"
