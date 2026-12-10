@@ -51,6 +51,9 @@ def wait_for_host(process):
 def scroll_target(position):
     window = Gtk.Window(title=WINDOW_NAME)
     window.set_default_size(1280, 800)
+    wayland = os.environ["XDG_SESSION_TYPE"] == "wayland"
+    if wayland:
+        window.fullscreen()
     scroll = Gtk.ScrolledWindow()
     content = Gtk.Layout()
     content.set_size(*SCROLL_SIZE)
@@ -74,10 +77,11 @@ def scroll_target(position):
         for axis in adjustments:
             axis.set_value((axis.get_upper() - axis.get_page_size()) / 2)
             axis.connect("value-changed", update)
-        display = window.get_display()
-        pointer = display.get_default_seat().get_pointer()
-        pointer.warp(window.get_screen(), *SCREEN_CENTER)
-        display.sync()
+        if not wayland:
+            display = window.get_display()
+            pointer = display.get_default_seat().get_pointer()
+            pointer.warp(window.get_screen(), *SCREEN_CENTER)
+            display.sync()
         update(None)
         return GLib.SOURCE_REMOVE
 

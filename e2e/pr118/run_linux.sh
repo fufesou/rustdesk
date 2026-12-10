@@ -96,11 +96,11 @@ install_runtime
 prepare_controller
 case "$PR118_BACKEND" in
     portable) start_portable ;;
-    installed) start_installed ;;
-    *) echo "Unknown X11 backend: $PR118_BACKEND" >&2; exit 1 ;;
+    installed|installed-wayland) start_installed ;;
+    *) echo "Unknown Linux backend: $PR118_BACKEND" >&2; exit 1 ;;
 esac
 run_controller
-if [[ "$PR118_CHECKS" == regressions ]]; then
+if [[ "$PR118_CHECKS" == regressions || "$PR118_CHECKS" == kernel ]]; then
     cp "$PR118_GUEST_DIR/wheel.json" "$PR118_EVIDENCE/"
     python3 "$scripts/wheel_probe.py" verify "$PR118_GUEST_DIR" | tee "$PR118_EVIDENCE/wheel-events.txt"
 fi

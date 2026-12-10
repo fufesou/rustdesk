@@ -1,6 +1,7 @@
 """Observe the installed guest's RustDesk high-resolution wheel."""
 
 import json
+import os
 from pathlib import Path
 import select
 import subprocess
@@ -30,14 +31,23 @@ def xinput(*args):
     return subprocess.check_output(["xinput", *args], text=True, timeout=5)
 
 
+def assert_libinput(wheel):
+    if os.environ["XDG_SESSION_TYPE"] == "x11":
+        if "libinput Natural Scrolling Enabled" not in xinput("list-props", wheel.name):
+            raise RuntimeError("Xorg did not attach libinput to the RustDesk wheel")
+        return
+    devices = subprocess.check_output(["sudo", "libinput", "list-devices"], text=True, timeout=10)
+    if wheel.name not in devices:
+        raise RuntimeError("libinput did not detect the RustDesk wheel")
+
+
 def observe(directory):
     import evdev
 
     with wait_for_wheel(evdev) as wheel:
         if wheel.info.bustype != BUS_VIRTUAL:
             raise RuntimeError(f"Expected BUS_VIRTUAL, got bus {wheel.info.bustype:#x}")
-        if "libinput Natural Scrolling Enabled" not in xinput("list-props", wheel.name):
-            raise RuntimeError("Xorg did not attach libinput to the RustDesk wheel")
+        assert_libinput(wheel)
         (directory / "wheel.json").write_text(json.dumps({"bus": "BUS_VIRTUAL", "driver": "libinput"}))
         observe_values(evdev.ecodes, wheel, directory)
 
