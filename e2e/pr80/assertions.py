@@ -12,6 +12,7 @@ from x11 import color_bounds, cursor_image
 PIXEL_ERROR = 2
 COLOR_ERROR = 36
 GEOMETRY_ERROR = 0.03
+CENTER_ERROR = 4
 MIN_CURSOR_SIDE = 12
 SAVE_PADDING = 36
 ADAPTIVE_SIZE = (840, 780)
@@ -52,11 +53,6 @@ class Scene:
         self.image.crop((max(0, x1 - SAVE_PADDING), max(0, y1 - SAVE_PADDING),
                          min(x2 + SAVE_PADDING, self.image.width),
                          min(y2 + SAVE_PADDING, self.image.height))).save(destination)
-
-
-def scene(viewer, window):
-    return Scene(*wait_for("The remote view did not show both independent video markers",
-                           lambda: viewer.visible_frame(window)))
 
 
 def connected_window(viewer, excluded):
@@ -105,7 +101,11 @@ def assert_view_style(snapshot, style, *, source_size=HOST_SIZE):
     width, height = snapshot.image.size
     targets = {"original": 1, "custom75": 0.75,
                "adaptive": min(width / source_size[0], height / source_size[1])}
-    close(snapshot.ratio, targets[style], GEOMETRY_ERROR, f"Effective {style} view scale")
+    ratio = snapshot.ratio
+    close(ratio, targets[style], GEOMETRY_ERROR, f"Effective {style} view scale")
+    if source_size[0] * ratio <= width:
+        center_x, _ = snapshot.point((source_size[0] / 2, 0))
+        close(center_x, width / 2, CENTER_ERROR, "Video horizontal center")
 
 
 def pixel_factor(case, ratio, source, dpr):
@@ -190,8 +190,7 @@ def click(viewer, host, snapshot, *, target):
 
 
 def check_cursor(viewer, case, window, *, source, shape, evidence):
-    snapshot = scene(viewer, window)
-    assert_view_style(snapshot, case.view)
+    snapshot = await_view_style(viewer, window, case.view)
     actual = assert_native_shape(viewer, case, snapshot, source=source, shape=shape)
     actual.image.save(evidence / f"native-{shape}.png")
     source.image.save(evidence / f"source-{shape}.png")

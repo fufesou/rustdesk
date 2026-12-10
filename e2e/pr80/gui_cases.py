@@ -6,7 +6,7 @@ import secrets
 import time
 
 from assertions import (MIN_CURSOR_SIDE, Scene, assert_events, assert_native_shape, await_view_style, check_cursor,
-                        click, connect, measured_dpr, registration_keys, resize_default, scene, styled_scene)
+                        click, connect, measured_dpr, registration_keys, resize_default, styled_scene)
 from desktop import Blocked, Desktop, POLL_SECONDS, listening, wait_for
 from fixture import CURSOR_COLORS, HOST_SIZE, MARKERS, make_cursor
 from protocol import REPLAY_DENSITY, REPLAY_IDS, observe, replay_peer
@@ -112,7 +112,7 @@ class GuiRun:
             self.viewer.fit_window(window, DRAG_WINDOW, origin)
         wait_for("The controller windows remained overlapped after moving them",
                  lambda: self.viewer.window_bounds(first)[2] < self.viewer.window_bounds(second)[0])
-        left, right = scene(self.viewer, first), scene(self.viewer, second)
+        left, right = (await_view_style(self.viewer, window, self.case.view) for window in (first, second))
         start, end = [marker[0] for marker in MARKERS]
         before = len(self.host.input_events())
         self.viewer.xdo("windowactivate", "--sync", first, "mousemove", *left.screen_point(start), "mousedown", 1)
@@ -178,9 +178,10 @@ class GuiRun:
         stationary = cursor_image(self.viewer.display).pointer
         scrolled = self.overlay_motion(window, True, stationary=stationary)
         self.viewer.fit_window(window, OVERLAY_FULL)
+        after = await_view_style(self.viewer, window, "original")
         recentred = self.overlay_motion(window, True, stationary=stationary)
         return {"original_markers": before.points, "scrolled_markers": shifted.points,
-                "scrolled": scrolled, "recentred": recentred}
+                "recentred_markers": after.points, "scrolled": scrolled, "recentred": recentred}
 
     def shifted_scene(self, window, before):
         current = styled_scene(self.viewer, window, "original")

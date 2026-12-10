@@ -254,8 +254,8 @@ class Desktop:
         run("wmctrl", "-ir", window, "-b", "remove,fullscreen", env=self.env)
         run("wmctrl", "-ir", window, "-b", "remove,maximized_vert,maximized_horz", env=self.env)
         self.xdo("windowactivate", "--sync", window)
-        self.xdo("windowmove", window, *origin)
-        self.xdo("windowsize", window, *size)
+        self.xdo("windowmove", "--sync", window, *origin)
+        self.xdo("windowsize", "--sync", window, *size)
 
     def window_bounds(self, window):
         geometry = run("xwininfo", "-id", window, env=self.env, capture_output=True, text=True).stdout
