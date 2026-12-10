@@ -1,0 +1,236 @@
+name: PR 118 trackpad scroll E2E
+
+on:
+  push:
+    branches: [e2e/pr118-trackpad-scroll]
+
+permissions:
+  actions: read
+  contents: read
+
+concurrency:
+  group: pr118-trackpad-scroll-e2e
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  FLUTTER_SUPPRESS_ANALYTICS: 'true'
+  PR118_PR_SHA: bee2c264ff7116003effb058d5e826885c54e32e
+  PR118_PR_REF: fix/trackpad-speed-macOS-linux-261210
+  PR118_PR_RUN: '48580281063'
+  PR118_MASTER_SHA: 689a3d0e9d2298ba9640ad24c74bcb642ee941fe
+  PR118_MASTER_REF: master
+  PR118_MASTER_RUN: '48580280848'
+  PR118_RELEASE_SHA: 244a2dc3e66453747902824b618f5a73dfd17d80
+  PR118_RELEASE_REF: e2e/pr118-build-1.5.4
+  PR118_RELEASE_RUN: '48580281343'
+
+jobs:
+  inputs:
+    name: Inputs / ${{ matrix.role }} / ${{ matrix.kind }}
+    if: github.repository == 'fufesou/rustdesk'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 100
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { role: pr, kind: deb }
+          - { role: pr, kind: bridge }
+          - { role: pr, kind: bridge-macos-arm }
+          - { role: pr, kind: android }
+          - { role: master, kind: deb }
+          - { role: master, kind: bridge }
+          - { role: release, kind: deb }
+          - { role: release, kind: bridge }
+    env:
+      PR118_EVIDENCE: ${{ runner.temp }}/pr118-evidence
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          persist-credentials: false
+          sparse-checkout: e2e/pr118
+      - name: Verify exact dispatch artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 e2e/pr118/inputs.py "${{ matrix.role }}" "${{ matrix.kind }}" "$RUNNER_TEMP/input"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: always()
+        with:
+          name: input-${{ matrix.role }}-${{ matrix.kind }}
+          path: ${{ env.PR118_EVIDENCE }}
+          if-no-files-found: ignore
+          retention-days: 7
+
+  linux-portable:
+    name: Linux portable X11 / PR → PR
+    if: github.repository == 'fufesou/rustdesk'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 115
+    env:
+      PR118_EVIDENCE: ${{ runner.temp }}/pr118-evidence
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          persist-credentials: false
+          sparse-checkout: e2e/pr118
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          ref: ${{ env.PR118_PR_SHA }}
+          path: app
+          persist-credentials: false
+      - name: Record source and runner
+        run: |
+          test "$(git -C app rev-parse HEAD)" = "$PR118_PR_SHA"
+          mkdir -p "$PR118_EVIDENCE"
+          printf 'controller=%s\nhost=%s\nrunner=%s %s %s\nbackend=portable Xvfb X11\n' \
+            "$PR118_PR_SHA" "$PR118_PR_SHA" "$ImageOS" "$ImageVersion" "$RUNNER_ARCH" \
+            | tee "$PR118_EVIDENCE/environment.txt" >> "$GITHUB_STEP_SUMMARY"
+      - name: Fetch packaged host and matching controller bridge
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 e2e/pr118/inputs.py pr bridge app
+          python3 e2e/pr118/inputs.py pr deb "$RUNNER_TEMP/pr118-deb"
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
+        with:
+          flutter-version: '3.24.5'
+          channel: stable
+      - name: Prepare the controller
+        run: |
+          sdk=$(dirname "$(dirname "$(command -v flutter)")")
+          git -C "$sdk" apply "$GITHUB_WORKSPACE/app/.github/patches/flutter_3.24.4_dropdown_menu_enableFilter.diff"
+          cp e2e/pr118/controller_test.dart app/flutter/test/pr118_controller_test.dart
+          cd app/flutter
+          flutter pub get --enforce-lockfile
+      - name: Prepare the native X11 runtime
+        run: |
+          deb="$RUNNER_TEMP/pr118-deb/rustdesk-1.5.5-x86_64.deb"
+          sudo apt-get update -qq
+          sudo apt-get -y -qq satisfy "$(dpkg-deb -f "$deb" Depends)"
+          sudo apt-get install -y -qq dbus-x11 gir1.2-gtk-3.0 python3-gi xauth xvfb \
+            libayatana-appindicator3-1 libegl1 libgl1-mesa-dri
+          dpkg-deb -x "$deb" "$RUNNER_TEMP/pr118-package"
+      - name: Run Flutter gestures over a direct connection
+        run: |
+          test_dir=$(mktemp -d /tmp/pr118.XXXXXX)
+          chmod 755 "$test_dir"
+          mkdir -m 700 "$test_dir/controller" "$test_dir/controller/runtime"
+          sudo useradd --system --no-create-home --home-dir "$test_dir/host" pr118host
+          sudo install -d -m 755 -o pr118host "$test_dir/host"
+          sudo install -d -m 700 -o pr118host "$test_dir/host/runtime"
+          password_file="$test_dir/controller/password"
+          (umask 077; python3 -c 'import secrets; print(secrets.token_hex(16))' > "$password_file")
+          sudo install -m 600 -o pr118host "$password_file" "$test_dir/host/password"
+          trap 'sudo pkill -u pr118host || true' EXIT
+          host_script="$GITHUB_WORKSPACE/e2e/pr118/portable.py"
+          bundle="$RUNNER_TEMP/pr118-package"
+          library="$bundle/usr/share/rustdesk/lib"
+          sudo -u pr118host env -i PATH=/usr/bin:/bin HOME="$test_dir/host" \
+            XDG_CONFIG_HOME="$test_dir/host/config" XDG_RUNTIME_DIR="$test_dir/host/runtime" \
+            XDG_SESSION_TYPE=x11 LD_LIBRARY_PATH="$library" \
+            dbus-run-session -- xvfb-run -a -s '-screen 0 1280x800x24 -nolisten tcp' \
+            /usr/bin/python3 "$host_script" "$bundle" "$test_dir/host/password" \
+            "$test_dir/host/position" > "$RUNNER_TEMP/pr118-host.log" 2>&1 &
+          host_pid=$!
+          for attempt in {1..35}; do
+            if [[ -s "$test_dir/host/position" ]]; then break; fi
+            kill -0 "$host_pid"
+            sleep 1
+          done
+          test -s "$test_dir/host/position"
+          cd app/flutter
+          PR118_HOME="$test_dir/controller" PR118_LIBRARY="$library/librustdesk.so" \
+            PR118_ADDRESS=127.0.0.1:21118 PR118_PASSWORD_FILE="$password_file" \
+            PR118_TARGET="$test_dir/host/position" PR118_MODE=legacy \
+            PUB_CACHE="${PUB_CACHE:-$HOME/.pub-cache}" HOME="$test_dir/controller" \
+            NO_PROXY=127.0.0.1,localhost no_proxy=127.0.0.1,localhost \
+            XDG_CONFIG_HOME="$test_dir/controller/config" XDG_RUNTIME_DIR="$test_dir/controller/runtime" \
+            XDG_SESSION_TYPE=x11 LD_LIBRARY_PATH="$library" \
+            dbus-run-session -- xvfb-run -a -s '-screen 0 1280x800x24 -nolisten tcp' \
+            flutter --no-version-check test --no-pub --reporter expanded test/pr118_controller_test.dart \
+            > "$RUNNER_TEMP/pr118-controller.log" 2>&1
+      - name: Collect sanitized portable X11 results
+        if: always()
+        run: |
+          for source in host controller; do
+            log="$RUNNER_TEMP/pr118-$source.log"
+            if [[ -f "$log" ]]; then
+              sed -E 's/\b[[:digit:]]{6,}\b/<number>/g; s/\b[[:xdigit:]]{32,}\b/<redacted>/g' "$log" \
+                | tee "$PR118_EVIDENCE/$source.log"
+            fi
+          done
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: always()
+        with:
+          name: linux-portable-evidence
+          path: ${{ env.PR118_EVIDENCE }}
+          if-no-files-found: error
+          retention-days: 7
+
+  desktop-handlers:
+    name: Flutter desktop handlers / ${{ matrix.runner }}
+    if: github.repository == 'fufesou/rustdesk'
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 110
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: macos-26, flutter: '3.44.9', bridge: bridge-macos-arm }
+          - { runner: macos-26-intel, flutter: '3.24.5', bridge: bridge }
+          - { runner: windows-2022, flutter: '3.24.5', bridge: bridge }
+    env:
+      PR118_EVIDENCE: ${{ runner.temp }}/pr118-evidence
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          persist-credentials: false
+          sparse-checkout: e2e/pr118
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          ref: ${{ env.PR118_PR_SHA }}
+          path: app
+          persist-credentials: false
+      - name: Fetch the bridge for this source and Flutter SDK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "$(git -C app rev-parse HEAD)" = "$PR118_PR_SHA"
+          mkdir -p "$PR118_EVIDENCE"
+          printf 'source=%s\nrunner=%s %s %s\n' "$PR118_PR_SHA" "$ImageOS" "$ImageVersion" "$RUNNER_ARCH" \
+            | tee "$PR118_EVIDENCE/environment.txt" >> "$GITHUB_STEP_SUMMARY"
+          python3 e2e/pr118/inputs.py pr "${{ matrix.bridge }}" app
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
+        with:
+          flutter-version: ${{ matrix.flutter }}
+          channel: stable
+      - name: Apply the Flutter 3.24 SDK patch
+        if: matrix.flutter == '3.24.5'
+        run: |
+          sdk=$(dirname "$(dirname "$(command -v flutter)")")
+          git -C "$sdk" apply "$GITHUB_WORKSPACE/app/.github/patches/flutter_3.24.4_dropdown_menu_enableFilter.diff"
+      - name: Apply the Flutter 3.44 app patches
+        if: matrix.flutter == '3.44.9'
+        working-directory: app
+        run: |
+          brew install gnu-sed
+          export PATH="$(brew --prefix gnu-sed)/libexec/gnubin:$PATH"
+          bash .github/patches/apply_flutter_3.44_source_patches.sh
+      - name: Test desktop trackpad and wheel handlers
+        run: |
+          cp e2e/pr118/desktop_test.dart app/flutter/test/pr118_desktop_test.dart
+          cd app/flutter
+          flutter pub get --enforce-lockfile
+          flutter test --no-pub --reporter expanded test/pr118_desktop_test.dart \
+            | tee "$PR118_EVIDENCE/handlers.log"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: always()
+        with:
+          name: desktop-handlers-${{ matrix.runner }}
+          path: ${{ env.PR118_EVIDENCE }}
+          if-no-files-found: error
+          retention-days: 7
