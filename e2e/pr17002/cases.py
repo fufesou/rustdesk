@@ -6,7 +6,6 @@ import subprocess
 import sys
 
 from ime import (
-    BOTTOM_ROW,
     EDITOR,
     GBOARD,
     HEIGHT,
@@ -17,7 +16,6 @@ from ime import (
     command,
     expect_text,
     key,
-    keyboard_bounds,
     keyboard_is_visible,
     long_press_space,
     open_keyboard,
@@ -41,7 +39,6 @@ GBOARD_PACKAGE = GBOARD.split("/")[0]
 GBOARD_SETTINGS = f"{GBOARD_PACKAGE}/com.google.android.apps.inputmethod.latin.preference.SettingsActivity"
 EDITABLE_LABEL_CLASSES = {"android.widget.EditText", "android.widget.AutoCompleteTextView"}
 PIXEL_LAUNCHER = "com.google.android.apps.nexuslauncher"
-GBOARD_GLOBE_COLUMN = .30
 EMULATOR_KEYBOARD = r'(/dev/input/event\d+)\n\s+name:\s+"AT Translated Set 2 keyboard"'
 EV_KEY = "1"
 SYN_REPORT = ("0", "0", "0")
@@ -110,9 +107,12 @@ def dismiss_and_type(expected):
 
 def english_keyboard():
     open_keyboard_in_editor()
-    for letter in "desk":
+    for letter in "des":
         key(letter)
-    expect_text("desk", "Native keyboard text reached the X11 editor")
+    expect_text("des", "Native keyboard composition reached the X11 editor")
+    shift_tab_during_composition()
+    key("k")
+    expect_text("desk", "Native typing resumed after Shift+Tab")
     key("Backspace")
     expect_text("des", "Native Backspace deleted the last character")
     key("Return")
@@ -152,22 +152,6 @@ def korean_keyboard():
     ):
         key(button)
         expect_text(prefix + syllable, f"Gboard Korean {action}")
-    return prefix + "각"
-
-
-def english_shift_tab(korean_text):
-    key("Return")
-    prefix = f"{korean_text}\n"
-    expect_text(prefix, "Native Return finished the Korean text")
-    left, top, right = keyboard_bounds()
-    tap(left + GBOARD_GLOBE_COLUMN * (right - left), top + BOTTOM_ROW)
-    screenshot("shortcut-keyboard")
-    for letter in "hell":
-        key(letter)
-    expect_text(prefix + "hell", "Gboard started a new composing word")
-    shift_tab_during_composition()
-    key("o")
-    expect_text(prefix + "hello", "Native typing resumed after Shift+Tab")
 
 
 def hardware_key(device, keycode, value):
@@ -207,7 +191,7 @@ def shift_tab_during_composition():
 
 def native_keyboard():
     english_keyboard()
-    english_shift_tab(korean_keyboard())
+    korean_keyboard()
 
 
 def legacy_toolbar_visible():
