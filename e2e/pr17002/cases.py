@@ -6,6 +6,7 @@ import subprocess
 import sys
 
 from ime import (
+    BOTTOM_ROW,
     EDITOR,
     GBOARD,
     HEIGHT,
@@ -16,14 +17,15 @@ from ime import (
     command,
     expect_text,
     key,
+    keyboard_bounds,
     keyboard_is_visible,
+    long_press_space,
     open_keyboard,
     remote_keybar_is_visible,
     run_test,
     screen,
     screenshot,
     shell,
-    switch_gboard_language,
     tap,
     wait_for,
 )
@@ -39,6 +41,7 @@ GBOARD_PACKAGE = GBOARD.split("/")[0]
 GBOARD_SETTINGS = f"{GBOARD_PACKAGE}/com.google.android.apps.inputmethod.latin.preference.SettingsActivity"
 EDITABLE_LABEL_CLASSES = {"android.widget.EditText", "android.widget.AutoCompleteTextView"}
 PIXEL_LAUNCHER = "com.google.android.apps.nexuslauncher"
+GBOARD_GLOBE_COLUMN = .30
 EMULATOR_KEYBOARD = r'(/dev/input/event\d+)\n\s+name:\s+"AT Translated Set 2 keyboard"'
 EV_KEY = "1"
 SYN_REPORT = ("0", "0", "0")
@@ -126,20 +129,18 @@ def english_keyboard():
     for letter in "works":
         key(letter)
     expect_text("des\na\ntomorrow works", "Native typing continued after the correction")
-    key("Return")
-    for letter in "hell":
-        key(letter)
-    expect_text("des\na\ntomorrow works\nhell", "Gboard started a new composing word")
-    shift_tab_during_composition()
-    key("o")
-    expect_text("des\na\ntomorrow works\nhello", "Native typing resumed after Shift+Tab")
 
 
 def korean_keyboard():
     key("Return")
-    prefix = "des\na\ntomorrow works\nhello\n"
+    prefix = "des\na\ntomorrow works\n"
     expect_text(prefix, "Native Return finished the English text")
-    switch_gboard_language()
+    long_press_space()
+    tap_gboard_label("두벌식")
+    wait_for("Gboard's keyboard picker did not close", lambda: not gboard_bounds("Change keyboard"))
+    if not keyboard_is_visible():
+        print("The Gboard picker dismissed the keyboard; reopening it for the Korean input case.", flush=True)
+        open_keyboard()
     screenshot("korean-keyboard")
     # On the 2-Bulsik layout, the QWERTY positions r and k are ㄱ and ㅏ.
     for button, syllable, action in (
@@ -151,6 +152,22 @@ def korean_keyboard():
     ):
         key(button)
         expect_text(prefix + syllable, f"Gboard Korean {action}")
+    return prefix + "각"
+
+
+def english_shift_tab(korean_text):
+    key("Return")
+    prefix = f"{korean_text}\n"
+    expect_text(prefix, "Native Return finished the Korean text")
+    left, top, right = keyboard_bounds()
+    tap(left + GBOARD_GLOBE_COLUMN * (right - left), top + BOTTOM_ROW)
+    screenshot("shortcut-keyboard")
+    for letter in "hell":
+        key(letter)
+    expect_text(prefix + "hell", "Gboard started a new composing word")
+    shift_tab_during_composition()
+    key("o")
+    expect_text(prefix + "hello", "Native typing resumed after Shift+Tab")
 
 
 def hardware_key(device, keycode, value):
@@ -190,7 +207,7 @@ def shift_tab_during_composition():
 
 def native_keyboard():
     english_keyboard()
-    korean_keyboard()
+    english_shift_tab(korean_keyboard())
 
 
 def legacy_toolbar_visible():

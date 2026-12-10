@@ -38,7 +38,7 @@ ACTION_COLUMN = .92
 BOTTOM_ROW = 376
 ACTION_ROWS = {"Backspace": 288, "Return": BOTTOM_ROW}
 SUGGESTION_ROW = 34
-GBOARD_GLOBE_COLUMN = .30
+SPACE_LONG_PRESS_MS = 650
 
 
 def command(*args, timeout=WAIT_SECONDS):
@@ -236,9 +236,11 @@ def choose_tomorrow():
     tap((left + right) / 2, top + SUGGESTION_ROW)
 
 
-def switch_gboard_language():
+def long_press_space():
     left, top, right = keyboard_bounds()
-    tap(left + GBOARD_GLOBE_COLUMN * (right - left), top + BOTTOM_ROW)
+    x = str((left + right) // 2)
+    y = str(top + BOTTOM_ROW)
+    shell("input", "swipe", x, y, x, y, str(SPACE_LONG_PRESS_MS))
 
 
 def expect_text(expected, case):
