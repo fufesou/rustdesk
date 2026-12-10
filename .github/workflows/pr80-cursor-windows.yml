@@ -65,8 +65,10 @@ jobs:
       - name: Build the x64 application with the pinned Windows engine
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
-          flutter precache --windows
-          $sdk = (Get-Item (Get-Command flutter).Source).Directory.Parent.FullName
+          $sdk = $env:FLUTTER_ROOT
+          $flutter = Join-Path $sdk 'bin/flutter.bat'
+          $env:Path = "$(Join-Path $sdk 'bin');$env:Path"
+          & $flutter precache --windows
           $archive = Join-Path $env:RUNNER_TEMP 'windows-x64-release.zip'
           $engine = Join-Path $env:RUNNER_TEMP 'pr80-engine'
           Invoke-WebRequest -Uri https://github.com/rustdesk/engine/releases/download/main/windows-x64-release.zip -OutFile $archive
@@ -77,7 +79,7 @@ jobs:
           Copy-Item -Recurse -Force "$engine/*" "$sdk/bin/cache/artifacts/engine/windows-x64-release/"
           git -C $sdk apply "$env:GITHUB_WORKSPACE/.github/patches/flutter_3.24.4_dropdown_menu_enableFilter.diff"
           Push-Location flutter
-          flutter pub get --enforce-lockfile
+          & $flutter pub get --enforce-lockfile
           Pop-Location
           python .\build.py --portable --flutter --skip-portable-pack --hwcodec --vram
       - name: Check loaded client binaries for cursor DPI imports
