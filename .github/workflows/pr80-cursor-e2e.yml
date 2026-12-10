@@ -148,8 +148,9 @@ jobs:
           persist-credentials: false
           sparse-checkout: e2e/pr80
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        name: Check out the candidate with the test branch regressions
         with:
-          ref: 00885e9627c31c3210dea2b962e6b70ff9d9bcf3
+          ref: ${{ github.sha }}
           path: app
           persist-credentials: false
           submodules: recursive
@@ -158,10 +159,13 @@ jobs:
         with:
           toolchain: '1.75'
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
-        if: matrix.check == 'flutter'
         with:
           name: peer-pr
           path: ${{ runner.temp }}/peer-pr
+      - name: Verify and install the candidate bridge
+        run: |
+          PYTHONPATH=e2e/pr80 python3 -c 'import os; from pathlib import Path; from inputs import peer_input; peer_input(Path(os.environ["RUNNER_TEMP"]), "pr")'
+          cp -a "$RUNNER_TEMP/peer-pr/bridge/." app/
       - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
         if: matrix.check == 'flutter'
         with:
@@ -172,12 +176,9 @@ jobs:
         run: |
           bash e2e/pr80/linux-build.sh deps
           bash e2e/pr80/linux-build.sh rust-tests
-      - name: Check the bridge and run Flutter tests
+      - name: Run Flutter tests
         if: matrix.check == 'flutter'
-        run: |
-          PYTHONPATH=e2e/pr80 python3 -c 'import os; from pathlib import Path; from inputs import peer_input; peer_input(Path(os.environ["RUNNER_TEMP"]), "pr")'
-          cp -a "$RUNNER_TEMP/peer-pr/bridge/." app/
-          bash e2e/pr80/linux-build.sh flutter-tests
+        run: bash e2e/pr80/linux-build.sh flutter-tests
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         if: always() && matrix.check == 'rust'
         with:

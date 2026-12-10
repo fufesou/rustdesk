@@ -42,7 +42,8 @@ build_package() {
   local packages=(rustdesk-*.deb)
   [[ ${#packages[@]} == 1 && -s ${packages[0]} ]]
   dpkg-deb --fsys-tarfile "${packages[0]}" | tar -tf - > "$RUNNER_TEMP/pr80-deb-files"
-  rg -x '\./usr/share/rustdesk/(rustdesk|lib/librustdesk.so)' "$RUNNER_TEMP/pr80-deb-files"
+  grep -Fx './usr/share/rustdesk/rustdesk' "$RUNNER_TEMP/pr80-deb-files"
+  grep -Fx './usr/share/rustdesk/lib/librustdesk.so' "$RUNNER_TEMP/pr80-deb-files"
   cp "${packages[0]}" "$PR80_PEER_DIR/"
 }
 
@@ -54,7 +55,7 @@ rust_cursor_tests() {
   executable=$(jq -er 'select(.reason == "compiler-artifact" and .profile.test and .executable) | .executable' "$build")
   [[ -x $executable ]]
   timeout 60s "$executable" --list cursor | tee "$RUNNER_TEMP/pr80-$package-cursor-tests.txt"
-  rg ': test$' "$RUNNER_TEMP/pr80-$package-cursor-tests.txt"
+  grep ': test$' "$RUNNER_TEMP/pr80-$package-cursor-tests.txt"
   timeout 60s "$executable" cursor --test-threads 1
 }
 
@@ -64,7 +65,7 @@ case "$1" in
   rust-tests)
     cd app
     configure_codecs
-    rust_cursor_tests rustdesk linux-pkg-config,drm,drm-wake
+    rust_cursor_tests rustdesk flutter,linux-pkg-config,drm,drm-wake
     rust_cursor_tests scrap linux-pkg-config,drm
     ;;
   flutter-tests)
