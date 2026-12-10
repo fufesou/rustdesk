@@ -106,7 +106,7 @@ jobs:
           PR80_PACKAGES: ${{ runner.temp }}/pr80-packages
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq xvfb xdotool openbox xsettingsd dbus-x11 x11-utils x11-xserver-utils \
+          sudo apt-get install -y -qq xvfb xdotool wmctrl openbox xsettingsd dbus-x11 x11-utils x11-xserver-utils \
             libxcursor1 libxfixes3 libayatana-appindicator3-1 libegl1 libgl1-mesa-dri ffmpeg \
             protobuf-compiler python3-protobuf python3-pil python3-zstandard
           shopt -s nullglob

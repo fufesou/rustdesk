@@ -20,7 +20,7 @@ OVERLAY_SMALL = (330, 490)
 OVERLAY_OVERFLOW = (770, 570)
 OVERLAY_FULL = (1150, 780)
 DRAG_WINDOW = (655, 650)
-DRAG_ORIGINS = ((10, 55), (750, 55))
+DRAG_ORIGINS = ((10, 55), (1130, 55))
 OVERLAY_TOLERANCE = 5
 OVERLAY_COLOR_ERROR = 70
 MAPPING_TOLERANCE = 4
@@ -108,9 +108,9 @@ class GuiRun:
         second = connect(self.viewer, self.binaries[self.case.controller], self.password, address=SECOND_ADDRESS)
         for window, origin in zip((first, second), DRAG_ORIGINS):
             self.viewer.fit_window(window, DRAG_WINDOW, origin)
+        wait_for("The controller windows remained overlapped after moving them",
+                 lambda: self.viewer.window_bounds(first)[2] < self.viewer.window_bounds(second)[0])
         left, right = scene(self.viewer, first), scene(self.viewer, second)
-        if left.box[2] >= right.box[0]:
-            raise Blocked("The two controller windows could not be separated on the virtual desktop")
         start, end = [marker[0] for marker in MARKERS]
         before = len(self.host.input_events())
         self.viewer.xdo("windowactivate", "--sync", first, "mousemove", *left.screen_point(start), "mousedown", 1)

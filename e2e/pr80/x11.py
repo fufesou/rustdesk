@@ -6,7 +6,7 @@ from dataclasses import dataclass
 import hashlib
 import struct
 
-from PIL import Image, ImageGrab
+from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageGrab
 
 
 class FixesImage(c.Structure):
@@ -161,8 +161,23 @@ def frame(display, box=None):
 
 
 def color_bounds(image, rgb, tolerance):
+    return color_mask(image, rgb, tolerance).getbbox()
+
+
+def color_mask(image, rgb, tolerance):
     bands = [band.point(lambda value: 255 if abs(value - target) <= tolerance else 0)
              for band, target in zip(image.split(), rgb)]
-    from PIL import ImageChops
-    mask = ImageChops.multiply(ImageChops.multiply(bands[0], bands[1]), bands[2])
-    return mask.getbbox()
+    return ImageChops.multiply(ImageChops.multiply(bands[0], bands[1]), bands[2])
+
+
+def color_regions(image, rgb, tolerance):
+    # Remove anti-aliased text and single-pixel noise before locating solid video marks.
+    remaining = color_mask(image, rgb, tolerance).filter(ImageFilter.MinFilter(3))
+    while bounds := remaining.getbbox():
+        left, top, right, _ = bounds
+        row = remaining.crop((left, top, right, top + 1)).tobytes()
+        x = left + row.index(255)
+        ImageDraw.floodfill(remaining, (x, top), 128)
+        box = remaining.point(lambda value: 255 if value == 128 else 0).getbbox()
+        yield box
+        remaining = remaining.point(lambda value: 255 if value == 255 else 0)
