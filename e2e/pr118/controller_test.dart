@@ -117,11 +117,12 @@ void main() {
         expect(await session.direct.future, isTrue);
         final peer = gFFI.ffiModel.pi;
         expect(peer.platform, 'Linux');
-        expect(peer.isWayland, isFalse);
+        expect(peer.isWayland, setting('BACKEND') == 'installed-wayland');
         expect(peer.platformAdditions[highResolution] ?? false,
             setting('MODE') == 'high-resolution');
         expect(peer.platformAdditions[smooth] ?? false, isFalse);
-        print('Peer ${peer.version}: ${setting('MODE')}, direct X11');
+        print(
+            'Peer ${peer.version}: ${setting('MODE')}, direct ${setting('BACKEND')}');
         final target = ScrollTarget(listener, File(setting('TARGET')));
         await target.checkDirections();
         if (Platform.environment['PR118_CHECKS'] == 'regressions') {

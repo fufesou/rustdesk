@@ -65,8 +65,8 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
-  linux-x11:
-    name: X11 ${{ matrix.backend }} / ${{ matrix.controller }} → ${{ matrix.host }}
+  linux-scroll:
+    name: Linux ${{ matrix.backend }} / ${{ matrix.controller }} → ${{ matrix.host }}
     if: github.repository == 'fufesou/rustdesk'
     runs-on: ubuntu-24.04
     timeout-minutes: 130
@@ -81,6 +81,7 @@ jobs:
           - { backend: installed, controller: MASTER, host: PR, mode: high-resolution, checks: compatibility }
           - { backend: installed, controller: PR, host: RELEASE, mode: legacy, checks: compatibility }
           - { backend: installed, controller: RELEASE, host: PR, mode: high-resolution, checks: compatibility }
+          - { backend: installed-wayland, controller: PR, host: PR, mode: high-resolution, checks: kernel }
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
         with:
