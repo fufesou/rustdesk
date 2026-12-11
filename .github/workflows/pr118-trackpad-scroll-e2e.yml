@@ -18,15 +18,6 @@ defaults:
 
 env:
   FLUTTER_SUPPRESS_ANALYTICS: 'true'
-  PR118_PR_SHA: bee2c264ff7116003effb058d5e826885c54e32e
-  PR118_PR_REF: fix/trackpad-speed-macOS-linux-261210
-  PR118_PR_RUN: '48580281063'
-  PR118_MASTER_SHA: 689a3d0e9d2298ba9640ad24c74bcb642ee941fe
-  PR118_MASTER_REF: master
-  PR118_MASTER_RUN: '48580280848'
-  PR118_RELEASE_SHA: 244a2dc3e66453747902824b618f5a73dfd17d80
-  PR118_RELEASE_REF: e2e/pr118-build-1.5.4
-  PR118_RELEASE_RUN: '48580281343'
 
 jobs:
   inputs:
@@ -87,15 +78,24 @@ jobs:
         with:
           persist-credentials: false
           sparse-checkout: e2e/pr118
+      - name: Read both source pins
+        id: peers
+        env:
+          CONTROLLER_ROLE: ${{ matrix.controller }}
+          HOST_ROLE: ${{ matrix.host }}
+        run: |
+          controller=$(python3 e2e/pr118/inputs.py sha "${CONTROLLER_ROLE,,}")
+          host=$(python3 e2e/pr118/inputs.py sha "${HOST_ROLE,,}")
+          printf 'controller=%s\nhost=%s\n' "$controller" "$host" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
         with:
-          ref: ${{ env[format('PR118_{0}_SHA', matrix.controller)] }}
+          ref: ${{ steps.peers.outputs.controller }}
           path: app
           persist-credentials: false
       - name: Record sources and runner
         env:
-          CONTROLLER_SHA: ${{ env[format('PR118_{0}_SHA', matrix.controller)] }}
-          HOST_SHA: ${{ env[format('PR118_{0}_SHA', matrix.host)] }}
+          CONTROLLER_SHA: ${{ steps.peers.outputs.controller }}
+          HOST_SHA: ${{ steps.peers.outputs.host }}
         run: |
           test "$(git -C app rev-parse HEAD)" = "$CONTROLLER_SHA"
           PR118_EVIDENCE="$RUNNER_TEMP/pr118-evidence"
@@ -163,14 +163,20 @@ jobs:
         with:
           persist-credentials: false
           sparse-checkout: e2e/pr118
+      - name: Read the PR source pin
+        id: peer
+        run: |
+          sha=$(python3 e2e/pr118/inputs.py sha pr)
+          printf 'sha=%s\n' "$sha" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
         with:
-          ref: ${{ env.PR118_PR_SHA }}
+          ref: ${{ steps.peer.outputs.sha }}
           path: app
           persist-credentials: false
       - name: Fetch the bridge for this source and Flutter SDK
         env:
           GH_TOKEN: ${{ github.token }}
+          PR118_PR_SHA: ${{ steps.peer.outputs.sha }}
         run: |
           test "$(git -C app rev-parse HEAD)" = "$PR118_PR_SHA"
           export PR118_EVIDENCE="$RUNNER_TEMP/pr118-evidence"

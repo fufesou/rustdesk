@@ -9,6 +9,7 @@ import sys
 import time
 
 REPO = os.environ.get("GITHUB_REPOSITORY", "fufesou/rustdesk")
+BUILDS = json.loads(Path(__file__).with_name("builds.json").read_text())
 BUILD_WAIT_SECONDS = 90 * 60
 POLL_SECONDS = 30
 COMMAND_TIMEOUT = 60
@@ -45,12 +46,10 @@ def matching_build(run_id, ref, sha, artifact):
 
 
 def download(role, kind, dest):
-    prefix = f"PR118_{role.upper()}"
-    ref = os.environ[f"{prefix}_REF"]
-    sha = os.environ[f"{prefix}_SHA"]
-    version = "1.5.4" if role == "release" else "1.5.5"
+    source = BUILDS[role]
+    ref, sha, version = source["ref"], source["sha"], source["version"]
     artifact = f"rustdesk-{version}-x86_64.deb" if kind == "deb" else ARTIFACTS[kind]
-    run = matching_build(os.environ[f"{prefix}_RUN"], ref, sha, artifact)
+    run = matching_build(source["run"], ref, sha, artifact)
     subprocess.run(
         ["gh", "run", "download", str(run["id"]), "-R", REPO, "-n", artifact, "-D", dest],
         check=True,
@@ -67,4 +66,7 @@ def download(role, kind, dest):
 
 
 if __name__ == "__main__":
-    download(*sys.argv[1:])
+    if sys.argv[1] == "sha":
+        print(BUILDS[sys.argv[2]]["sha"])
+    else:
+        download(*sys.argv[1:])
