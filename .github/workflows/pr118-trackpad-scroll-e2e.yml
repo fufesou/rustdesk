@@ -198,7 +198,20 @@ jobs:
           printf 'source=%s\nrunner=%s %s %s\n' "$PR118_PR_SHA" "$ImageOS" "$ImageVersion" "$RUNNER_ARCH" \
             | tee "$PR118_EVIDENCE/environment.txt" >> "$GITHUB_STEP_SUMMARY"
           python3 e2e/pr118/inputs.py pr "${{ matrix.bridge }}" app
+      - name: Set up the pinned Flutter SDK on Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          SDK_VERSION: ${{ matrix.flutter }}
+        run: |
+          $archive = "flutter_windows_${env:SDK_VERSION}-stable.zip"
+          $download = Join-Path $env:RUNNER_TEMP $archive
+          Invoke-WebRequest -Uri "https://storage.googleapis.com/flutter_infra_release/releases/stable/windows/$archive" -OutFile $download
+          & "$env:SystemRoot\System32\tar.exe" -xf $download -C $env:RUNNER_TEMP
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Join-Path $env:RUNNER_TEMP 'flutter\bin' | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
       - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
+        if: runner.os != 'Windows'
         with:
           flutter-version: ${{ matrix.flutter }}
           channel: stable
