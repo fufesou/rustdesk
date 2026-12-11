@@ -1,4 +1,4 @@
-"""Click the visible Share button using only the disposable VM's virtual tablet."""
+"""Approve the visible screen-sharing request with the disposable VM's keyboard."""
 
 import csv
 import json
@@ -8,7 +8,7 @@ import time
 
 
 CONSENT_TIMEOUT = 20
-MAX_ABSOLUTE_POSITION = 0x7FFF
+DIALOG_CLOSE_TIMEOUT = 8
 PORTAL_LABEL_WORDS = {"allow", "cancel", "choose", "desktop", "remote", "screen", "share"}
 
 
@@ -39,26 +39,26 @@ def read_words(image):
     return words
 
 
-def share_button(words):
+def share_is_visible(words):
     for left in (position for text, position in words if text == "cancel"):
         for right in (position for text, position in words if text == "share"):
             if left[0] < right[0] and abs(left[1] - right[1]) <= max(left[2], right[2]):
-                return right[:2]
-    return None
+                return True
+    return False
 
 
-def click(stream, image, point):
-    with image.open("rb") as content:
-        if content.readline().strip() != b"P6":
-            raise RuntimeError("QEMU did not produce a PPM screenshot")
-        dimensions = [int(value) - 1 for value in content.readline().split()]
-    move = [
-        {"type": "abs", "data": {"axis": axis, "value": value * MAX_ABSOLUTE_POSITION // size}}
-        for axis, value, size in zip("xy", point, dimensions, strict=True)
-    ]
-    qmp(stream, "input-send-event", events=move)
-    for down in (True, False):
-        qmp(stream, "input-send-event", events=[{"type": "btn", "data": {"button": "left", "down": down}}])
+def confirm_dialog(stream, image):
+    # GNOME's portal labels the Share button with the Alt+S mnemonic.
+    keys = [{"type": "qcode", "data": name} for name in ("alt", "s")]
+    qmp(stream, "send-key", keys=keys)
+    deadline = time.monotonic() + DIALOG_CLOSE_TIMEOUT
+    while time.monotonic() < deadline:
+        time.sleep(0.3)
+        qmp(stream, "screendump", filename=str(image))
+        if not share_is_visible(read_words(image)):
+            print("The guest's screen-sharing dialog closed after pressing Share", flush=True)
+            return
+    raise RuntimeError("The guest's screen-sharing dialog stayed open after pressing Share")
 
 
 def approve_screen_share(monitor):
@@ -76,9 +76,8 @@ def approve_screen_share(monitor):
                 qmp(stream, "screendump", filename=str(image))
                 words = read_words(image)
                 visible_labels.update(text for text, _ in words)
-                if point := share_button(words):
-                    click(stream, image, point)
-                    print("Clicked Share in the guest's screen-sharing dialog", flush=True)
+                if share_is_visible(words):
+                    confirm_dialog(stream, image)
                     return
                 time.sleep(0.3)
     labels = ", ".join(sorted(visible_labels)) or "none"

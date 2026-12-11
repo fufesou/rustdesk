@@ -11,7 +11,7 @@ mkdir -m 700 "$state/scripts"
 cp "$fixture/"{boot_guest.sh,guest_desktop.sh,wheel_probe.py} "$state/scripts/"
 cp "$scripts/wayland_target.py" "$state/scripts/portable.py"
 # Use the fixture's private QEMU console for the local user's screen-sharing selection.
-sed -i 's|-vga virtio|-vga virtio -device virtio-tablet-pci -qmp "unix:$state/consent-monitor,server=on,wait=off"|' \
+sed -i 's|-vga virtio|-vga virtio -qmp "unix:$state/consent-monitor,server=on,wait=off"|' \
     "$state/scripts/boot_guest.sh"
 
 guest() {
