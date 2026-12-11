@@ -5,6 +5,7 @@ state=$(mktemp -d "$RUNNER_TEMP/pr119-wayland.XXXXXXXX")
 out="$RUNNER_TEMP/pr119-wayland-evidence"
 package=$1
 fixture=$2
+capture=$RD_WAYLAND_CAPTURE
 scripts=$(cd -- "$(dirname -- "$0")" && pwd)
 guest_share="$state/guest/share"
 mkdir -m 700 "$state/scripts"
@@ -16,6 +17,18 @@ sed -i 's|-vga virtio|-vga virtio -qmp "unix:$state/consent-monitor,server=on,wa
 # The Noble guest's portal crashed after Start for both application builds.
 sed -i 's/^image=noble-/image=resolute-/; s|cloud-images.ubuntu.com/noble/current|cloud-images.ubuntu.com/resolute/current|' \
     "$state/scripts/boot_guest.sh"
+
+enable_drm_capture() {
+    local setup="$state/scripts/guest_desktop.sh"
+    sed -i "/^direct-server = /a allow-drm-capture = 'Y'" "$setup"
+    sed -i '/sudo modprobe uinput/a\    sudo install -d -m 700 /root/.config/rustdesk\n    sudo install -m 600 "$config/RustDesk2.toml" /root/.config/rustdesk/RustDesk2.toml' "$setup"
+}
+
+case "$capture" in
+    drm) enable_drm_capture ;;
+    portal) ;;
+    *) printf 'Unknown Wayland capture backend: %s\n' "$capture" >&2; exit 1 ;;
+esac
 
 guest() {
     ssh -i "$state/guest/key" -p 2222 -o BatchMode=yes -o ConnectTimeout=3 \
@@ -134,7 +147,7 @@ if ! verify_devices 2>&1 | tee "$out/input.txt"; then
 fi
 
 printf 'Phase: preparing Wayland capture before waiting for the desktop listener\n'
-if ! guest 'export XDG_RUNTIME_DIR="/run/user/$(id -u)"
+if [[ "$capture" == portal ]] && ! guest 'export XDG_RUNTIME_DIR="/run/user/$(id -u)"
     gst-inspect-1.0 pipewiresrc >/dev/null &&
         systemctl --user start pipewire.service wireplumber.service &&
         systemctl --user start xdg-desktop-portal-gnome.service xdg-desktop-portal.service &&
@@ -150,8 +163,8 @@ fi
 printf 'Phase: delivering authenticated remote input\n'
 wait_for_desktop_server | tee "$out/session.txt"
 desktop_processes | tee "$out/processes-before-login.txt"
-observe_portal_calls
-if ! timeout 225s python3 "$scripts/wayland_controller.py" "$guest_share" "$state/guest/consent-monitor" 2>&1 |
+if [[ "$capture" == portal ]]; then observe_portal_calls; fi
+if ! timeout 225s python3 "$scripts/wayland_controller.py" "$guest_share" "$state/guest/consent-monitor" "$capture" 2>&1 |
     tee "$out/remote-input.txt"; then
     printf 'FAIL: authenticated remote input was not delivered\n'
     status=1

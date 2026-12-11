@@ -12,15 +12,17 @@ permissions:
 jobs:
   wayland:
     if: github.repository == 'fufesou/rustdesk'
-    name: Installed Wayland / ${{ matrix.variant }}
+    name: Installed Wayland / ${{ matrix.variant }} / ${{ matrix.capture }}
     runs-on: ubuntu-24.04
     timeout-minutes: 50
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { variant: pr, source: c6f3654278479ab663d9128764276b042f4ed276, run: '48687588749', artifact: '16476876176' }
-          - { variant: baseline, source: 16509d16a2f7c971c04293d6b27d62432e744387, run: '48496950728', artifact: '16379747413' }
+          - { variant: pr, capture: portal, source: c6f3654278479ab663d9128764276b042f4ed276, run: '48687588749', artifact: '16476876176' }
+          - { variant: baseline, capture: portal, source: 16509d16a2f7c971c04293d6b27d62432e744387, run: '48496950728', artifact: '16379747413' }
+          - { variant: pr, capture: drm, source: c6f3654278479ab663d9128764276b042f4ed276, run: '48687588749', artifact: '16476876176' }
+          - { variant: baseline, capture: drm, source: 16509d16a2f7c971c04293d6b27d62432e744387, run: '48496950728', artifact: '16379747413' }
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
         with:
@@ -65,6 +67,8 @@ jobs:
             "$SOURCE" "$GITHUB_SHA" "$ImageOS" "$ImageVersion" "$RUNNER_ARCH" "$PRODUCER" "$ARTIFACT" > "$out/provenance.txt"
           sha256sum "$RUNNER_TEMP/rd-wayland.deb" >> "$out/provenance.txt"
       - name: Exercise root uinput from a genuine controller session
+        env:
+          RD_WAYLAND_CAPTURE: ${{ matrix.capture }}
         run: |
           test -c /dev/kvm
           sudo apt-get update -qq
@@ -80,6 +84,6 @@ jobs:
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         if: always()
         with:
-          name: installed-wayland-${{ matrix.variant }}
+          name: installed-wayland-${{ matrix.variant }}-${{ matrix.capture }}
           path: ${{ runner.temp }}/pr119-wayland-evidence
           retention-days: 7

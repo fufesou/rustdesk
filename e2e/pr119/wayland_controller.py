@@ -23,7 +23,9 @@ class WaylandSession(Session):
         message = super().receive(deadline)
         if message.misc.HasField("close_reason"):
             raise RuntimeError("The host sent an explicit close before login completed")
-        if self.monitor and message.HasField("message_box") and message.message_box.title == "Wayland":
+        if message.HasField("message_box") and message.message_box.title == "Wayland":
+            if self.monitor is None:
+                raise RuntimeError("The host requested an unexpected Wayland screen-sharing prompt")
             print("The host requested selection of the shared Wayland screen", flush=True)
             approve_screen_share(self.monitor)
             self.monitor = None
@@ -81,11 +83,12 @@ def verify_input(session, display, guest):
 
 def main():
     guest = Path(sys.argv[1])
+    monitor = Path(sys.argv[2]) if sys.argv[3] == "portal" else None
     os.environ["RD_E2E_PASSWORD"] = (guest / "password").read_text().strip()
     # Allow the installed host's three-minute portal wait to report its result.
     controller.TIMEOUT = 200
     with socket.create_connection((HOST, PORT), timeout=15) as sock:
-        session = WaylandSession(sock, Path(sys.argv[2]))
+        session = WaylandSession(sock, monitor)
         display = session.login()
         print("PASS: the loopback controller authenticated to the guest", flush=True)
         verify_input(session, display, guest)
