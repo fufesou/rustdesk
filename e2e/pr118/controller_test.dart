@@ -173,7 +173,7 @@ Future<void> checkPortalGesture(
   }
 }
 
-Future<void> checkKdeSteps(ScrollTarget target) async {
+Future<void> checkPortalSteps(ScrollTarget target, String backend) async {
   final events = File('${setting('PORTAL_DIR')}/portal-axis.jsonl');
   for (final (axis, delta) in [
     (0, const Offset(0, detentGesturePoints)),
@@ -183,7 +183,7 @@ Future<void> checkKdeSteps(ScrollTarget target) async {
       final before = events.readAsLinesSync().length;
       await target.gesture(delta * direction.toDouble());
       final steps = events.readAsLinesSync().skip(before).map(jsonDecode);
-      final label = 'KDE portal axis $axis for gesture direction $direction';
+      final label = '$backend axis $axis for gesture direction $direction';
       expect(steps, isNotEmpty, reason: label);
       expect(steps.every((event) {
         final count = event['steps'];
@@ -194,6 +194,15 @@ Future<void> checkKdeSteps(ScrollTarget target) async {
       print('$label: ${steps.length} discrete updates');
     }
   }
+}
+
+Future<void> checkTarget(ScrollTarget target, String backend) async {
+  if (portalBackends.contains(backend) && setting('MODE') == 'legacy') {
+    await checkPortalSteps(target, backend);
+    if (backend == 'kde-portal') return;
+    await target.checkDiscreteFlick(Directory(setting('PORTAL_DIR')));
+  }
+  await target.checkDirections();
 }
 
 void main() {
@@ -230,13 +239,7 @@ void main() {
         if (setting('CHECKS') == 'regressions') {
           await target.checkRelease(Directory(setting('GUEST_DIR')));
         }
-        if (backend == 'kde-portal') {
-          await checkKdeSteps(target);
-        } else if (backend == 'gnome-portal' && native == null) {
-          await target.checkDiscretePortal(Directory(setting('PORTAL_DIR')));
-        } else {
-          await target.checkDirections();
-        }
+        await checkTarget(target, backend);
         if (setting('CHECKS') == 'regressions') {
           await target.checkControls(gFFI);
           await target.checkCapabilityWithdrawal(
