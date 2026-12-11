@@ -29,7 +29,8 @@ TRANSPARENT, BLACK, WHITE = (0, 0, 0, 0), (0, 0, 0, 255), (255, 255, 255, 255)
 MARKER_COLOR = (29, 216, 229)
 MARKER_SEARCH_RADIUS = 32
 MARKER_COLOR_TOLERANCE = 24
-LANDING_TOLERANCE = 2
+VIDEO_MARKER_TOLERANCE = 2
+WINDOWS_POINTER_TOLERANCE = 1
 IVF_HEADER_SIZE = 32
 LEFT_BUTTON = 1 << 3
 MOVE, PRESS, RELEASE = (0, LEFT_BUTTON | 1, LEFT_BUTTON | 2)
@@ -108,7 +109,7 @@ def frame_target(channel, peer, fixture_target):
     image = decode_frame(key_frame(message, index), (display.width, display.height))
     expected = (fixture_target[0] - display.x, fixture_target[1] - display.y)
     measured = locate_marker(image, expected)
-    if any(abs(actual - wanted) > LANDING_TOLERANCE for actual, wanted in zip(measured, expected)):
+    if any(abs(actual - wanted) > VIDEO_MARKER_TOLERANCE for actual, wanted in zip(measured, expected)):
         raise AssertionError(f"Video marker {measured} differs from the Win32 fixture position {expected}")
     return (measured[0] + display.x, measured[1] + display.y), display
 
@@ -156,6 +157,20 @@ def recorded_clicks(path):
     return clicks if clicks and clicks[-1]["event"] == "release" else None
 
 
+def click_offset(clicks, target):
+    if [event["event"] for event in clicks] != ["press", "release"]:
+        raise AssertionError(f"Expected one Windows press and release: {clicks}")
+    landed = {(event["x"], event["y"]) for event in clicks}
+    if len(landed) != 1:
+        raise AssertionError(f"The Windows pointer moved during the click: {clicks}")
+    point, = landed
+    offset = tuple(actual - expected for actual, expected in zip(point, target))
+    # Windows SendInput rounds normalized absolute pointer coordinates to screen pixels.
+    if any(abs(delta) > WINDOWS_POINTER_TOLERANCE for delta in offset):
+        raise AssertionError(f"The Windows click missed the video target {target}: {point}")
+    return offset
+
+
 def observe_session(channel, fixture, *, password, directory):
     peer = login(channel, password, codec=proto.SupportedDecoding.VP8)
     print("Authenticated on the Windows direct session", flush=True)
@@ -169,12 +184,12 @@ def observe_session(channel, fixture, *, password, directory):
         channel.send(mouse_event=proto.MouseEvent(mask=event, x=target[0], y=target[1]))
     clicks = wait_for(fixture, "The Win32 fixture did not receive the remote click",
                       lambda: recorded_clicks(directory / "clicks.txt"))
-    expected_clicks = [{"event": event, "x": target[0], "y": target[1]} for event in ("press", "release")]
-    if clicks != expected_clicks:
-        raise AssertionError(f"The Windows click did not land on the video target: {clicks}")
+    offset = click_offset(clicks, target)
+    print(f"Win32 received the press and release with a pixel offset of {offset}", flush=True)
     channel.send(misc=proto.Misc(close_reason="XOR click verified"))
     return {"endpoint_type": "windows-to-loopback-protocol", "display": [display.width, display.height],
-            "video_target": target, "win32_target": expected, "cursor": cursor, "input": clicks}
+            "video_target": target, "win32_target": expected, "cursor": cursor, "input": clicks,
+            "click_offset": offset}
 
 
 def run(bundle, fixture_path, report):
