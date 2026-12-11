@@ -83,6 +83,7 @@ jobs:
           - { backend: gnome-portal, controller: PR, host: PR, mode: legacy, checks: portal }
           - { backend: gnome-portal, controller: PR, host: PR, mode: smooth, checks: portal, runner: ubuntu-26.04 }
           - { backend: kde-portal, controller: PR, host: PR, mode: legacy, checks: portal }
+          - { backend: cosmic-portal, controller: PR, host: PR, mode: legacy, checks: portal }
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
         with:

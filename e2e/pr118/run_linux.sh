@@ -114,14 +114,17 @@ publish_logs() {
                 | tee "$PR118_EVIDENCE/$(basename "$log")"
         fi
     done
-    if [[ -f "$test_dir/host/portal-axis.jsonl" ]]; then
-        cp "$test_dir/host/portal-axis.jsonl" "$PR118_EVIDENCE/"
+    if [[ -n "${PR118_PORTAL_DIR:-}" && -f "$PR118_PORTAL_DIR/portal-axis.jsonl" ]]; then
+        cp "$PR118_PORTAL_DIR/portal-axis.jsonl" "$PR118_EVIDENCE/"
     fi
 }
 
 finish() {
     if [[ -n "${PR118_PORTAL_PROXY_PID:-}" ]]; then
         kill "$PR118_PORTAL_PROXY_PID" 2>/dev/null || true
+    fi
+    if [[ -n "${consent_pid:-}" ]]; then
+        kill "$consent_pid" 2>/dev/null || true
     fi
     if [[ -n "${host_home:-}" ]] && id pr118host >/dev/null 2>&1; then
         sudo pkill -u pr118host || true
@@ -143,11 +146,18 @@ install_runtime
 prepare_controller
 case "$PR118_BACKEND" in
     portable|gnome-portal|kde-portal) start_portable ;;
-    installed|installed-wayland) start_installed ;;
+    installed|installed-wayland|cosmic-portal) start_installed ;;
     *) echo "Unknown Linux backend: $PR118_BACKEND" >&2; exit 1 ;;
 esac
 if [[ "$PR118_BACKEND" == gnome-portal && "$PR118_MODE" == smooth ]]; then
     run_portal
+elif [[ "$PR118_BACKEND" == cosmic-portal ]]; then
+    export PR118_PORTAL_DIR="$PR118_GUEST_DIR"
+    python3 "$scripts/portal_probe.py" approve-cosmic "$test_dir/guest" \
+        > "$test_dir/consent.log" 2>&1 &
+    consent_pid=$!
+    run_controller
+    wait "$consent_pid"
 else
     run_controller
 fi

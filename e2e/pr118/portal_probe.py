@@ -1,7 +1,8 @@
-"""Click the real GNOME consent dialog and observe its scroll calls."""
+"""Approve native portal dialogs and observe their scroll calls."""
 
 import json
 from pathlib import Path
+import socket
 import subprocess
 import sys
 import time
@@ -10,6 +11,12 @@ REMOTE_DESKTOP = "org.freedesktop.portal.RemoteDesktop"
 PORTAL = "org.freedesktop.portal.Desktop"
 WAIT_SECONDS = 75
 POLL_SECONDS = 0.4
+QMP_TIMEOUT = 5
+QMP_COORDINATE_LIMIT = 0x7FFF
+COSMIC_RENDER_SECONDS = 2
+COSMIC_SELECT_SECONDS = 0.5
+# Monitor preview and Allow button on the fixture's single 3840 × 2160 output.
+COSMIC_CONSENT_POINTS = ((0.5, 0.563), (0.618, 0.757))
 
 
 def children(node):
@@ -102,12 +109,14 @@ def select_virtual_display(atspi, nodes):
 def observe(log):
     match = f"type='method_call',destination='{PORTAL}',interface='{REMOTE_DESKTOP}'"
     with subprocess.Popen(
-        ["busctl", "--user", "--json=short", f"--match={match}", "monitor"],
+        ["stdbuf", "-oL", "busctl", "--user", "--json=short", f"--match={match}", "monitor"],
         stdout=subprocess.PIPE, text=True,
     ) as monitor, log.open("w", buffering=1) as output:
         for line in monitor.stdout:
             message = json.loads(line)
-            if message["member"] == "NotifyPointerAxisDiscrete":
+            if message["member"] == "Start":
+                log.with_name("portal-started").touch()
+            elif message["member"] == "NotifyPointerAxisDiscrete":
                 _, _, axis, steps = message["payload"]["data"]
                 output.write(json.dumps({"axis": axis, "steps": steps}) + "\n")
             elif message["member"] == "NotifyPointerAxis":
@@ -117,6 +126,49 @@ def observe(log):
         raise RuntimeError(f"Portal monitor exited with status {monitor.wait()}")
 
 
+def qmp(channel, command, **arguments):
+    channel.write(json.dumps({"execute": command, "arguments": arguments}).encode() + b"\n")
+    while True:
+        reply = json.loads(channel.readline())
+        if "error" in reply:
+            raise RuntimeError(reply["error"])
+        if "return" in reply:
+            return
+
+
+def click_guest(channel, point):
+    motion = [
+        {"type": "abs", "data": {"axis": axis, "value": round(value * QMP_COORDINATE_LIMIT)}}
+        for axis, value in zip(("x", "y"), point)
+    ]
+    press = {"type": "btn", "data": {"button": "left", "down": True}}
+    release = {"type": "btn", "data": {"button": "left", "down": False}}
+    qmp(channel, "input-send-event", events=[*motion, press])
+    qmp(channel, "input-send-event", events=[release])
+
+
+def approve_cosmic(guest):
+    started = guest / "share" / "portal-started"
+    deadline = time.monotonic() + WAIT_SECONDS
+    while not started.exists():
+        if time.monotonic() >= deadline:
+            raise TimeoutError("COSMIC did not receive a Remote Desktop Start request")
+        time.sleep(POLL_SECONDS)
+    time.sleep(COSMIC_RENDER_SECONDS)
+    with socket.socket(socket.AF_UNIX) as connection:
+        connection.settimeout(QMP_TIMEOUT)
+        connection.connect(str(guest / "monitor.sock"))
+        with connection.makefile("rwb", buffering=0) as channel:
+            greeting = json.loads(channel.readline())
+            if "QMP" not in greeting:
+                raise RuntimeError("The guest monitor did not send a QMP greeting")
+            qmp(channel, "qmp_capabilities")
+            click_guest(channel, COSMIC_CONSENT_POINTS[0])
+            time.sleep(COSMIC_SELECT_SECONDS)
+            click_guest(channel, COSMIC_CONSENT_POINTS[1])
+    print("Selected the virtual monitor and clicked Allow in the COSMIC guest", flush=True)
+
+
 if __name__ == "__main__":
     operation, path = sys.argv[1:]
-    {"approve": approve, "observe": observe}[operation](Path(path))
+    {"approve": approve, "approve-cosmic": approve_cosmic, "observe": observe}[operation](Path(path))
