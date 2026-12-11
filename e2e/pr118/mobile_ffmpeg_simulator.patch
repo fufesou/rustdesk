@@ -1,0 +1,28 @@
+--- a/res/vcpkg/ffmpeg/portfile.cmake
++++ b/res/vcpkg/ffmpeg/portfile.cmake
+@@ -178,14 +178,23 @@
+ --enable-hwaccel=h264_videotoolbox,hevc_videotoolbox \
+ ")
+ elseif(VCPKG_TARGET_IS_IOS)
++    if(TARGET_TRIPLET STREQUAL "arm64-ios-simulator")
++        execute_process(COMMAND xcrun --sdk iphonesimulator --show-sdk-path
++            OUTPUT_VARIABLE simulator_sdk OUTPUT_STRIP_TRAILING_WHITESPACE
++            COMMAND_ERROR_IS_FATAL ANY)
++        set(ios_flags "--target=arm64-apple-ios15.0-simulator --sysroot=${simulator_sdk}")
++        string(APPEND OPTIONS " --enable-cross-compile --extra-asflags=\"${ios_flags}\"")
++    else()
++        set(ios_flags "-arch arm64 -mios-version-min=8.0 -fembed-bitcode")
++    endif()
+     string(APPEND OPTIONS "\
+ --arch=arm64 \
+ --disable-autodetect \
+ --disable-hwaccels \
+ --disable-encoders \
+ --disable-videotoolbox \
+---extra-cflags=\"-arch arm64 -mios-version-min=8.0 -fembed-bitcode\" \
+---extra-ldflags=\"-arch arm64 -mios-version-min=8.0 -fembed-bitcode\" \
++--extra-cflags=\"${ios_flags}\" \
++--extra-ldflags=\"${ios_flags}\" \
+ ")
+ elseif(VCPKG_CMAKE_SYSTEM_NAME STREQUAL "Android")
+     string(APPEND OPTIONS "\
