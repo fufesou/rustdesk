@@ -57,14 +57,27 @@ rust_cursor_tests() {
   timeout 60s "$executable" --list cursor | tee "$RUNNER_TEMP/pr80-$package-cursor-tests.txt"
   grep ': test$' "$RUNNER_TEMP/pr80-$package-cursor-tests.txt"
   timeout 60s "$executable" cursor --test-threads 1
+  if [[ $package == rustdesk ]]; then
+    local sandbox
+    sandbox=$(mktemp -d "$RUNNER_TEMP/pr80-mutter.XXXXXXXX")
+    mkdir -m 700 "$sandbox"/{runtime,config,data,cache}
+    env -u DISPLAY -u WAYLAND_DISPLAY -u WAYLAND_SOCKET XDG_RUNTIME_DIR="$sandbox/runtime" \
+      XDG_CONFIG_HOME="$sandbox/config" XDG_DATA_HOME="$sandbox/data" XDG_CACHE_HOME="$sandbox/cache" \
+      LIBGL_ALWAYS_SOFTWARE=1 GSETTINGS_BACKEND=keyfile dbus-run-session -- \
+      /usr/bin/python3 "$GITHUB_WORKSPACE/e2e/pr80/wayland_scale.py" "$executable" \
+      | tee "$RUNNER_TEMP/pr80-wayland-cursor-tests.txt"
+  fi
 }
 
 case "$1" in
   deps) install_deps ;;
   package) build_package ;;
   rust-tests)
+    sudo apt-get install -y -qq --no-install-recommends mutter dbus-daemon libgl1-mesa-dri python3-gi
     cd app
     configure_codecs
+    cp "$GITHUB_WORKSPACE/e2e/pr80/wayland_cursor_test.rs" src/platform/linux/cursor/pr80_wayland_test.rs
+    printf '\n#[cfg(all(test, feature = "drm"))]\n#[path = "cursor/pr80_wayland_test.rs"]\nmod pr80_wayland_test;\n' >> src/platform/linux/cursor.rs
     rust_cursor_tests rustdesk flutter,linux-pkg-config,drm,drm-wake
     rust_cursor_tests scrap linux-pkg-config,drm
     ;;
