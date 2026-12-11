@@ -183,6 +183,13 @@ jobs:
       - name: Run Flutter tests
         if: matrix.check == 'flutter'
         run: bash e2e/pr80/linux-build.sh flutter-tests
+      - name: Check Web cursor pixels and hotspot in Chromium
+        if: matrix.check == 'flutter'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq xvfb xdotool libxcursor1 libxfixes3 python3-pil
+          google-chrome --version
+          xvfb-run -a -s '-screen 0 800x600x24' /usr/bin/python3 -u e2e/pr80/web_cursor.py app/flutter
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         if: always() && matrix.check == 'rust'
         with:
