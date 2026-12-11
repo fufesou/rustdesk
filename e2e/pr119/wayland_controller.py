@@ -7,18 +7,25 @@ import sys
 import time
 
 from controller import HOST, PORT, LEFT_DOWN, LEFT_UP, MOUSE_MOVE, Session, proto
+from wayland_consent import approve_screen_share
 
 MARKER = "pr119wayland"
 EVENT_TIMEOUT = 8
 
 
 class WaylandSession(Session):
+    def __init__(self, sock, monitor):
+        super().__init__(sock)
+        self.monitor = monitor
+
     def receive(self, deadline):
         message = super().receive(deadline)
         if message.misc.HasField("close_reason"):
             raise RuntimeError("The host sent an explicit close before login completed")
-        if message.HasField("message_box") and message.message_box.title == "Wayland":
+        if self.monitor and message.HasField("message_box") and message.message_box.title == "Wayland":
             print("The host requested selection of the shared Wayland screen", flush=True)
+            approve_screen_share(self.monitor)
+            self.monitor = None
         return message
 
     def wait_for(self, description, predicate):
@@ -72,7 +79,7 @@ def main():
     guest = Path(sys.argv[1])
     os.environ["RD_E2E_PASSWORD"] = (guest / "password").read_text().strip()
     with socket.create_connection((HOST, PORT), timeout=15) as sock:
-        session = WaylandSession(sock)
+        session = WaylandSession(sock, Path(sys.argv[2]))
         display = session.login()
         print("PASS: the loopback controller authenticated to the guest", flush=True)
         verify_input(session, display, guest)
