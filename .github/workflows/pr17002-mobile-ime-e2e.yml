@@ -33,6 +33,7 @@ jobs:
           - { android: 14, api: 34, scenario: native keyboard }
           - { android: 10, api: 29, scenario: native keyboard }
           - { android: 14, api: 34, scenario: German AltGr, arguments: --german-altgr }
+          - { android: 14, api: 34, scenario: Gboard word replacement, arguments: --edit-word }
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
         with:
