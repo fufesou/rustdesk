@@ -160,4 +160,69 @@ void main() {
       expect(capture.scroll, isEmpty);
     });
   });
+
+  for (final (platform, capability) in [
+    (kPeerPlatformWindows, null),
+    (kPeerPlatformMacOS, null),
+    (kPeerPlatformLinux, null),
+    (kPeerPlatformLinux, kPlatformAdditionsSupportsHighResolutionScroll),
+    (kPeerPlatformLinux, kPlatformAdditionsSupportsSmoothScroll),
+  ]) {
+    final mode = capability ?? 'legacy';
+
+    InputModel startPan(FakeAsync clock) {
+      final input = sessionWith(platform, {
+        if (capability != null) capability: true,
+      }).inputModel;
+      drag(input, clock, highResolutionFlick);
+      expect(capture.scroll.single.$3, greaterThan(0));
+      clock.elapse(frame);
+      return input;
+    }
+
+    void expectAfterInterruption(FakeAsync clock, int before) {
+      clock.elapse(timeForFling);
+      final after = capture.scroll.skip(before);
+      if (capability == null) {
+        expect(after, isNotEmpty);
+        expect(after.map((event) => event.$3), everyElement(greaterThan(0)));
+      } else {
+        expect(after, [(capture.scroll.first.$1, 0, 0)]);
+      }
+    }
+
+    test('$platform $mode pan followed by pinch and release', () {
+      fakeAsync((clock) {
+        final input = startPan(clock);
+        final before = capture.scroll.length;
+        input.onPointerPanZoomUpdate(PointerPanZoomUpdateEvent(
+            scale: pinchScale, timeStamp: clock.elapsed));
+        input.onPointerPanZoomEnd(
+            PointerPanZoomEndEvent(timeStamp: clock.elapsed));
+        expect(capture.scales, [greaterThan(0), 0]);
+        expectAfterInterruption(clock, before);
+      });
+    });
+
+    test('$platform $mode window loses focus during scrolling', () {
+      fakeAsync((clock) {
+        final input = startPan(clock);
+        final smooth = capability == kPlatformAdditionsSupportsSmoothScroll;
+        if (!smooth) {
+          input.onPointerPanZoomEnd(
+              PointerPanZoomEndEvent(timeStamp: clock.elapsed));
+          clock.elapse(frame * 2);
+          expect(capture.scroll.skip(1).map((event) => event.$3),
+              contains(greaterThan(0)));
+        }
+        final before = capture.scroll.length;
+        input.onWindowBlur();
+        if (smooth) {
+          input.onPointerPanZoomEnd(
+              PointerPanZoomEndEvent(timeStamp: clock.elapsed));
+        }
+        expectAfterInterruption(clock, before);
+      });
+    });
+  }
 }
