@@ -51,7 +51,7 @@ class GuiRun:
             self.viewer = self.desktop("viewer", self.case.controller_dpi, "controller")
             if self.case.suite in {"replay", "dual"}:
                 return self.replay() if self.case.suite == "replay" else dual_image(self)
-            if self.case.suite == "permission":
+            if self.case.suite in ("permission", "permission-hidpi"):
                 return keyboard_permission(self)
             if self.case.suite == "thin-alpha":
                 return thin_alpha_cursor(self)

@@ -6,6 +6,7 @@ import time
 from assertions import ADAPTIVE_SIZE, assert_native_shape, await_view_style, click
 from desktop import Desktop, case_user, run, wait_for
 from fixture import MARKER_HALF_SIZE, MARKERS, SURFACE_FILE
+from protocol import observe
 from x11 import FLUSH, INT, PTR, X11, XID, bind, color_bounds, connection, cursor_image, frame
 from zoom import checkbox_position
 
@@ -64,8 +65,8 @@ def keyboard_tile(host, window, enabled):
     if heading is None:
         return None
     left, below_heading = KEYBOARD_TILE
-    x, y = box[0] + left, heading[1] + below_heading
-    radius = TILE_SAMPLE_RADIUS
+    x, y = box[0] + left * host.density, heading[1] + below_heading * host.density
+    radius = TILE_SAMPLE_RADIUS * host.density
     sample = frame(host.display, (x - radius, y - radius, x + radius, y + radius))
     return (x, y) if color_bounds(sample, TILE_BACKGROUND[enabled], tolerance=0) else None
 
@@ -128,14 +129,19 @@ def observe_permission(session, window, manager):
     if before.image.tobytes() != after.image.tobytes() or before.hotspot != after.hotspot:
         raise AssertionError("Restoring permission did not restore the original raster and hotspot")
     input_after = click(viewer, host, scene, target=MARKERS[1][0])
-    return {"enabled": {"cursor": before.evidence(), "input": input_before}, "disabled": disabled,
-            "restored": {"cursor": after.evidence(), "input": input_after}}
+    result = {"enabled": {"cursor": before.evidence(), "input": input_before}, "disabled": disabled,
+              "restored": {"cursor": after.evidence(), "input": input_after}}
+    if host.density > 1:
+        result["source"] = source.evidence()
+        result["wire"] = observe(session.password, source, host.density)
+    return result
 
 
 def keyboard_permission(session):
     case = session.case
+    screen = tuple(side * case.host_dpi // 100 for side in HOST_SCREEN)
     host = session.resources.enter_context(
-        Desktop(session.directory / "receiver", "host", case.host_dpi, source_size=HOST_SCREEN))
+        Desktop(session.directory / "receiver", "host", case.host_dpi, source_size=screen))
     session.host = host
     with graphical_login(host):
         session.start_host()

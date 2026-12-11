@@ -80,6 +80,7 @@ def first_phase():
     for suite in ("overlay", "drag", "replay"):
         yield Case(f"x11-{suite}", suite)
     yield Case("x11-keyboard-permission", "permission")
+    yield Case("x11-keyboard-permission-100-200", "permission-hidpi", host_dpi=200)
     yield Case("x11-thin-alpha", "thin-alpha", cursor="thin-alpha")
     yield Case("x11-xsettings-late-publication", "xsettings", host_dpi=200)
 
@@ -186,7 +187,7 @@ def assertion_error(case, assertions):
         invalid = invalid_overlay_stages(assertions)
         if invalid:
             return f"Missing or invalid overlay measurements: {', '.join(invalid)}"
-    if suite == "permission":
+    if suite in ("permission", "permission-hidpi"):
         denied = assertions["disabled"].get("receiver_input_events")
         if type(denied) is not int or denied != 0:
             return "Missing evidence that the receiver rejected the click while permission was disabled"
@@ -269,7 +270,7 @@ def write_report(evidence, output, package_directory):
         except (OSError, ValueError, KeyError) as error:
             package_errors.append(f"Cannot verify the {version} package ({type(error).__name__}): {error}")
     report, errors = acceptance(evidence, test_commit=test_commit, packages=packages)
-    pr_items = {"permission": [15], "thin-alpha": [10, 11]}
+    pr_items = {"permission": [15], "permission-hidpi": [15], "thin-alpha": [10, 11]}
     for row in report:
         if row["suite"] in pr_items:
             row["pr_items"] = pr_items[row["suite"]]
