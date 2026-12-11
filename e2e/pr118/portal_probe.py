@@ -19,6 +19,10 @@ def descendants(node):
             yield from descendants(node.get_child_at_index(index))
 
 
+def actions(node):
+    return {node.get_action_name(index): index for index in range(node.get_n_actions())}
+
+
 def approve(ready):
     import gi
 
@@ -35,7 +39,12 @@ def approve(ready):
         )
         for dialog in dialogs:
             if not reported:
-                print("GNOME Remote Desktop dialog is visible", flush=True)
+                controls = [
+                    (node.get_role_name(), node.get_name(), list(commands))
+                    for node in descendants(dialog)
+                    if (commands := actions(node)).keys() & {"click", "toggle"}
+                ]
+                print(f"GNOME Remote Desktop controls: {controls}", flush=True)
                 reported = True
             if approve_dialog(Atspi, dialog):
                 message = "Approved the Remote Desktop Share dialog with input enabled"
@@ -49,16 +58,18 @@ def approve(ready):
 def approve_dialog(atspi, dialog):
     nodes = list(descendants(dialog))
     for node in nodes:
-        if (node.get_role() in (atspi.Role.CHECK_BOX, atspi.Role.TOGGLE_BUTTON)
-                and node.get_name().replace("_", "").casefold() == "allow remote interaction"
-                and node.get_n_actions() == 1):
+        if node.get_name().replace("_", "").casefold() == "allow remote interaction":
+            toggle = actions(node).get("toggle")
+            if toggle is None:
+                continue
             if not node.get_state_set().contains(atspi.StateType.CHECKED):
-                node.do_action(0)
+                node.do_action(toggle)
                 return False
             for button in nodes:
                 if button.get_role() == atspi.Role.PUSH_BUTTON and button.get_name() == "Share":
                     if button.get_state_set().contains(atspi.StateType.SENSITIVE):
-                        return button.do_action(0)
+                        click = actions(button).get("click")
+                        return click is not None and button.do_action(click)
                     select_virtual_display(atspi, nodes)
                     return False
     return False
@@ -70,10 +81,11 @@ def select_virtual_display(atspi, nodes):
         for node in nodes
         if node.get_name().lstrip("_") == "Display"
         for item in descendants(node)
-        if item.get_role() == atspi.Role.TOGGLE_BUTTON and item.get_n_actions() == 1
+        if item.get_role() in (atspi.Role.TOGGLE_BUTTON, atspi.Role.RADIO_BUTTON)
+        and "click" in actions(item)
     ]
     if len(displays) == 1 and not displays[0].get_state_set().contains(atspi.StateType.CHECKED):
-        displays[0].do_action(0)
+        displays[0].do_action(actions(displays[0])["click"])
 
 
 def observe(log):
