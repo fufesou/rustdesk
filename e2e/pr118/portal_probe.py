@@ -9,7 +9,7 @@ import time
 REMOTE_DESKTOP = "org.freedesktop.portal.RemoteDesktop"
 PORTAL = "org.freedesktop.portal.Desktop"
 WAIT_SECONDS = 75
-POLL_SECONDS = 0.05
+POLL_SECONDS = 0.4
 
 
 def children(node):
@@ -88,13 +88,12 @@ def approve_dialog(atspi, dialog):
 
 
 def select_virtual_display(atspi, nodes):
+    # The fixture exposes one monitor and GNOME's display group label changes across GTK versions.
     displays = [
-        item
-        for node in nodes
-        if node.get_name().lstrip("_") == "Display"
-        for item in descendants(node)
-        if item.get_role() in (atspi.Role.TOGGLE_BUTTON, atspi.Role.RADIO_BUTTON)
-        and "click" in actions(item)
+        node for node in nodes
+        if node.get_role() in (atspi.Role.TOGGLE_BUTTON, atspi.Role.RADIO_BUTTON)
+        and node.get_state_set().contains(atspi.StateType.SENSITIVE)
+        and "click" in actions(node)
     ]
     if len(displays) == 1 and not displays[0].get_state_set().contains(atspi.StateType.CHECKED):
         displays[0].do_action(actions(displays[0])["click"])
