@@ -17,19 +17,26 @@ guest() {
         e2e@127.0.0.1 "$@"
 }
 
+desktop_processes() {
+    guest 'systemctl show rustdesk -p MainPID -p Result;
+        sudo ss -Hlpt "( sport = :21118 )" | awk '\''match($0, /"rustdesk",pid=[0-9]+/) {print substr($0,RSTART,RLENGTH)}'\'''
+}
+
 finish() {
     local status=$?
     if [[ -f "$state/guest/qemu.pid" ]]; then
         if (( status != 0 )); then
+            desktop_processes 2>/dev/null | tee "$out/processes-after-login.txt" || true
             guest 'export XDG_RUNTIME_DIR="/run/user/$(id -u)"
                 for unit in xdg-desktop-portal xdg-desktop-portal-gnome pipewire wireplumber; do
                     printf "%s: " "$unit"
                     systemctl --user is-active "$unit" || true
                 done' 2>/dev/null | tee "$out/desktop-services.txt" || true
             guest 'sudo journalctl -u rustdesk -b --no-pager -n 150;
-                sudo sh -c "tail -n 80 /root/.local/share/logs/RustDesk/*/*.log" 2>/dev/null;
-                tail -n 80 "$HOME"/.local/share/logs/RustDesk/*/*.log 2>/dev/null' 2>/dev/null |
-                grep -Eio 'UInput (keyboard|mouse) created|permission denied|panicked at [a-z0-9_./:-]+|memory allocation of [0-9]+ bytes failed|segmentation fault|status=[0-9]+/[a-z]+|failed to [a-z]+ (the )?(portal|display|pipewire|socket)|connection reset|session terminated|fatal pipewire error|Wayland portal handshake failed|failed scrap|failed to get capturer display info' |
+                sudo journalctl -k -b --no-pager;
+                sudo bash -c "tail -n 80 /root/.local/share/logs/RustDesk/{,*/}*.log" 2>/dev/null;
+                tail -n 80 "$HOME"/.local/share/logs/RustDesk/{,*/}*.log 2>/dev/null' 2>/dev/null |
+                grep -Eio 'UInput (keyboard|mouse) created|permission denied|panicked at [a-z0-9_./:-]+|memory allocation of [0-9]+ bytes failed|segmentation fault|rustdesk\[[0-9]+\]: (segfault|trap)|status=[0-9]+/[a-z]+|failed to [a-z]+ (the )?(portal|display|pipewire|socket)|connection reset|session terminated|fatal pipewire error|Wayland portal handshake failed|failed scrap|failed to get capturer display info|org\.freedesktop\.portal\.Error\.[a-z]+' |
                 sort -u | tee "$out/diagnostics.txt" || true
         fi
         kill "$(cat "$state/guest/qemu.pid")" 2>/dev/null || true
@@ -38,6 +45,9 @@ finish() {
 trap finish EXIT
 
 printf 'Phase: starting the dedicated Wayland guest\n'
+# The capture pipeline needs the GStreamer source in addition to the PipeWire daemon.
+sed -i '/gdm3 gnome-session gnome-shell/ s/$/ gstreamer1.0-pipewire gstreamer1.0-tools/' \
+    "$state/scripts/guest_desktop.sh"
 PR118_BACKEND=installed-wayland bash "$state/scripts/boot_guest.sh" "$state/guest" "$package" legacy
 
 verify_devices() {
@@ -63,10 +73,12 @@ if ! verify_devices 2>&1 | tee "$out/input.txt"; then
 fi
 
 printf 'Phase: delivering authenticated remote input\n'
+desktop_processes | tee "$out/processes-before-login.txt"
 if ! guest 'export XDG_RUNTIME_DIR="/run/user/$(id -u)"
-    systemctl --user start pipewire.service wireplumber.service &&
+    gst-inspect-1.0 pipewiresrc >/dev/null &&
+        systemctl --user start pipewire.service wireplumber.service &&
         systemctl --user is-active pipewire.service wireplumber.service'; then
-    printf 'FAIL: the Wayland desktop media services did not start\n' | tee "$out/remote-input.txt"
+    printf 'FAIL: the Wayland capture plugin or media services are unavailable\n' | tee "$out/remote-input.txt"
     status=1
 elif ! timeout 55s python3 "$scripts/wayland_controller.py" "$guest_share" 2>&1 | tee "$out/remote-input.txt"; then
     printf 'FAIL: authenticated remote input was not delivered\n'

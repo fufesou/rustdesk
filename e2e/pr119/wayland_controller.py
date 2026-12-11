@@ -13,10 +13,19 @@ EVENT_TIMEOUT = 8
 
 
 class WaylandSession(Session):
+    def receive(self, deadline):
+        message = super().receive(deadline)
+        if message.misc.HasField("close_reason"):
+            raise RuntimeError("The host sent an explicit close before login completed")
+        return message
+
     def wait_for(self, description, predicate):
         try:
             message = super().wait_for(description, predicate)
-        except (ConnectionError, TimeoutError, OSError) as error:
+        except ConnectionError as error:
+            detail = "socket closed by host" if type(error) is ConnectionError else type(error).__name__
+            raise RuntimeError(f"Unable to receive {description}: {detail}") from None
+        except OSError as error:
             raise RuntimeError(f"Unable to receive {description}: {type(error).__name__}") from None
         print(f"Received {description}", flush=True)
         return message
