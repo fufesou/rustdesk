@@ -113,6 +113,7 @@ def find_german_layout():
 
 
 def enable_german_hardware():
+    shell("am", "force-stop", PIXEL_LAUNCHER)
     shell("am", "start", "-W", "--activity-clear-task", "-a", "android.settings.HARD_KEYBOARD_SETTINGS")
     tap_android_setting(HARDWARE_KEYBOARD)
     tap_android_setting("Multilingual typing")

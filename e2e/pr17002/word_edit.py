@@ -5,8 +5,8 @@ import re
 import time
 
 from ime import (
-    EVIDENCE, HEIGHT, WIDTH, adb, expect_text, key, keyboard_bounds, keyboard_is_visible,
-    open_keyboard, remote_keybar_is_visible, screenshot, shell, wait_for, write_phone_options,
+    APP, EVIDENCE, HEIGHT, WIDTH, adb, expect_text, key, keyboard_bounds, keyboard_is_visible,
+    open_keyboard, remote_keybar_is_visible, screen, screenshot, shell, wait_for, write_phone_options,
 )
 
 START_TEXT = "go home."
@@ -36,13 +36,19 @@ def tap_canvas(x, y):
             raise RuntimeError(f"The emulator rejected the touchscreen event: {reply}")
 
 
+def app_bounds():
+    content = screen().find(f".//node[@package='{APP}'][@resource-id='android:id/content']")
+    if content is not None:
+        return tuple(map(int, re.findall(r"-?\d+", content.attrib["bounds"])))
+
+
 def tap_before_period():
     wait_for("GTK did not locate the period in the editor", PERIOD_TARGET.is_file)
     x, y, width, height = json.loads(PERIOD_TARGET.read_text())
-    # The fixture fits the X11 desktop to the screen with the system keyboard hidden.
-    scale = min(WIDTH / width, HEIGHT / height)
+    left, top, right, bottom = wait_for("RustDesk did not expose its app window", app_bounds)
+    scale = min((right - left) / width, (bottom - top) / height)
     screenshot("before-canvas-tap")
-    tap_canvas((WIDTH - width * scale) / 2 + x * scale, (HEIGHT - height * scale) / 2 + y * scale)
+    tap_canvas((left + right - width * scale) / 2 + x * scale, (top + bottom - height * scale) / 2 + y * scale)
     offset = wait_for("GTK did not receive the canvas tap",
                       lambda: TAP_OFFSET.read_text().strip() if TAP_OFFSET.exists() else None)
     if int(offset) != len(START_TEXT) - 1:
