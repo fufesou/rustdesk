@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:ffi';
 import 'dart:io';
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_hbb/common.dart';
 import 'package:flutter_hbb/common/widgets/remote_input.dart';
@@ -20,6 +21,7 @@ const targetLoginTimeout = Duration(seconds: 15);
 const portalLoginTimeout = Duration(seconds: 30);
 const testTimeout = Duration(seconds: 55);
 const closeTimeout = Duration(seconds: 5);
+const inertiaSample = Duration(milliseconds: 200);
 const portalBackends = {'gnome-portal', 'kde-portal'};
 // The portable RustDesk window covers the center of the GTK target.
 const portalTarget = Offset(0.1, 0.8);
@@ -196,6 +198,37 @@ Future<void> checkPortalSteps(ScrollTarget target, String backend) async {
   }
 }
 
+Future<void> checkNativeInertia(
+    ScrollTarget target, NativeController native) async {
+  final before = target.position()[1];
+  final input = target.listener;
+  final time = target.time;
+  final firstEvent = native.smoothMotion.length;
+  input.onPointerPanZoomStart!(
+      PointerPanZoomStartEvent(timeStamp: time.elapsed));
+  for (var update = 1; update <= detentGestureUpdates; update++) {
+    await Future<void>.delayed(tick);
+    input.onPointerPanZoomUpdate!(PointerPanZoomUpdateEvent(
+      timeStamp: time.elapsed,
+      pan: flickDrag * update.toDouble(),
+      panDelta: flickDrag,
+    ));
+  }
+  await Future<void>.delayed(tick);
+  input.onPointerPanZoomEnd!(PointerPanZoomEndEvent(timeStamp: time.elapsed));
+  await Future<void>.delayed(inertiaSample);
+  final early = target.position()[1];
+  await Future<void>.delayed(inertiaSample);
+  final late = target.position()[1];
+  expect((early - before) * (late - early), greaterThan(0),
+      reason: 'GTK kept moving in the gesture direction after release');
+  final events = native.smoothMotion.skip(firstEvent).toList();
+  expect(events, hasLength(detentGestureUpdates + 1));
+  expect(events.take(detentGestureUpdates), everyElement(isNot((0, 0))));
+  expect(events.last, (0, 0));
+  print('Native GTK inertia: scroll position $early → $late after release');
+}
+
 Future<void> checkTarget(ScrollTarget target, String backend) async {
   if (portalBackends.contains(backend) && setting('MODE') == 'legacy') {
     await checkPortalSteps(target, backend);
@@ -240,6 +273,7 @@ void main() {
           await target.checkRelease(Directory(setting('GUEST_DIR')));
         }
         await checkTarget(target, backend);
+        if (native != null) await checkNativeInertia(target, native);
         if (setting('CHECKS') == 'regressions') {
           await target.checkControls(gFFI);
           await target.checkCapabilityWithdrawal(

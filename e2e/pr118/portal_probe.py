@@ -39,12 +39,7 @@ def approve(ready):
         )
         for dialog in dialogs:
             if not reported:
-                controls = [
-                    (node.get_role_name(), node.get_name(), list(commands))
-                    for node in descendants(dialog)
-                    if (commands := actions(node)).keys() & {"click", "toggle"}
-                ]
-                print(f"GNOME Remote Desktop controls: {controls}", flush=True)
+                print("GNOME Remote Desktop dialog is visible", flush=True)
                 reported = True
             if approve_dialog(Atspi, dialog):
                 message = "Approved the Remote Desktop Share dialog with input enabled"
