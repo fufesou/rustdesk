@@ -1,8 +1,8 @@
 {
   "pr": {
-    "sha": "125050d08aaed4973a07eb29e3aedf4b71d1cc8d",
+    "sha": "6bf4646a12f63d7a2bdae77d3a5f53fada98a4fb",
     "ref": "fix/trackpad-speed-macOS-linux-261210",
-    "run": "48758823341",
+    "run": "48761673860",
     "version": "1.5.5"
   },
   "master": {
