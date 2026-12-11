@@ -12,6 +12,7 @@ from desktop import Blocked, Desktop, POLL_SECONDS, listening, run, video_marker
 from fixture import CURSOR_COLORS, HOST_SIZE, MARKERS, make_cursor
 from matrix import OVERLAY_STATES, OVERLAY_TARGETS, OVERLAY_TOLERANCE
 from overlay_scroll import OVERLAY_FULL, scrolling_overlay
+from permission import keyboard_permission
 from protocol import REPLAY_DENSITY, REPLAY_IDS, observe, replay_peer
 from variants import dual_image
 from x11 import color_bounds, cursor_image, frame
@@ -48,6 +49,8 @@ class GuiRun:
             self.viewer = self.desktop("viewer", self.case.controller_dpi, "controller")
             if self.case.suite in {"replay", "dual"}:
                 return self.replay() if self.case.suite == "replay" else dual_image(self)
+            if self.case.suite == "permission":
+                return keyboard_permission(self)
             self.host = self.desktop("host", self.case.host_dpi, "receiver")
             self.start_host()
             if self.case.suite == "drag":

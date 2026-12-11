@@ -1,0 +1,109 @@
+"""Exercise the packaged connection manager's keyboard and mouse permission."""
+
+from contextlib import contextmanager
+import time
+
+from assertions import ADAPTIVE_SIZE, assert_native_shape, await_view_style, click
+from desktop import Desktop, case_user, run, wait_for
+from fixture import MARKERS
+from x11 import cursor_image
+from zoom import checkbox_position
+
+
+HOST_SCREEN = (1280, 720)
+LOGIN_UNIT = "pr80-permission-host"
+KEYBOARD_TILE = (49, 46)
+FORBIDDEN_SIZE = (32, 32)
+FORBIDDEN_HOTSPOT = (0, 0)
+FORBIDDEN_RED = (216, 30, 6, 255)
+FORBIDDEN_ARTWORK = ((10, 2), (15, 8), (6, 18))
+DENIED_CLICK_SECONDS = 1.0
+
+
+@contextmanager
+def graphical_login(host):
+    # On a runner without a seat, the server waits in prelogin before opening the connection manager.
+    user = case_user(host.role).pw_name
+    run("sudo", "-n", "systemd-run", "--collect", f"--unit={LOGIN_UNIT}", f"--uid={user}",
+        "--property=PAMName=login", "--setenv=XDG_SESSION_TYPE=x11", f"--setenv=DISPLAY={host.display}",
+        "/usr/bin/sleep", "infinity")
+    try:
+        wait_for("The host X11 login did not become active", lambda: active_login(user))
+        yield
+    finally:
+        run("sudo", "-n", "systemctl", "stop", LOGIN_UNIT)
+
+
+def active_login(user):
+    rows = run("loginctl", "list-sessions", "--no-legend", capture_output=True, text=True).stdout
+    for session, _, name, *_ in map(str.split, rows.splitlines()):
+        if name != user:
+            continue
+        values = run("loginctl", "show-session", session, "-p", "State", "-p", "Type",
+                     capture_output=True, text=True).stdout.splitlines()
+        if {"State=active", "Type=x11"}.issubset(values):
+            return True
+    return False
+
+
+def keyboard_tile(host, window):
+    box = host.window_bounds(window)
+    heading = checkbox_position(host, box, "Permissions")
+    if heading is None:
+        return None
+    left, below_heading = KEYBOARD_TILE
+    return box[0] + left, heading[1] + below_heading
+
+
+def forbidden_cursor(viewer):
+    cursor = cursor_image(viewer.display)
+    if cursor.image.size != FORBIDDEN_SIZE or cursor.hotspot != FORBIDDEN_HOTSPOT:
+        return None
+    return cursor if all(cursor.image.getpixel(point) == FORBIDDEN_RED for point in FORBIDDEN_ARTWORK) else None
+
+
+def blocked_click(session, scene, position):
+    session.host.xdo("mousemove", "--sync", *position, "click", 1)
+    viewer = session.viewer
+    viewer.xdo("mousemove", "--sync", *scene.screen_point(MARKERS[0][0]))
+    disabled = wait_for("The controller did not show the forbidden cursor", lambda: forbidden_cursor(viewer))
+    start = len(session.host.input_events())
+    viewer.xdo("click", 1)
+    time.sleep(DENIED_CLICK_SECONDS)
+    if session.host.input_events()[start:]:
+        raise AssertionError("The receiver accepted a click after revoking keyboard and mouse permission")
+    disabled.image.save(session.evidence / "forbidden.png")
+    return {"cursor": disabled.evidence(), "receiver_input_events": 0}
+
+
+def observe_permission(session, window, tile):
+    viewer, host, case = session.viewer, session.host, session.case
+    viewer.fit_window(window, ADAPTIVE_SIZE)
+    scene = await_view_style(viewer, window, case.view, source_size=host.size)
+    source = host.source_cursor(case.cursor)
+    before = assert_native_shape(viewer, case, scene, source=source, shape=case.cursor)
+    input_before = click(viewer, host, scene, target=MARKERS[1][0])
+    disabled = blocked_click(session, scene, tile)
+    host.xdo("mousemove", "--sync", *tile, "click", 1)
+    after = assert_native_shape(viewer, case, scene, source=source, shape=case.cursor)
+    if before.image.tobytes() != after.image.tobytes() or before.hotspot != after.hotspot:
+        raise AssertionError("Restoring permission did not restore the original raster and hotspot")
+    input_after = click(viewer, host, scene, target=MARKERS[1][0])
+    return {"enabled": {"cursor": before.evidence(), "input": input_before}, "disabled": disabled,
+            "restored": {"cursor": after.evidence(), "input": input_after}}
+
+
+def keyboard_permission(session):
+    case = session.case
+    host = session.resources.enter_context(
+        Desktop(session.directory / "receiver", "host", case.host_dpi, source_size=HOST_SCREEN))
+    session.host = host
+    with graphical_login(host):
+        session.start_host()
+        original_windows = set(host.windows())
+        window = session.start_viewer(case)
+        manager = wait_for("The receiver did not open its connection manager",
+                           lambda: next(iter(set(host.windows()) - original_windows), None))
+        tile = wait_for("The connection manager did not draw the Permissions panel",
+                        lambda: keyboard_tile(host, manager))
+        return observe_permission(session, window, tile)
