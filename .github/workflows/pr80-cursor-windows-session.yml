@@ -68,8 +68,9 @@ jobs:
           $proto = New-Item -ItemType Directory (Join-Path $env:RUNNER_TEMP 'pr80-proto')
           & $python -m grpc_tools.protoc -I libs/base/protos "--python_out=$($proto.FullName)" libs/base/protos/message.proto
           $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
+          $fixture = (Resolve-Path 'e2e/pr80/windows_xor_fixture.cs').Path
           & $compiler /nologo /target:winexe /reference:System.Drawing.dll /reference:System.Windows.Forms.dll `
-            "/out:$env:RUNNER_TEMP/pr80-xor-fixture.exe" e2e/pr80/windows_xor_fixture.cs
+            "/out:$(Join-Path $env:RUNNER_TEMP 'pr80-xor-fixture.exe')" $fixture
       - name: Verify the received XOR bitmap and the receiver click
         env:
           PYTHONPATH: ${{ runner.temp }}/pr80-proto
