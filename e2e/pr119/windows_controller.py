@@ -1,5 +1,6 @@
 """Verify click-approved desktop and terminal sessions on a disposable runner."""
 
+import hashlib
 from pathlib import Path
 import re
 import socket
@@ -33,7 +34,7 @@ def receive_text(message, expected):
     return False
 
 
-def approve(session, pending, terminal=False):
+def approve(session, pending):
     session.wait_for("login challenge", lambda msg: msg.HasField("hash"))
     login = proto.LoginRequest(
         username=ADDRESS[0], my_id="rd119-test", my_name="Desktop IPC test",
@@ -43,8 +44,6 @@ def approve(session, pending, terminal=False):
             supported_decoding=proto.SupportedDecoding(ability_vp8=1, prefer=proto.SupportedDecoding.VP8),
         ),
     )
-    if terminal:
-        login.terminal.SetInParent()
     session.send(proto.Message(login_request=login))
     reply = session.wait_for("approval prompt", lambda msg: msg.HasField("login_response"))
     if reply.login_response.error != "No Password Access":
@@ -76,7 +75,19 @@ def wait_for_helper(state):
 
 
 def verify_terminal(session, state):
-    approve(session, state / "terminal-pending", terminal=True)
+    challenge = session.wait_for("login challenge", lambda msg: msg.HasField("hash")).hash
+    password = (state.parent / "rustdesk-password").read_bytes()
+    salted = hashlib.sha256(password + challenge.salt.encode()).digest()
+    response = hashlib.sha256(salted + challenge.challenge.encode()).digest()
+    login = proto.LoginRequest(
+        username=ADDRESS[0], my_id="rd119-terminal", my_name="Terminal IPC test",
+        my_platform="Windows", version="1.5.5", session_id=uuid.uuid4().int >> 65,
+        password=response, terminal=proto.Terminal(),
+    )
+    session.send(proto.Message(login_request=login))
+    reply = session.wait_for("terminal login response", lambda msg: msg.HasField("login_response")).login_response
+    if not reply.HasField("peer_info"):
+        raise AssertionError(f"The authenticated terminal login was rejected: {reply.error}")
     session.send(proto.Message(terminal_action=proto.TerminalAction(open=proto.OpenTerminal(rows=30, cols=100))))
     reply = session.wait_for("terminal opened", lambda msg: msg.terminal_response.HasField("opened"))
     if not reply.terminal_response.opened.success:
@@ -104,19 +115,17 @@ def verify_terminal(session, state):
 
 def main():
     state = Path(sys.argv[1])
-    installed = sys.argv[2] == "Installed"
+    scenario = sys.argv[2]
     with socket.create_connection(ADDRESS, timeout=20) as sock:
         session = Session(sock)
-        approve(session, state / "pending")
-        print("PASS: approval in the standard user's real CM activated the loopback desktop session", flush=True)
-        if installed:
-            verify_clipboard(session, state)
-        session.disconnect()
-    if installed:
-        with socket.create_connection(ADDRESS, timeout=20) as sock:
-            session = Session(sock)
+        if scenario == "Terminal":
             verify_terminal(session, state)
-            session.disconnect()
+        else:
+            approve(session, state / "pending")
+            print("PASS: approval in the standard user's real CM activated the loopback desktop session", flush=True)
+            if scenario == "Installed":
+                verify_clipboard(session, state)
+        session.disconnect()
 
 
 if __name__ == "__main__":

@@ -2,7 +2,7 @@ param(
     [ValidateSet('Runner', 'Desktop')] [string] $Mode,
     [string] $CaseRoot,
     [string] $Bundle,
-    [ValidateSet('Installed', 'Portable')] [string] $Scenario
+    [ValidateSet('Installed', 'Portable', 'Terminal')] [string] $Scenario
 )
 $ErrorActionPreference = 'Stop'
 $installed = Join-Path $env:ProgramFiles 'RustDesk\rustdesk.exe'
@@ -24,11 +24,20 @@ function Wait-For([string] $Label, [scriptblock] $Check, [int] $Seconds = 60) {
 
 function Write-Profile([string] $Directory, [string] $TestId) {
     [IO.Directory]::CreateDirectory($Directory) | Out-Null
-    [IO.File]::WriteAllLines((Join-Path $Directory 'RustDesk.toml'), @("id = '$TestId'"))
-    [IO.File]::WriteAllLines((Join-Path $Directory 'RustDesk2.toml'), @(
+    $profile = @("id = '$TestId'")
+    $options = @(
         '[options]', "direct-server = 'Y'", "custom-rendezvous-server = '127.0.0.1'",
-        "enable-lan-discovery = 'N'", "approve-mode = 'click'", "enable-clipboard = 'Y'", "enable-terminal = 'Y'"
-    ))
+        "enable-lan-discovery = 'N'", "enable-clipboard = 'Y'", "enable-terminal = 'Y'"
+    )
+    if ($Scenario -eq 'Terminal') {
+        $password = [IO.File]::ReadAllText((Join-Path $CaseRoot 'rustdesk-password'))
+        $profile += "password = '$password'"
+        $options += @("approve-mode = 'password'", "verification-method = 'use-permanent-password'")
+    } else {
+        $options += "approve-mode = 'click'"
+    }
+    [IO.File]::WriteAllLines((Join-Path $Directory 'RustDesk.toml'), $profile)
+    [IO.File]::WriteAllLines((Join-Path $Directory 'RustDesk2.toml'), $options)
 }
 
 function Get-AppProcess([string] $Argument, [int] $Session) {
@@ -77,15 +86,13 @@ function Approve-Connection {
         throw 'CM is owned by a different account'
     }
     Add-Type -AssemblyName System.Drawing, WindowsBase
-    if (-not ('Rd119.Pointer' -as [type])) {
-        Add-Type -Name Pointer -Namespace Rd119 -MemberDefinition @'
+    Add-Type -Name Pointer -Namespace Rd119 -MemberDefinition @'
 [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
 [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern bool ShowWindowAsync(System.IntPtr h, int command);
 [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern bool SetForegroundWindow(System.IntPtr h);
 [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
 [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern void mouse_event(uint flags, uint x, uint y, uint data, System.UIntPtr extra);
 '@
-    }
     [Rd119.Pointer]::SetProcessDPIAware() | Out-Null
     $window = [IntPtr](Wait-For 'CM window' { (Get-Process -Id $cm.ProcessId).MainWindowHandle.ToInt64() })
     [Rd119.Pointer]::ShowWindowAsync($window, 9) | Out-Null
@@ -119,20 +126,21 @@ function Invoke-Desktop {
         if ($reply -ne $hostId) { throw 'The standard-user client did not read the live host test ID' }
         [IO.File]::WriteAllText((Join-Path $state 'main-ok'), 'ok')
     }
+    if ($Scenario -eq 'Terminal') {
+        $helper = Wait-For 'new terminal helper under the standard account' { Get-AppProcess '--terminal-helper' $session }
+        $helperSid = (Invoke-CimMethod -InputObject $helper -MethodName GetOwnerSid).Sid
+        if ($helperSid -ne $identity.User.Value) { throw 'The terminal helper is owned by a different account' }
+        $hostPid = [int]([IO.File]::ReadAllText((Join-Path $state 'server')))
+        if ($helper.ParentProcessId -ne $hostPid) { throw 'The terminal helper was not launched by the installed host' }
+        [IO.File]::WriteAllText((Join-Path $state 'helper-ok'), 'ok')
+        return
+    }
     Wait-For 'controller waiting for manual approval' { Test-Path -LiteralPath (Join-Path $state 'pending') } | Out-Null
     Approve-Connection
-    if ($Scenario -eq 'Portable') { return }
-
-    Wait-For 'approved controller to request a fresh copy' { Test-Path -LiteralPath (Join-Path $state 'copy') } | Out-Null
-    Set-Clipboard -Value ([IO.File]::ReadAllText((Join-Path $state 'copy')))
-    Wait-For 'controller waiting for terminal approval' { Test-Path -LiteralPath (Join-Path $state 'terminal-pending') } | Out-Null
-    Approve-Connection
-    $helper = Wait-For 'new terminal helper under the standard account' { Get-AppProcess '--terminal-helper' $session }
-    $helperSid = (Invoke-CimMethod -InputObject $helper -MethodName GetOwnerSid).Sid
-    if ($helperSid -ne $identity.User.Value) { throw 'The terminal helper is owned by a different account' }
-    $hostPid = [int]([IO.File]::ReadAllText((Join-Path $state 'server')))
-    if ($helper.ParentProcessId -ne $hostPid) { throw 'The terminal helper was not launched by the installed host' }
-    [IO.File]::WriteAllText((Join-Path $state 'helper-ok'), 'ok')
+    if ($Scenario -eq 'Installed') {
+        Wait-For 'approved controller to request a fresh copy' { Test-Path -LiteralPath (Join-Path $state 'copy') } | Out-Null
+        Set-Clipboard -Value ([IO.File]::ReadAllText((Join-Path $state 'copy')))
+    }
 }
 
 function Start-StandardDesktop {
@@ -225,6 +233,9 @@ function Invoke-Runner {
     [IO.Directory]::CreateDirectory($state) | Out-Null
     $testId = [string](Get-Random -Minimum 100000000 -Maximum 900000000)
     [IO.File]::WriteAllText((Join-Path $CaseRoot 'test-id'), $testId)
+    if ($Scenario -eq 'Terminal') {
+        [IO.File]::WriteAllText((Join-Path $CaseRoot 'rustdesk-password'), [Guid]::NewGuid().ToString('N'))
+    }
     if ($Scenario -eq 'Portable') {
         Copy-Item -LiteralPath $Bundle -Destination $CaseRoot -Recurse
         $service = Get-Service -Name RustDesk -ErrorAction SilentlyContinue
@@ -232,7 +243,7 @@ function Invoke-Runner {
     }
     $session = Start-StandardDesktop
     Write-Output 'The disposable standard account signed in to the console.'
-    if ($Scenario -eq 'Installed') {
+    if ($Scenario -ne 'Portable') {
         Install-Host $testId
         $server = Wait-For 'installed server in the signed-in session' { Get-AppProcess '--server' $session }
         if ((Invoke-CimMethod -InputObject $server -MethodName GetOwnerSid).Sid -ne 'S-1-5-18') {

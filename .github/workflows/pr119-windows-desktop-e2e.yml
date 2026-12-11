@@ -16,7 +16,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        scenario: [Installed, Portable]
+        scenario: [Installed, Portable, Terminal]
     runs-on: windows-2022
     timeout-minutes: 85
     steps:
