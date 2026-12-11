@@ -55,6 +55,9 @@ finish_android_guest() {
     adb logcat -d -s flutter \
         | sed -n '/PR118 \(wire\|Linux wheel\) /s/.*PR118 /PR118 /p' \
         > "$PR118_EVIDENCE/android-probe.log"
+    if [[ -f "$state/guest/share/wheel.json" ]]; then
+        cp "$state/guest/share/wheel.json" "$PR118_EVIDENCE/android-wheel.json"
+    fi
     if [[ -f "$state/guest/qemu.pid" ]]; then
         kill "$(cat "$state/guest/qemu.pid")"
     fi

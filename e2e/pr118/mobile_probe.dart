@@ -12,11 +12,20 @@ const address = String.fromEnvironment('PR118_ADDRESS');
 const guestAddress = '10.0.2.2:21119';
 const password = String.fromEnvironment('PR118_PASSWORD');
 const loginTimeout = Duration(seconds: 15);
+const wheelTimeout = Duration(seconds: 20);
+const highResolution = 'supports_high_resolution_scroll';
 const motion = (2, -3);
 const guestMotion = (241, -361);
 const scrollTypes = ['trackpad_high_resolution', 'trackpad_smooth'];
 
-Future<UuidValue> openSession(String endpoint) async {
+bool advertisesWheel(Map<String, dynamic> event) {
+  final encoded = event['platform_additions'] as String?;
+  if (encoded == null || encoded.isEmpty) return false;
+  final additions = jsonDecode(encoded) as Map<String, dynamic>;
+  return additions[highResolution] == true;
+}
+
+Future<UuidValue> openSession(String endpoint, {required bool guest}) async {
   final session = const Uuid().v4obj();
   final result = bind.sessionAddSync(
     sessionId: session,
@@ -37,19 +46,31 @@ Future<UuidValue> openSession(String endpoint) async {
     throw StateError('Mobile RustDesk rejected the session');
   }
   final login = Completer<void>();
+  final wheel = Completer<void>();
   bind.sessionStart(sessionId: session, id: endpoint).listen((event) {
-    if (event is! EventToUI_Event || login.isCompleted) return;
+    if (event is! EventToUI_Event) return;
     if (event.field0 == 'close') {
-      login.completeError(StateError('Mobile session closed before login'));
+      if (!login.isCompleted) {
+        login.completeError(StateError('Mobile session closed before login'));
+      }
       return;
     }
     final message = jsonDecode(event.field0) as Map<String, dynamic>;
+    if (guest && !wheel.isCompleted && advertisesWheel(message)) {
+      wheel.complete();
+    }
+    if (login.isCompleted) return;
     if (message['name'] == 'peer_info') login.complete();
     if (message['name'] == 'msgbox' && message['type'] == 'error') {
       login.completeError(StateError('Mobile native login failed'));
     }
   });
   await login.future.timeout(loginTimeout);
+  if (guest) {
+    debugPrint('PR118 Linux wheel logged in; waiting for the capability');
+    await wheel.future.timeout(wheelTimeout);
+    debugPrint('PR118 Linux wheel capability advertised');
+  }
   return session;
 }
 
@@ -67,7 +88,7 @@ Future<void> sendScroll(UuidValue session, String reverse, bool guest) async {
 Future<void> probe(String endpoint, {required bool guest}) async {
   final label = guest ? 'Linux wheel' : 'wire';
   try {
-    final session = await openSession(endpoint);
+    final session = await openSession(endpoint, guest: guest);
     debugPrint('PR118 $label login complete');
     await sendScroll(session, '', guest);
     await sendScroll(session, 'Y', guest);
