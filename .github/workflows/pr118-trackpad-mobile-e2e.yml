@@ -205,7 +205,8 @@ jobs:
           # hwcodec reads VCPKG_ROOT/installed directly.
           export VCPKG_INSTALLED_ROOT="$VCPKG_ROOT/installed"
           # libsodium-sys 0.2.7 cannot build its bundled source for this target.
-          jq '(.dependencies[] | select(type == "object" and .name == "libsodium") | .platform) |= "(" + . + ") | (ios & arm64)"' \
+          jq '(.dependencies[] | select(type == "object" and .name == "libsodium") | .platform) |= "(" + . + ") | (ios & arm64)"
+              | .dependencies += [{"name": "libsodium", "host": true}]' \
             vcpkg.json > "$RUNNER_TEMP/pr118-ios-vcpkg.json"
           cp "$RUNNER_TEMP/pr118-ios-vcpkg.json" vcpkg.json
           triplets="$RUNNER_TEMP/pr118-ios-triplets"
@@ -214,18 +215,29 @@ jobs:
           cp "$VCPKG_ROOT/triplets/community/arm64-ios-simulator.cmake" "$simulator"
           # Autoconf must cross-compile simulator programs on the arm64 Mac.
           printf '\nlist(APPEND VCPKG_MAKE_CONFIGURE_OPTIONS --host=aarch64-apple-ios)\n' >> "$simulator"
-          "$VCPKG_ROOT/vcpkg" install --triplet arm64-ios-simulator \
+          "$VCPKG_ROOT/vcpkg" install --triplet arm64-ios-simulator --host-triplet arm64-osx \
             --overlay-triplets="$triplets" --x-install-root="$VCPKG_INSTALLED_ROOT"
           ln -s arm64-ios-simulator "$VCPKG_INSTALLED_ROOT/arm64-ios"
           test -s "$VCPKG_INSTALLED_ROOT/arm64-ios/include/libavcodec/avcodec.h"
-          export SODIUM_LIB_DIR="$VCPKG_INSTALLED_ROOT/arm64-ios-simulator/lib"
-          test -s "$SODIUM_LIB_DIR/libsodium.a"
+          test -s "$VCPKG_INSTALLED_ROOT/arm64-ios-simulator/lib/libsodium.a"
+          test -s "$VCPKG_INSTALLED_ROOT/arm64-osx/lib/libsodium.a"
+          # Cargo also links a macOS copy into the RustDesk build script.
+          sodium="$RUNNER_TEMP/pr118-sodium.toml"
+          cat > "$sodium" <<EOF
+          [target.aarch64-apple-darwin.sodium]
+          rustc-link-lib = ["static=sodium"]
+          rustc-link-search = ["native=$VCPKG_INSTALLED_ROOT/arm64-osx/lib"]
+          [target.aarch64-apple-ios-sim.sodium]
+          rustc-link-lib = ["static=sodium"]
+          rustc-link-search = ["native=$VCPKG_INSTALLED_ROOT/arm64-ios-simulator/lib"]
+          EOF
           SDKROOT=$(xcrun --sdk iphonesimulator --show-sdk-path)
           export SDKROOT
           export IPHONEOS_DEPLOYMENT_TARGET=15.0
           # Older bindgen passes Cargo's simulator target to Clang verbatim.
           export BINDGEN_EXTRA_CLANG_ARGS_aarch64_apple_ios_sim="--target=arm64-apple-ios${IPHONEOS_DEPLOYMENT_TARGET}-simulator"
-          cargo build --locked --features flutter,hwcodec --release --target aarch64-apple-ios-sim --lib
+          cargo --config "$sodium" build --locked --features flutter,hwcodec \
+            --release --target aarch64-apple-ios-sim --lib
           archive="$RUNNER_TEMP/pr118-ios-archive"
           mkdir -p "$archive"
           cp target/aarch64-apple-ios-sim/release/liblibrustdesk.a "$archive/liblibrustdesk-ios-sim.a"
