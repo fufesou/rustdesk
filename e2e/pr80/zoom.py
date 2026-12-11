@@ -6,7 +6,7 @@ from io import BytesIO
 import tomllib
 
 from assertions import check_cursor, click
-from desktop import run, wait_for
+from desktop import case_user, run, wait_for
 from fixture import MARKERS
 from x11 import frame
 
@@ -52,14 +52,15 @@ def toggle_zoom(viewer, window, enabled):
     position = wait_for("The Display menu did not show a stable Zoom cursor checkbox", stable_checkbox)
     viewer.xdo("mousemove", "--sync", *position, "click", 1)
     profile, = (viewer.config / "peers").glob("*.toml")
+    username = case_user(viewer.role).pw_name
     wait_for(f"The controller did not save Zoom cursor = {enabled}",
-             lambda: zoom_enabled(profile) == enabled)
+             lambda: zoom_enabled(username, profile) == enabled)
     viewer.xdo("mousemove", "--sync", center, y1 + TITLE_BAR_Y, "click", 1)
 
 
-def zoom_enabled(profile):
-    with profile.open("rb") as file:
-        return tomllib.load(file).get("options", {}).get("zoom-cursor") == "Y"
+def zoom_enabled(username, profile):
+    config = run("sudo", "-n", "-u", username, "cat", profile, capture_output=True, text=True).stdout
+    return tomllib.loads(config).get("options", {}).get("zoom-cursor") == "Y"
 
 
 def zoom_resize(run):

@@ -190,17 +190,27 @@ def assert_events(host, start, expected, *, tolerance):
 def click(viewer, host, snapshot, *, target):
     start = len(host.input_events())
     point = snapshot.screen_point(target)
+    approach = snapshot.screen_point(MARKERS[0][0])
     tolerance = math.ceil(PIXEL_ERROR / snapshot.ratio)
-    viewer.xdo("mousemove", *point)
-    wait_for("The viewer pointer did not reach the video marker", lambda: cursor_image(viewer.display).pointer == point)
-    wait_for(f"The receiver pointer did not reach the marker {target}",
-             lambda: all(abs(value - expected) <= tolerance for value, expected in
-                         zip(cursor_image(host.display).pointer, target)))
-    viewer.xdo("click", 1)
+    observed = None
+
+    def positioned():
+        nonlocal observed
+        current = cursor_image(viewer.display).pointer
+        observed = cursor_image(host.display).pointer
+        if current == point and all(abs(value - expected) <= tolerance for value, expected in zip(observed, target)):
+            return True
+        # A fresh hover can take control after the receiver's startup motion.
+        viewer.xdo("mousemove", *(approach if current == point else point))
+        return False
+
     try:
+        wait_for(f"The receiver pointer did not reach the marker {target}", positioned)
+        viewer.xdo("click", 1)
         return assert_events(host, start, [("press", target), ("release", target)], tolerance=tolerance)
     except AssertionError as error:
-        raise AssertionError(f"{error}; viewer point {point}, viewport {snapshot.box}, video scale {snapshot.scales}") from error
+        raise AssertionError(f"{error}; receiver point {observed}, viewer target {point}, "
+                             f"viewport {snapshot.box}, video scale {snapshot.scales}") from error
 
 
 def check_cursor(viewer, case, window, *, source, shape, evidence):
