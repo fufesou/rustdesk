@@ -133,9 +133,11 @@ void main() {
         print(
             'Peer ${peer.version}: ${setting('MODE')}, direct ${setting('BACKEND')}');
         final target = ScrollTarget(listener, File(setting('TARGET')));
+        if (setting('CHECKS') == 'regressions') {
+          await target.checkRelease(Directory(setting('GUEST_DIR')));
+        }
         await target.checkDirections();
-        if (Platform.environment['PR118_CHECKS'] == 'regressions') {
-          await target.checkRelease();
+        if (setting('CHECKS') == 'regressions') {
           await target.checkControls(gFFI);
           await target.checkCapabilityWithdrawal(
               gFFI, Directory(setting('GUEST_DIR')));

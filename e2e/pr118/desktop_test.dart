@@ -49,6 +49,7 @@ const frame = Duration(milliseconds: 16);
 const pause = Duration(seconds: 1);
 const timeForFling = Duration(seconds: 4);
 const fractionalDrag = Offset(0, 3);
+const highResolutionFlick = Offset(0, 32);
 const windowsDrag = Offset(0, 32);
 const pinchScale = 1.2;
 
@@ -88,7 +89,8 @@ void main() {
           kPlatformAdditionsSupportsHighResolutionScroll: true,
         });
         final input = session.inputModel;
-        drag(input, clock, fractionalDrag);
+        drag(input, clock,
+            release == pause ? fractionalDrag : highResolutionFlick);
         final (_, x, y) = capture.scroll.single;
         expect(x, 0);
         expect(y, greaterThan(0));

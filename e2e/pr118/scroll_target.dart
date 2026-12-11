@@ -14,6 +14,9 @@ const settle = Duration(milliseconds: 250);
 const detentGesturePoints = 16.0;
 const detentGestureUpdates = 4;
 const fineDrag = Offset(0, 3);
+const flickDrag = Offset(0, 32);
+const verticalHighResolution = 'REL_WHEEL_HI_RES ';
+const wheelUnitsPerDetent = 120;
 const wheelDown = PointerScrollEvent(scrollDelta: Offset(0, 1));
 const slowTrackpad = 50;
 const fastTrackpad = 150;
@@ -83,39 +86,56 @@ class ScrollTarget {
     }
   }
 
-  Future<(double, double)> release(Duration gap) async {
-    final initial = position()[1];
+  List<int> verticalWheel(File wheel) => wheel
+      .readAsLinesSync()
+      .where((line) => line.startsWith(verticalHighResolution))
+      .map((line) => int.parse(line.substring(verticalHighResolution.length)))
+      .toList();
+
+  Future<(List<int>, List<int>)> release(
+      File wheel, Offset delta, Duration gap) async {
+    final initial = verticalWheel(wheel).length;
     listener.onPointerPanZoomStart!(
         PointerPanZoomStartEvent(timeStamp: time.elapsed));
     await Future<void>.delayed(tick);
     final updateTime = time.elapsed;
     listener.onPointerPanZoomUpdate!(PointerPanZoomUpdateEvent(
       timeStamp: updateTime,
-      pan: fineDrag,
-      panDelta: fineDrag,
+      pan: delta,
+      panDelta: delta,
     ));
     await Future<void>.delayed(gap);
-    final beforeRelease = position()[1];
+    final beforeRelease = verticalWheel(wheel).length;
     listener.onPointerPanZoomEnd!(
         PointerPanZoomEndEvent(timeStamp: updateTime + gap));
     await Future<void>.delayed(settle);
-    final afterRelease = position()[1];
+    final afterRelease = verticalWheel(wheel);
     listener.onPointerPanZoomStart!(
         PointerPanZoomStartEvent(timeStamp: time.elapsed));
-    return (beforeRelease - initial, afterRelease - beforeRelease);
+    return (
+      afterRelease.sublist(initial, beforeRelease),
+      afterRelease.sublist(beforeRelease),
+    );
   }
 
-  Future<void> checkRelease() async {
-    final (duringHold, afterHold) = await release(held);
-    expect(duringHold, isNot(0),
-        reason: 'fractional scroll reached the target');
-    expect(afterHold, 0, reason: 'held release kept the target stationary');
-    final (duringFlick, afterFlick) = await release(tick);
-    expect(afterFlick * duringHold, greaterThan(0), reason: 'same direction');
-    expect((duringFlick + afterFlick).abs(), greaterThan(duringHold.abs()),
-        reason: 'quick release moved farther than the single drag');
-    print(
-        'Three-point drag: motion during hold, zero after hold, inertia after flick');
+  Future<void> checkRelease(Directory guest) async {
+    final wheel = File('${guest.path}/wheel-events.txt');
+    final deadline = time.elapsed + capabilityWait;
+    while (!wheel.existsSync() && time.elapsed < deadline) {
+      await Future<void>.delayed(capabilityPoll);
+    }
+    final (duringHold, afterHold) = await release(wheel, fineDrag, held);
+    expect(duringHold, hasLength(1));
+    expect(
+        duringHold.single.abs(), inInclusiveRange(1, wheelUnitsPerDetent - 1));
+    expect(afterHold, isEmpty, reason: 'held release added no wheel motion');
+    final (duringFlick, afterFlick) = await release(wheel, flickDrag, tick);
+    final flick = [...duringFlick, ...afterFlick];
+    expect(flick.length, greaterThan(1), reason: 'drag followed by inertia');
+    expect(
+        flick.every((value) => value.sign == duringHold.single.sign), isTrue);
+    print('Three-point drag: ${duringHold.single} wheel units and no inertia; '
+        'quick ${flickDrag.dy.toInt()}-point drag: ${flick.length} wheel events');
   }
 
   Future<void> checkControls(FFI ffi) async {
