@@ -3,6 +3,7 @@
 import csv
 from dataclasses import replace
 from io import BytesIO
+import tomllib
 
 from assertions import check_cursor, click
 from desktop import run, wait_for
@@ -14,6 +15,8 @@ LARGE = (920, 750)
 SMALL = (780, 640)
 DISPLAY_BUTTON_OFFSET = (-36, 56)
 MENU_BOUNDS = (-25, 20, 230, 400)
+TITLE_BAR_Y = 18
+CHECKBOX_LEFT_OF_LABEL = 17
 
 
 def zoom_label(viewer, box):
@@ -24,20 +27,39 @@ def zoom_label(viewer, box):
     labels = [row for row in csv.DictReader(words.splitlines(), delimiter="\t") if row["text"]]
     for first, second in zip(labels, labels[1:]):
         if (first["text"], second["text"]) == ("Zoom", "cursor") and first["line_num"] == second["line_num"]:
-            return (box[0] + int(first["left"]) + int(first["width"]) // 2,
+            return (box[0] + int(first["left"]) - CHECKBOX_LEFT_OF_LABEL,
                     box[1] + int(first["top"]) + int(first["height"]) // 2)
     return None
 
 
-def toggle_zoom(viewer, window):
+def toggle_zoom(viewer, window, enabled):
     x1, y1, x2, _ = viewer.window_bounds(window)
-    x = (x1 + x2) // 2 + DISPLAY_BUTTON_OFFSET[0]
+    center = (x1 + x2) // 2
+    x = center + DISPLAY_BUTTON_OFFSET[0]
     y = y1 + DISPLAY_BUTTON_OFFSET[1]
     viewer.xdo("mousemove", "--sync", x, y, "click", 1)
     left, top, right, bottom = MENU_BOUNDS
-    position = wait_for("The Display menu did not show Zoom cursor",
-                        lambda: zoom_label(viewer, (x + left, y + top, x + right, y + bottom)))
+    box = (x + left, y + top, x + right, y + bottom)
+    previous = None
+
+    def stable_checkbox():
+        nonlocal previous
+        position = zoom_label(viewer, box)
+        stable = position if position == previous else None
+        previous = position
+        return stable
+
+    position = wait_for("The Display menu did not show a stable Zoom cursor checkbox", stable_checkbox)
     viewer.xdo("mousemove", "--sync", *position, "click", 1)
+    profile, = (viewer.config / "peers").glob("*.toml")
+    wait_for(f"The controller did not save Zoom cursor = {enabled}",
+             lambda: zoom_enabled(profile) == enabled)
+    viewer.xdo("mousemove", "--sync", center, y1 + TITLE_BAR_Y, "click", 1)
+
+
+def zoom_enabled(profile):
+    with profile.open("rb") as file:
+        return tomllib.load(file).get("options", {}).get("zoom-cursor") == "Y"
 
 
 def zoom_resize(run):
@@ -56,11 +78,11 @@ def zoom_resize(run):
     for name, enabled, size in stages:
         if size != previous_size:
             viewer.fit_window(window, size)
-        if enabled != previous_zoom:
-            toggle_zoom(viewer, window)
         evidence = run.evidence / name
         evidence.mkdir()
         try:
+            if enabled != previous_zoom:
+                toggle_zoom(viewer, window, enabled)
             snapshot, cursor = check_cursor(viewer, replace(case, zoom=enabled), window, source=source,
                                             shape=case.cursor, evidence=evidence)
             cursor["input"] = click(viewer, host, snapshot, target=MARKERS[1][0])
