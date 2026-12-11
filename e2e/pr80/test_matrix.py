@@ -15,7 +15,9 @@ class AcceptanceTest(unittest.TestCase):
         self.test_commit = "test-branch-commit"
         self.case = asdict(next(iter(first_phase())))
         self.packages = {"pr": {"source": SOURCES["pr"], "sha256": "verified-digest"}}
-        self.row = {**self.case, "status": "passed", "test_commit": self.test_commit, "packages": self.packages}
+        self.cursor = {"native": {"size": [32, 32]}}
+        self.row = {**self.case, "status": "passed", "test_commit": self.test_commit, "packages": self.packages,
+                    "assertions": {"first": self.cursor}}
 
     def result(self, **changes):
         with TemporaryDirectory() as directory:
@@ -23,10 +25,25 @@ class AcceptanceTest(unittest.TestCase):
             shard.mkdir()
             (shard / "results.json").write_text(json.dumps([{**self.row, **changes}]))
             report, _ = acceptance(Path(directory), test_commit=self.test_commit, packages=self.packages)
-        return next(row for row in report if row["id"] == self.case["id"])
+        return next(row for row in report if row["id"] == changes.get("id", self.case["id"]))
 
     def test_matching_result_passes(self):
         self.assertEqual(self.result()["status"], "passed")
+
+    def test_passing_result_requires_assertions(self):
+        self.row.pop("assertions")
+        for changes in ({}, {"assertions": {}}, {"assertions": {"first": {}}}):
+            with self.subTest(changes=changes):
+                result = self.result(**changes)
+                self.assertEqual(result["status"], "failed")
+                self.assertIn("assertion evidence", result["reason"])
+
+    def test_zoom_requires_every_stage(self):
+        case = next(asdict(case) for case in first_phase() if case.suite == "zoom")
+        evidence = dict.fromkeys(("off-large", "off-small", "on-small", "on-large", "off-again"), self.cursor)
+        self.assertEqual(self.result(**case, assertions=evidence)["status"], "passed")
+        evidence.pop("off-again")
+        self.assertIn("off-again", self.result(**case, assertions=evidence).get("reason", ""))
 
     def test_passing_result_with_wrong_metadata_is_rejected(self):
         for changes, reason in (

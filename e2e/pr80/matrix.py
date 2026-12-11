@@ -15,6 +15,15 @@ VIEWS = ("original", "adaptive", "custom75")
 CURSORS = ("custom32", "custom64")
 PEERS = (("pr", "pr"), ("master", "master"), ("pr", "master"),
          ("master", "pr"), ("pr", "1.4.9"), ("1.4.9", "pr"))
+ASSERTION_FIELDS = {
+    "cold": {"first": dict},
+    "compat": {"first": dict, "changed": dict, "reconnected": dict},
+    "zoom": dict.fromkeys(("off-large", "off-small", "on-small", "on-large", "off-again"), dict),
+    "overlay": {"states": list, "overflow": dict},
+    "drag": {"input": list, "destination_cursor": dict, "view_scales": list},
+    "replay": {"initial": dict, "switched": dict, "replayed": dict, "sent": list,
+               "native_registrations_before": int, "native_registrations_after": int},
+}
 
 
 @dataclass(frozen=True)
@@ -99,6 +108,18 @@ def result_error(result, case, *, test_commit, packages):
         expected = {version: packages[version] for version in versions if version in packages}
         if versions != expected.keys() or result.get("packages") != expected:
             return "Peer package manifests differ from the verified run artifacts"
+        return assertion_error(case["suite"], result.get("assertions"))
+    return None
+
+
+def assertion_error(suite, assertions):
+    if not isinstance(assertions, dict):
+        return "Missing assertion evidence"
+    fields = ASSERTION_FIELDS[suite.partition("-")[0]]
+    missing = [field for field, kind in fields.items()
+               if type(assertions.get(field)) is not kind or not assertions[field]]
+    if missing:
+        return f"Missing or invalid assertion evidence: {', '.join(missing)}"
     return None
 
 
