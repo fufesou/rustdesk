@@ -13,6 +13,7 @@ START_TEXT = "go home."
 PERIOD_TARGET = EVIDENCE / "period-target.json"
 TAP_OFFSET = EVIDENCE / "tap-offset.txt"
 FINGER_CONTACT_SECONDS = 0.12
+BACKSPACE_TAP_INTERVAL_SECONDS = 0.25
 
 
 def prepare_direct_touch():
@@ -68,11 +69,10 @@ def replace_word(dismiss_keyboard):
     open_keyboard()
     expect_text(START_TEXT, "Reopening Gboard preserved the sentence")
     bounds = keyboard_bounds()
-    for _ in "home":
+    for press, expected in enumerate(("go hom.", "go ho.", "go h.", "go .", "go."), start=1):
+        time.sleep(BACKSPACE_TAP_INTERVAL_SECONDS)
         key("Backspace", bounds)
-    expect_text("go .", "Backspace removed home and preserved the period")
-    key("Backspace", bounds)
-    expect_text("go.", "The next Backspace removed the preceding space")
+        expect_text(expected, f"Backspace {press} removed one character before the period")
     for letter in " now":
         key(letter, bounds)
     expect_text("go now.", "Gboard inserted the replacement word before the period")
