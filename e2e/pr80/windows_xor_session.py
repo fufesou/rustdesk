@@ -85,6 +85,9 @@ def read_target(path):
 
 def key_frame(message, display_index):
     if message.HasField("video_frame") and message.video_frame.display == display_index:
+        codec = message.video_frame.WhichOneof("union")
+        if codec != "vp8s":
+            raise AssertionError(f"The Windows host selected {codec}, expected VP8")
         return next((frame for frame in message.video_frame.vp8s.frames if frame.key), None)
     return None
 
@@ -154,7 +157,7 @@ def recorded_clicks(path):
 
 
 def observe_session(channel, fixture, *, password, directory):
-    peer = login(channel, password)
+    peer = login(channel, password, codec=proto.SupportedDecoding.VP8)
     print("Authenticated on the Windows direct session", flush=True)
     expected = read_target(directory / "target.txt")
     target, display = frame_target(channel, peer, expected)

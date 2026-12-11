@@ -69,9 +69,9 @@ class Channel:
             raise TimeoutError(f"No {description} arrived on the loopback session") from error
 
 
-def login(channel, password):
+def login(channel, password, *, codec=proto.SupportedDecoding.Auto):
     challenge = channel.until("login challenge", lambda message: message.HasField("hash")).hash
-    options = proto.OptionMessage(supported_decoding=proto.SupportedDecoding(ability_vp8=1),
+    options = proto.OptionMessage(supported_decoding=proto.SupportedDecoding(ability_vp8=1, prefer=codec),
                                   disable_audio=proto.OptionMessage.Yes)
     channel.send(login_request=proto.LoginRequest(username=LOOPBACK, password=response(password, challenge),
                                                   my_id="pr80-observer", my_name="Cursor observer", version=VERSION,
