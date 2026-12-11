@@ -78,8 +78,10 @@ def first_phase():
         shape = "custom64" if controller == "pr" else "custom32"
         yield Case(f"x11-dual-{controller}", "dual", controller=controller, host=PROTOCOL_FIXTURE,
                    host_dpi=DUAL_DPI, zoom=True, cursor=shape)
-    for suite in ("overlay", "drag", "replay"):
+    for suite in ("overlay", "drag"):
         yield Case(f"x11-{suite}", suite)
+    yield Case("x11-replay", "replay", host=PROTOCOL_FIXTURE, zoom=True)
+    yield Case("x11-replay-dual", "replay-dual", host=PROTOCOL_FIXTURE, zoom=True, cursor="custom64")
     yield Case("x11-keyboard-permission", "permission")
     yield Case("x11-keyboard-permission-100-200", "permission-hidpi", host_dpi=200)
     yield Case("x11-thin-alpha", "thin-alpha", cursor="thin-alpha")

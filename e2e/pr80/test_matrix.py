@@ -8,7 +8,7 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from inputs import BRIDGE_FILES, SOURCES, peer_input, sha256
-from matrix import WIN32_XOR_EVIDENCE, acceptance, extension_matrix, first_phase
+from matrix import PROTOCOL_FIXTURE, WIN32_XOR_EVIDENCE, acceptance, extension_matrix, first_phase, package_versions
 from permission_evidence import forbidden_raster_errors
 
 
@@ -196,6 +196,15 @@ class ForbiddenRasterTest(unittest.TestCase):
 
 
 class ExtendedCoverageTest(unittest.TestCase):
+    def test_cursor_id_replay_declares_the_protocol_fixture_as_its_host(self):
+        cases = [case for case in first_phase() if case.suite.startswith("replay")]
+        self.assertEqual({case.id for case in cases}, {"x11-replay", "x11-replay-dual"})
+        for case in cases:
+            with self.subTest(case=case.id):
+                self.assertEqual(case.host, PROTOCOL_FIXTURE)
+                self.assertIs(case.zoom, True)
+                self.assertEqual(package_versions(case.controller, case.host), {case.controller})
+
     def test_win32_native_evidence_does_not_complete_the_remote_session(self):
         for source, evidence in WIN32_XOR_EVIDENCE.items():
             with self.subTest(source=source):
