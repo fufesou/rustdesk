@@ -31,6 +31,19 @@ jobs:
           path: guest-fixture
           sparse-checkout: e2e/pr118
           persist-credentials: false
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          ref: 3a89c194a3af3b68bb579932c29b2f260c3103b8
+          path: controller-fixture
+          sparse-checkout: e2e/pr116
+          persist-credentials: false
+      - name: Prepare the loopback controller
+        run: |
+          deps="$RUNNER_TEMP/pr119-python"
+          python3 -m pip install --target "$deps" --only-binary=:all: grpcio-tools==1.76.0 imageio-ffmpeg==0.6.0
+          PYTHONPATH="$deps" python3 -m grpc_tools.protoc \
+            -Ilibs/base/protos "--python_out=$deps" libs/base/protos/message.proto
+          echo "PYTHONPATH=$deps:$GITHUB_WORKSPACE/controller-fixture/e2e/pr116" >> "$GITHUB_ENV"
       - name: Fetch and verify the matching Ubuntu package
         env:
           GH_TOKEN: ${{ github.token }}
@@ -55,9 +68,7 @@ jobs:
         run: |
           test -c /dev/kvm
           sudo apt-get update -qq
-          sudo apt-get install -y -qq acl cloud-image-utils qemu-system-x86 qemu-utils \
-            dbus-x11 libayatana-appindicator3-1 libegl1 libgl1-mesa-dri openbox xauth xdotool xvfb
-          sudo apt-get -y -qq satisfy "$(dpkg-deb -f "$RUNNER_TEMP/rd-wayland.deb" Depends)"
+          sudo apt-get install -y -qq acl cloud-image-utils qemu-system-x86 qemu-utils
           sudo setfacl -m "u:$(id -u):rw" /dev/kvm
           bash e2e/pr119/wayland.sh "$RUNNER_TEMP/rd-wayland.deb" "$GITHUB_WORKSPACE/guest-fixture/e2e/pr118"
       - name: Record Wayland result

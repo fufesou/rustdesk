@@ -1,0 +1,62 @@
+"""Send ordinary remote input to a throwaway guest after password authentication."""
+
+import os
+from pathlib import Path
+import socket
+import sys
+import time
+
+from controller import HOST, PORT, LEFT_DOWN, LEFT_UP, MOUSE_MOVE, Session, proto
+
+MARKER = "pr119wayland"
+EVENT_TIMEOUT = 8
+
+
+def move(session, x, y, mask=MOUSE_MOVE):
+    session.send(proto.Message(mouse_event=proto.MouseEvent(mask=mask, x=x, y=y)))
+
+
+def wait_for_file(path, expected):
+    deadline = time.monotonic() + EVENT_TIMEOUT
+    while time.monotonic() < deadline:
+        if path.is_file():
+            value = path.read_text().strip()
+            if expected(value):
+                return value
+        time.sleep(0.1)
+    raise TimeoutError(f"The guest did not report the expected {path.name} event")
+
+
+def verify_input(session, display, guest):
+    position = guest / "position"
+    initial = position.read_text().strip()
+    x = display.x + display.width // 2
+    y = display.y + display.height // 2
+    move(session, x, y)
+    first = wait_for_file(position, lambda point: point not in {"ready", initial})
+    move(session, x + display.width // 8, y)
+    wait_for_file(position, lambda point: point not in {"ready", initial, first})
+    print("PASS: the controlled Wayland window reported both remote pointer moves", flush=True)
+
+    move(session, x, y, LEFT_DOWN)
+    move(session, x, y, LEFT_UP)
+    for char in MARKER:
+        key = proto.KeyEvent(press=True, chr=ord(char), mode=proto.Legacy)
+        session.send(proto.Message(key_event=key))
+    wait_for_file(guest / "keyboard", lambda line: line == MARKER)
+    print("PASS: the controlled Wayland window received the exact keyboard marker", flush=True)
+
+
+def main():
+    guest = Path(sys.argv[1])
+    os.environ["RD_E2E_PASSWORD"] = (guest / "password").read_text().strip()
+    with socket.create_connection((HOST, PORT), timeout=15) as sock:
+        session = Session(sock)
+        display = session.login()
+        print("PASS: the loopback controller authenticated to the guest", flush=True)
+        verify_input(session, display, guest)
+        session.send(proto.Message(misc=proto.Misc(close_reason="Test completed")))
+
+
+if __name__ == "__main__":
+    main()
