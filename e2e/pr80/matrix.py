@@ -106,16 +106,33 @@ EXTENSIONS = {
     "overlay-renderers-and-scroll": ([5, 13, 14], "Requires overlay and scrolling evidence on non-X11 peers"),
     "macos-retina-legacy-and-sciter": ([8, 9], "Requires a Retina host, 1.4.9 macOS, x86 Sciter and a test relay"),
     "thin-alpha-and-predefined": ([10, 11], "Requires GUI fixtures for thin, translucent and predefined cursors"),
-    "win32-xor-cursor-and-keyboard-permission": ([12, 15], "Requires a Win32 monochrome cursor and permission toggles"),
+    "win32-xor-cursor-session": ([12], "Requires a remote session with a Win32 monochrome cursor and click verification"),
+    "keyboard-permission": ([15], "Requires an in-session keyboard and mouse permission toggle"),
     "web-cache-and-click": ([16], "Requires matching Web builds and browser endpoints"),
     "windows-7-8": ([], "Requires an isolated Windows 7/8 VM and a compatible PR package"),
     "mobile-cursor-session": ([], "Requires a matching Android APK and emulator session"),
 }
 
 
-def extension_matrix():
+WIN32_XOR_EVIDENCE = {
+    "source": "baa5cf583f0390c9aac62f3d213738d84099969a",
+    "test_commit": "c8b3cbee43f5f99f36fb43956182fe8d31c5b494",
+    "runner": "windows-2022",
+    "runner_image": "win22",
+    "runner_image_version": "20261129.381.1",
+    "artifact_url": "https://github.com/fufesou/rustdesk/actions/runs/48742080516/artifacts/16501059382",
+    "assertions": {"size": [34, 34], "hotspot": [18, 10]},
+}
+
+
+def extension_matrix(candidate_source):
     for name, (items, reason) in EXTENSIONS.items():
         yield {"id": f"extended-{name}", "pr_items": items, "status": "blocked", "reason": reason}
+    native = {"id": "extended-win32-xor-cursor-native", "pr_items": [12]}
+    if candidate_source == WIN32_XOR_EVIDENCE["source"]:
+        yield {**native, "status": "passed", **WIN32_XOR_EVIDENCE}
+    else:
+        yield {**native, "status": "blocked", "reason": "Requires native XOR cursor evidence for the pinned candidate"}
 
 
 def result_error(result, case, *, test_commit, packages):
@@ -228,14 +245,14 @@ def write_report(evidence, output, package_directory):
     errors.extend(package_errors)
     counts = {status: sum(item["status"] == status for item in report)
               for status in ("passed", "failed", "blocked", "missing")}
-    extra = [*desktop_matrix(), *extension_matrix()]
+    extra = [*desktop_matrix(), *extension_matrix(SOURCES["pr"])]
     output.write_text(json.dumps({"test_commit": test_commit, "required": report,
                                  "extended": extra, "counts": counts, "errors": errors}, indent=2) + "\n")
     summary = f"Required X11 cases ({len(report)}) · " + " · ".join(f"{key} {n}" for key, n in counts.items())
     print(summary)
     if step_summary := os.environ.get("GITHUB_STEP_SUMMARY"):
         with open(step_summary, "a") as file:
-            file.write(f"## PR 80 cursor E2E\n\n{summary}\n\nPhysical and extended cases with prerequisites: {len(extra)}.\n\n")
+            file.write(f"## PR 80 cursor E2E\n\n{summary}\n\nPhysical and extended cases: {len(extra)}.\n\n")
             for item in report:
                 if item["status"] != "passed":
                     file.write(f"- `{item['id']}` {item['status']} · {item.get('reason', 'see suite evidence')}\n")

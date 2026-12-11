@@ -7,7 +7,7 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from inputs import BRIDGE_FILES, SOURCES, peer_input, sha256
-from matrix import acceptance, first_phase
+from matrix import WIN32_XOR_EVIDENCE, acceptance, extension_matrix, first_phase
 
 
 class AcceptanceTest(unittest.TestCase):
@@ -104,6 +104,19 @@ class AcceptanceTest(unittest.TestCase):
                 result = self.result(**changes)
                 self.assertEqual(result["status"], "failed")
                 self.assertIn(reason, result["reason"])
+
+
+class ExtendedCoverageTest(unittest.TestCase):
+    def test_win32_native_evidence_does_not_complete_the_remote_session(self):
+        coverage = {row["id"]: row for row in extension_matrix(WIN32_XOR_EVIDENCE["source"])}
+        native = coverage["extended-win32-xor-cursor-native"]
+        self.assertEqual(native["status"], "passed")
+        self.assertEqual(native["pr_items"], [12])
+        self.assertEqual(coverage["extended-win32-xor-cursor-session"]["status"], "blocked")
+
+    def test_win32_native_evidence_cannot_pass_for_a_different_candidate(self):
+        coverage = {row["id"]: row for row in extension_matrix("different-source")}
+        self.assertEqual(coverage["extended-win32-xor-cursor-native"]["status"], "blocked")
 
 
 class PackageManifestTest(unittest.TestCase):
