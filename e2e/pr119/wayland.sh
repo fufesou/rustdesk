@@ -13,6 +13,9 @@ cp "$scripts/wayland_target.py" "$state/scripts/portable.py"
 # Use the fixture's private QEMU console for the local user's screen-sharing selection.
 sed -i 's|-vga virtio|-vga virtio -qmp "unix:$state/consent-monitor,server=on,wait=off"|' \
     "$state/scripts/boot_guest.sh"
+# The Noble guest's portal crashed after Start for both application builds.
+sed -i 's/^image=noble-/image=resolute-/; s|cloud-images.ubuntu.com/noble/current|cloud-images.ubuntu.com/resolute/current|' \
+    "$state/scripts/boot_guest.sh"
 
 guest() {
     ssh -i "$state/guest/key" -p 2222 -o BatchMode=yes -o ConnectTimeout=3 \
