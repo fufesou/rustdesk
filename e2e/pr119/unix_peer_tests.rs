@@ -120,39 +120,52 @@ async fn uinput_rejects_non_root_before_sending() -> ResultType<()> {
 }
 
 #[cfg(target_os = "macos")]
-#[test]
-fn url_rejects_other_executable_before_sending() -> ResultType<()> {
+#[tokio::test]
+async fn url_rejects_other_executable_before_sending() -> ResultType<()> {
+    use hbb_common::anyhow::Context;
+
     // Only the PID observation is simulated. The unrelated process never handles IPC.
-    let mut unrelated = std::process::Command::new("/bin/sleep").arg("10").spawn()?;
-    let result = check_url_handoff(unrelated.id());
-    unrelated.kill()?;
-    unrelated.wait()?;
-    result
+    let unrelated = tokio::process::Command::new("/bin/sleep")
+        .arg("10")
+        .kill_on_drop(true)
+        .spawn()
+        .context("Start the process used for the URL executable lookup")?;
+    let pid = unrelated.id().context("Resolve the unrelated process ID")?;
+    check_url_handoff(pid).await
 }
 
 #[cfg(target_os = "macos")]
-fn check_url_handoff(unrelated_pid: u32) -> ResultType<()> {
-    use std::{io::Read, time::Duration};
+async fn check_url_handoff(unrelated_pid: u32) -> ResultType<()> {
+    use hbb_common::anyhow::Context;
 
     for pid in [None, Some(unrelated_pid)] {
-        let (_address, listener) = PrivateAddress::bind()?;
-        URL_PID.with(|value| value.set(pid));
-        let result = crate::ipc::send_url_scheme(format!("rustdesk://{MARKER}"));
-        URL_PID.with(|value| value.set(None));
+        let (address, listener) = test_listener().context("Bind the private URL socket")?;
+        let path = address.0.clone();
+        // The synchronous URL entry owns its runtime and needs a separate thread.
+        let result = tokio::task::spawn_blocking(move || {
+            ADDRESS.with(|value| value.replace(Some(path)));
+            URL_PID.with(|value| value.set(pid));
+            let result = crate::ipc::send_url_scheme(format!("rustdesk://{MARKER}"));
+            URL_PID.with(|value| value.set(None));
+            ADDRESS.with(|value| value.replace(None));
+            result
+        })
+        .await
+        .context("Run the URL handoff")?;
         if pid.is_none() {
-            result?;
+            result.context("Send a URL to the matching private peer")?;
         } else {
             let error = result.expect_err("Accepted the simulated mismatched executable");
-            assert!(error
-                .to_string()
-                .starts_with("Peer executable path mismatch"));
+            assert!(
+                error
+                    .to_string()
+                    .starts_with("Peer executable path mismatch"),
+                "{error}"
+            );
         }
-        listener.set_nonblocking(true)?;
-        let (mut peer, _) = listener.accept()?;
-        peer.set_nonblocking(false)?;
-        peer.set_read_timeout(Some(Duration::from_millis(DEADLINE_MS)))?;
-        let mut data = Vec::new();
-        peer.read_to_end(&mut data)?;
+        let data = received(listener)
+            .await
+            .context("Read from the private URL socket")?;
         if pid.is_none() {
             assert_marker(&data);
         } else {
