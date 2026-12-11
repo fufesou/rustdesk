@@ -63,14 +63,17 @@ def forbidden_cursor(viewer):
 
 
 def blocked_click(session, scene, position):
-    session.host.xdo("mousemove", "--sync", *position, "click", 1)
+    host = session.host
+    host.xdo("mousemove", "--sync", *position, "click", 1)
     viewer = session.viewer
     viewer.xdo("mousemove", "--sync", *scene.screen_point(MARKERS[0][0]))
     disabled = wait_for("The controller did not show the forbidden cursor", lambda: forbidden_cursor(viewer))
-    start = len(session.host.input_events())
+    host.xdo("mousemove", "--sync", *MARKERS[1][0])
+    host.source_cursor(session.case.cursor)
+    start = len(host.input_events())
     viewer.xdo("click", 1)
     time.sleep(DENIED_CLICK_SECONDS)
-    if session.host.input_events()[start:]:
+    if host.input_events()[start:]:
         raise AssertionError("The receiver accepted a click after revoking keyboard and mouse permission")
     disabled.image.save(session.evidence / "forbidden.png")
     return {"cursor": disabled.evidence(), "receiver_input_events": 0}
