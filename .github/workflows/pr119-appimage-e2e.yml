@@ -1,0 +1,88 @@
+name: PR 119 single AppImage IPC
+
+on:
+  push:
+    branches: [e2e/pr119-desktop-ipc]
+    paths: [.github/workflows/pr119-appimage-e2e.yml]
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  appimage:
+    if: github.repository == 'fufesou/rustdesk'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 50
+    env:
+      RD_SOURCE: c6f3654278479ab663d9128764276b042f4ed276
+      RD_BUILD_RUN: '48687588749'
+      RD_DEB_ARTIFACT: '16476876176'
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          ref: ${{ env.RD_SOURCE }}
+          path: app
+          persist-credentials: false
+      - name: Verify the package and build the AppImage
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "$(git -C app rev-parse HEAD)" = "$RD_SOURCE"
+          out="$RUNNER_TEMP/pr119-appimage"
+          mkdir -p "$out"
+          run="repos/$GITHUB_REPOSITORY/actions/runs/$RD_BUILD_RUN"
+          test "$(gh api "$run" --jq 'select(.path == ".github/workflows/flutter-ci.yml") | .head_sha')" = "$RD_SOURCE"
+          digest="$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$RD_DEB_ARTIFACT" \
+            --jq 'select(.expired == false and .name == "rustdesk-1.5.5-x86_64.deb") | .digest')"
+          test -n "$digest"
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$RD_DEB_ARTIFACT/zip" > "$out/package.zip"
+          printf '%s  %s\n' "${digest#sha256:}" "$out/package.zip" | sha256sum --check
+          unzip -p "$out/package.zip" rustdesk-1.5.5-x86_64.deb > app/appimage/rustdesk.deb
+          printf 'Source: %s\nWorkflow: %s\nImage: %s %s\nPackage: %s %s\n' \
+            "$RD_SOURCE" "$GITHUB_SHA" "$ImageOS" "$ImageVersion" "$RD_DEB_ARTIFACT" "$digest" > "$out/provenance.txt"
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libarchive-tools libfuse2 dbus-x11 xvfb xauth
+          sudo pip3 install 'setuptools_scm<10' \
+            git+https://github.com/rustdesk-org/appimage-builder.git@4ea36c95c6f3e29ff3c35807c1651ba353302f21
+          cd app/appimage
+          ./build-apprun.sh x86_64
+          sudo appimage-builder --skip-tests --recipe AppImageBuilder-x86_64.yml
+          cmp AppDir/AppRun appimage-build/AppRun/v2.0.0/AppRun-Release-x86_64
+          images=(rustdesk-*-x86_64.AppImage)
+          test "${#images[@]}" -eq 1
+          install -m 755 "${images[0]}" "$RUNNER_TEMP/pr119.AppImage"
+      - name: Read the live configuration using a single AppImage mount
+        shell: bash
+        run: |
+          out="$RUNNER_TEMP/pr119-appimage"
+          export APPIMAGE="$RUNNER_TEMP/pr119.AppImage"
+          sha256sum "$APPIMAGE" >> "$out/provenance.txt"
+          sudo modprobe fuse
+          test -r /dev/fuse
+          test -w /dev/fuse
+          "$APPIMAGE" --appimage-mount > "$out/mount" &
+          runtime=$!
+          trap 'kill "$runtime" 2>/dev/null || true' EXIT
+          for attempt in {1..30}; do
+            kill -0 "$runtime"
+            if test -s "$out/mount"; then break; fi
+            sleep 1
+          done
+          APPDIR="$(head -n 1 "$out/mount")"
+          export APPDIR
+          mountpoint -q "$APPDIR"
+          test -x "$APPDIR/AppRun"
+          timeout 60s dbus-run-session -- xvfb-run -a \
+            python3 e2e/pr119/main_ipc.py "$APPDIR/AppRun" | tee "$out/main.txt"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: always()
+        with:
+          name: appimage-ipc-evidence
+          path: ${{ runner.temp }}/pr119-appimage/*.txt
+          retention-days: 7
+          if-no-files-found: warn
