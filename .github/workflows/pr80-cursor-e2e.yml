@@ -106,7 +106,7 @@ jobs:
         env:
           PR80_PACKAGES: ${{ runner.temp }}/pr80-packages
         run: |
-          sudo apt-get update -qq
+          bash e2e/pr80/linux-build.sh apt-update
           sudo apt-get install -y -qq xvfb xdotool wmctrl openbox xsettingsd dbus-x11 x11-utils x11-xserver-utils \
             libxcursor1 libxfixes3 libayatana-appindicator3-1 libegl1 libgl1-mesa-dri ffmpeg \
             protobuf-compiler python3-protobuf python3-pil python3-zstandard
@@ -200,7 +200,7 @@ jobs:
       - name: Check Web cursor pixels and hotspot in Chromium
         if: matrix.check == 'flutter'
         run: |
-          sudo apt-get update -qq
+          bash e2e/pr80/linux-build.sh apt-update
           sudo apt-get install -y -qq xvfb xdotool libxcursor1 libxfixes3 python3-pil
           timeout 60 /usr/bin/python3 e2e/pr80/test_web_cursor.py
           google-chrome --version

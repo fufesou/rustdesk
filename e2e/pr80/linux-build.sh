@@ -1,8 +1,13 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+update_ubuntu_packages() {
+  # All test packages come from Ubuntu. Other preinstalled runner feeds can return 403.
+  sudo apt-get -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- update -qq
+}
+
 install_deps() {
-  sudo apt-get update -qq
+  update_ubuntu_packages
   sudo apt-get install -y -qq clang cmake g++ jq libaom-dev libasound2-dev libayatana-appindicator3-dev \
     libclang-dev libdbus-1-dev libdrm-dev libegl-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \
     libgtk-3-dev libopus-dev libpam0g-dev libpulse-dev libsodium-dev libssl-dev libunwind-dev libva-dev \
@@ -70,6 +75,7 @@ rust_cursor_tests() {
 }
 
 case "$1" in
+  apt-update) update_ubuntu_packages ;;
   deps) install_deps ;;
   package) build_package ;;
   rust-tests)
