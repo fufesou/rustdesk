@@ -48,25 +48,28 @@ jobs:
       - uses: KyleMayes/install-llvm-action@ebc0426251bc40c7cd31162802432c68818ab8f0
         with:
           version: '15.0.6'
-      - uses: subosito/flutter-action@2783a3f08e1baf891508463f8c6653c258246225
-        with:
-          channel: stable
-          flutter-version: '3.24.5'
-          architecture: x64
-      - name: Prepare the pinned Windows Flutter engine
+      - name: Prepare the pinned Windows Flutter SDK and engine
         shell: pwsh
         run: |
-          flutter precache --windows
+          $sdkZip = Join-Path $env:RUNNER_TEMP 'flutter-sdk.zip'
+          Invoke-WebRequest -Uri https://storage.googleapis.com/flutter_infra_release/releases/stable/windows/flutter_windows_3.24.5-stable.zip -OutFile $sdkZip
+          if ((Get-FileHash $sdkZip).Hash -ne 'b8a7485acd3c6fb23a76b7ac09f89e8d93d62fbff7147c6f5f8c5686d949eeac') {
+            throw 'The Flutter SDK did not match the stable release digest'
+          }
+          & "$env:WINDIR/System32/tar.exe" -xf $sdkZip -C $env:RUNNER_TEMP
+          if ($LASTEXITCODE) { throw 'Could not extract the Flutter SDK' }
+          $sdk = Join-Path $env:RUNNER_TEMP 'flutter'
+          & "$sdk/bin/flutter.bat" precache --windows
           if ($LASTEXITCODE) { throw 'Could not prepare the Windows Flutter SDK' }
           Invoke-WebRequest -Uri https://github.com/rustdesk/engine/releases/download/main/windows-x64-release.zip -OutFile engine.zip
           if ((Get-FileHash engine.zip).Hash -ne 'ec8cabf36ee4ff24c8d98de25b00e70781eb03876265aee84d0fe554a110036e') {
             throw 'The custom Flutter engine did not match the source build digest'
           }
           Expand-Archive engine.zip -DestinationPath engine
-          $sdk = Split-Path (Split-Path (Get-Command flutter).Source)
           Copy-Item -Path engine/* -Destination "$sdk/bin/cache/artifacts/engine/windows-x64-release" -Recurse -Force
           git -C $sdk apply "$env:GITHUB_WORKSPACE/.github/patches/flutter_3.24.4_dropdown_menu_enableFilter.diff"
           if ($LASTEXITCODE) { throw 'Could not apply the Flutter SDK patch' }
+          "$sdk/bin" >> $env:GITHUB_PATH
       - uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9
         with:
           toolchain: stable
