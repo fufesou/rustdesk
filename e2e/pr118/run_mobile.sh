@@ -33,29 +33,28 @@ android() {
     adb install "$state/rustdesk.apk"
     adb shell getprop ro.build.version.sdk > "$PR118_EVIDENCE/android-api.txt"
     test "$(cat "$PR118_EVIDENCE/android-api.txt")" = "$PR118_API"
+    prepare_android_guest
     start_observer
     adb shell am start -W -n com.carriez.flutter_hbb/.MainActivity
     wait "$observer"
-    android_guest
+    python3 "$scripts/wheel_probe.py" verify-mobile "$state/guest/share" \
+        | tee "$PR118_EVIDENCE/android-linux-wheel.txt"
 }
 
-android_guest() {
-    local guest="$state/guest"
+prepare_android_guest() {
     local packages=("$RUNNER_TEMP"/pr118-mobile-host/*.deb)
     [[ ${#packages[@]} == 1 && -f "${packages[0]}" ]]
     (umask 077; jq -ej .PR118_PASSWORD "$state/config.json" > "$state/guest-password")
     trap finish_android_guest EXIT
-    PR118_BACKEND=installed PR118_GUEST_PASSWORD_FILE="$state/guest-password" \
-        bash "$scripts/boot_guest.sh" "$guest" "${packages[0]}" high-resolution \
+    PR118_BACKEND=installed PR118_GUEST_FORWARD_PORT=21119 PR118_GUEST_PASSWORD_FILE="$state/guest-password" \
+        bash "$scripts/boot_guest.sh" "$state/guest" "${packages[0]}" high-resolution \
         > "$state/guest.log" 2>&1
-    adb shell am force-stop com.carriez.flutter_hbb
-    adb install -r "$state/rustdesk-guest.apk"
-    adb shell am start -W -n com.carriez.flutter_hbb/.MainActivity
-    python3 "$scripts/wheel_probe.py" verify-mobile "$guest/share" \
-        | tee "$PR118_EVIDENCE/android-linux-wheel.txt"
 }
 
 finish_android_guest() {
+    adb logcat -d -s flutter \
+        | sed -n '/PR118 \(wire\|Linux wheel\) /s/.*PR118 /PR118 /p' \
+        > "$PR118_EVIDENCE/android-probe.log"
     if [[ -f "$state/guest/qemu.pid" ]]; then
         kill "$(cat "$state/guest/qemu.pid")"
     fi

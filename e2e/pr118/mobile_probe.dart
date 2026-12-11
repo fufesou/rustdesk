@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/widgets.dart';
 import 'package:flutter_hbb/consts.dart';
@@ -8,18 +9,18 @@ import 'package:flutter_hbb/models/platform_model.dart';
 import 'package:uuid/uuid.dart';
 
 const address = String.fromEnvironment('PR118_ADDRESS');
+const guestAddress = '10.0.2.2:21119';
 const password = String.fromEnvironment('PR118_PASSWORD');
-const receiver = String.fromEnvironment('PR118_RECEIVER', defaultValue: 'wire');
 const loginTimeout = Duration(seconds: 15);
 const motion = (2, -3);
 const guestMotion = (241, -361);
 const scrollTypes = ['trackpad_high_resolution', 'trackpad_smooth'];
 
-Future<UuidValue> openSession() async {
+Future<UuidValue> openSession(String endpoint) async {
   final session = const Uuid().v4obj();
   final result = bind.sessionAddSync(
     sessionId: session,
-    id: address,
+    id: endpoint,
     isFileTransfer: false,
     isViewCamera: false,
     isPortForward: false,
@@ -36,7 +37,7 @@ Future<UuidValue> openSession() async {
     throw StateError('Mobile RustDesk rejected the session');
   }
   final login = Completer<void>();
-  bind.sessionStart(sessionId: session, id: address).listen((event) {
+  bind.sessionStart(sessionId: session, id: endpoint).listen((event) {
     if (event is! EventToUI_Event || login.isCompleted) return;
     if (event.field0 == 'close') {
       login.completeError(StateError('Mobile session closed before login'));
@@ -52,14 +53,28 @@ Future<UuidValue> openSession() async {
   return session;
 }
 
-Future<void> sendScroll(UuidValue session, String reverse) async {
+Future<void> sendScroll(UuidValue session, String reverse, bool guest) async {
   await bind.sessionSetReverseMouseWheel(sessionId: session, value: reverse);
-  final (x, y) = receiver == 'wire' ? motion : guestMotion;
-  final types = receiver == 'wire' ? scrollTypes : [scrollTypes.first];
+  final (x, y) = guest ? guestMotion : motion;
+  final types = guest ? [scrollTypes.first] : scrollTypes;
   for (final type in types) {
     await bind.sessionSendMouse(
         sessionId: session,
         msg: jsonEncode({'type': type, 'x': '$x', 'y': '$y'}));
+  }
+}
+
+Future<void> probe(String endpoint, {required bool guest}) async {
+  final label = guest ? 'Linux wheel' : 'wire';
+  try {
+    final session = await openSession(endpoint);
+    debugPrint('PR118 $label login complete');
+    await sendScroll(session, '', guest);
+    await sendScroll(session, 'Y', guest);
+    debugPrint('PR118 $label motion submitted');
+  } catch (error) {
+    debugPrint('PR118 $label failed with ${error.runtimeType}');
+    rethrow;
   }
 }
 
@@ -72,7 +87,6 @@ Future<void> main() async {
     throw StateError('The mobile test needs a direct address and password');
   }
   await platformFFI.init(kAppTypeMain);
-  final session = await openSession();
-  await sendScroll(session, '');
-  await sendScroll(session, 'Y');
+  await probe(address, guest: false);
+  if (Platform.isAndroid) await probe(guestAddress, guest: true);
 }

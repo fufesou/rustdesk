@@ -16,6 +16,7 @@ image=noble-server-cloudimg-amd64.img
 image_url=https://cloud-images.ubuntu.com/noble/current
 ssh_port=2222
 direct_port=21118
+forward_port=${PR118_GUEST_FORWARD_PORT:-$direct_port}
 
 fetch_image() {
     curl --fail --silent --show-error --location --retry 3 "$image_url/$image" -o "$state/$image"
@@ -47,7 +48,7 @@ start_guest() {
     qemu-system-x86_64 -enable-kvm -cpu host -smp 4 -m 4096 -display none -vga virtio \
         -drive "if=virtio,format=qcow2,file=$state/guest.qcow2" \
         -drive "if=virtio,format=raw,file=$state/seed.img,readonly=on" \
-        -nic "user,model=virtio-net-pci,hostfwd=tcp:127.0.0.1:$ssh_port-:22,hostfwd=tcp:127.0.0.1:$direct_port-:21118" \
+        -nic "user,model=virtio-net-pci,hostfwd=tcp:127.0.0.1:$ssh_port-:22,hostfwd=tcp:127.0.0.1:$forward_port-:$direct_port" \
         -virtfs "local,path=$share,mount_tag=pr118,security_model=none" \
         -serial "file:$state/guest-console.log" -daemonize -pidfile "$state/qemu.pid"
 }
