@@ -14,19 +14,22 @@ SUITE_FILTERS = {
 }
 PR_TESTS = {
     "linux": [
-        "ipc::unix_credentials::e2e_peer_tests::main_checks_kernel_uid_on_private_connection",
-        "ipc::unix_credentials::e2e_peer_tests::uinput_checks_kernel_uid_on_private_connection",
+        "ipc::unix_credentials::e2e_peer_tests::main_rejects_wrong_uid_before_sending",
+        "ipc::unix_credentials::e2e_peer_tests::uinput_rejects_non_root_before_sending",
         "ipc::unix_credentials::tests::main_and_uinput_accept_unlinked_executable",
         "ipc::unix_credentials::tests::scoped_server_uids",
         "ipc::unix_credentials::tests::service_sync_requires_main_listener_owner",
     ],
     "darwin": [
-        "ipc::unix_credentials::e2e_peer_tests::main_checks_kernel_uid_on_private_connection",
+        "ipc::unix_credentials::e2e_peer_tests::main_rejects_wrong_uid_before_sending",
+        "ipc::unix_credentials::e2e_peer_tests::url_rejects_other_executable_before_sending",
         "ipc::unix_credentials::tests::scoped_server_uids",
     ],
     "win32": [
         "ipc::ipc_auth::tests::windows_main_peer_requires_the_expected_account",
         "ipc::ipc_windows::tests::windows_cm_accepts_the_expected_user_and_session",
+        "ipc::ipc_windows::tests::windows_ipc_rejects_untrusted_server_before_sending",
+        "ipc::ipc_windows::e2e_pipe_tests::cm_rejects_untrusted_permissions_before_sending",
         "server::terminal_helper::tests::terminal_pipes_verify_the_client_process",
     ],
 }
@@ -79,16 +82,54 @@ def run_tests(executable, result, required):
         raise RuntimeError(f"Native IPC tests failed or did not run. Missing passes: {sorted(missing)}")
 
 
+def insert_once(path, anchor, insertion, *, before=False):
+    source = path.read_text(encoding="utf-8")
+    if source.count(anchor) != 1 or insertion in source:
+        raise RuntimeError(f"Cannot register the private IPC fixture in {path}")
+    replacement = insertion + anchor if before else anchor + insertion
+    path.write_text(source.replace(anchor, replacement), encoding="utf-8")
+
+
+def register_unix_fixture():
+    # These test-only overrides redirect connects in the disposable checkout.
+    # The production UID, executable identity, and message checks still run.
+    credentials = Path("src/ipc/unix_credentials.rs")
+    with credentials.open("a", encoding="utf-8") as source:
+        source.write(
+            '\n#[cfg(test)]\n#[path = "../../../e2e/pr119/unix_peer_tests.rs"]\n'
+            'pub(super) mod e2e_peer_tests;\n'
+        )
+    insert_once(
+        Path("src/ipc.rs"),
+        "async fn connect_with_path(ms_timeout: u64, path: &str) -> ResultType<ConnectionTmpl<ConnClient>> {\n",
+        "    #[cfg(test)]\n"
+        "    let private = unix_credentials::e2e_peer_tests::private_address();\n"
+        "    #[cfg(test)]\n"
+        "    let path = private.as_deref().unwrap_or(path);\n",
+    )
+    if sys.platform == "darwin":
+        insert_once(
+            Path("src/ipc/auth.rs"),
+            "        peer_pid_from_fd(self.inner.get_ref().as_raw_fd())\n",
+            "        #[cfg(test)]\n"
+            "        if let Some(pid) = super::unix_credentials::e2e_peer_tests::simulated_url_pid() {\n"
+            "            return Some(pid);\n"
+            "        }\n",
+            before=True,
+        )
+
+
 def main():
     out = Path(os.environ["RUNNER_TEMP"]) / "pr119-evidence"
     frontend = os.environ["RD_FRONTEND"]
     pr = os.environ["RD_VARIANT"] == "pr"
     if pr and sys.platform in {"linux", "darwin"}:
-        # Register the fixture in the disposable source checkout so it can call the real guards.
-        with Path("src/ipc/unix_credentials.rs").open("a", encoding="utf-8") as source:
+        register_unix_fixture()
+    if pr and sys.platform == "win32":
+        with Path("src/ipc/windows.rs").open("a", encoding="utf-8") as source:
             source.write(
-                '\n#[cfg(test)]\n#[path = "../../../e2e/pr119/unix_peer_tests.rs"]\n'
-                'mod e2e_peer_tests;\n'
+                '\n#[cfg(test)]\n#[path = "../../../e2e/pr119/windows_pipe_tests.rs"]\n'
+                'mod e2e_pipe_tests;\n'
             )
     executable = build_test_binary(frontend, out.parent / "pr119-cargo.jsonl")
     with executable.open("rb") as artifact:
