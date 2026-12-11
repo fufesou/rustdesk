@@ -24,8 +24,8 @@ const closeTimeout = Duration(seconds: 5);
 const inertiaSample = Duration(milliseconds: 200);
 const legacyPortalBackends = {'kde-portal', 'cosmic-portal'};
 const portalBackends = {'gnome-portal', ...legacyPortalBackends};
-// The portable RustDesk window covers the center of the GTK target.
-const portalTarget = Offset(0.1, 0.8);
+// Keep the pointer clear of the RustDesk windows in the Wayland guest.
+const waylandTarget = Offset(0.1, 0.8);
 
 class NativeController extends RustdeskImpl {
   final smoothMotion = <(int, int)>[];
@@ -153,15 +153,16 @@ class RemoteSession {
   }
 }
 
-Future<void> moveToPortalTarget() async {
+Future<void> moveToWaylandTarget() async {
   final display = gFFI.ffiModel.pi.displays.single;
   await bind.sessionSendMouse(
       sessionId: gFFI.sessionId,
       msg: jsonEncode({
         'type': 'move',
-        'x': '${(display.x + display.width * portalTarget.dx).round()}',
-        'y': '${(display.y + display.height * portalTarget.dy).round()}',
+        'x': '${(display.x + display.width * waylandTarget.dx).round()}',
+        'y': '${(display.y + display.height * waylandTarget.dy).round()}',
       }));
+  await Future<void>.delayed(settle);
 }
 
 Future<void> checkPortalGesture(
@@ -302,7 +303,7 @@ void main() {
               reason: 'The guest accepted fresh screen sharing consent');
         }
         final target = ScrollTarget(listener, File(setting('TARGET')));
-        if (portalBackends.contains(backend)) await moveToPortalTarget();
+        if (gFFI.ffiModel.pi.isWayland) await moveToWaylandTarget();
         if (native != null) {
           await checkPortalGesture(target, native, interrupted);
           if (interrupted) return;

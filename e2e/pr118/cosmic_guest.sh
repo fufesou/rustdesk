@@ -4,7 +4,7 @@ set -euo pipefail
 share=/mnt/pr118
 export XDG_CURRENT_DESKTOP=COSMIC XDG_SESSION_TYPE=wayland
 if [[ ${1:-} == session ]]; then
-    exec env COSMIC_BACKEND=kms LIBSEAT_BACKEND=logind cosmic-comp > "$HOME/pr118-cosmic.log" 2>&1
+    exec env COSMIC_BACKEND=kms LIBSEAT_BACKEND=logind cosmic-comp > "$share/guest-cosmic.log" 2>&1
 fi
 
 export XDG_RUNTIME_DIR="/run/user/$(id -u)"
@@ -77,17 +77,22 @@ wait_for_session() {
         fi
         sleep 1
     done
-    cat "$HOME/pr118-cosmic.log" >&2
+    cat "$share/guest-cosmic.log" >&2
     echo 'The native COSMIC compositor did not start' >&2
     return 1
 }
 
 start_host() {
     dbus-update-activation-environment --systemd XDG_CURRENT_DESKTOP XDG_SESSION_TYPE WAYLAND_DISPLAY
+    systemctl --user start pipewire.socket wireplumber.service
+    test -S "$XDG_RUNTIME_DIR/pipewire-0"
     systemctl --user restart xdg-desktop-portal.service
     gdbus call --session --dest org.freedesktop.portal.Desktop --object-path /org/freedesktop/portal/desktop \
         --method org.freedesktop.DBus.Properties.Get org.freedesktop.portal.RemoteDesktop version
     gdbus wait --session --timeout 15 org.freedesktop.impl.portal.desktop.cosmic
+    nohup journalctl --user --no-pager -f -u xdg-desktop-portal.service \
+        -u xdg-desktop-portal-cosmic.service -u pipewire.service \
+        > "$share/guest-cosmic-services.log" 2>&1 </dev/null &
     mkdir -p "$bundle"
     dpkg-deb -x "$share/rustdesk.deb" "$bundle"
     export LD_LIBRARY_PATH="$bundle/usr/share/rustdesk/lib"
