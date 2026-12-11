@@ -80,17 +80,19 @@ void main() {
     platformFFI.setBindingForTesting(capture);
   });
 
-  test('high-resolution wheel keeps a quick flick and stops a held release',
-      () {
-    for (final release in [pause, frame]) {
+  test('high-resolution wheel keeps inertia only for a large quick flick', () {
+    for (final (delta, release, hasInertia) in [
+      (fractionalDrag, pause, false),
+      (fractionalDrag, frame, false),
+      (highResolutionFlick, frame, true),
+    ]) {
       capture.scroll.clear();
       fakeAsync((clock) {
         final session = sessionWith(kPeerPlatformLinux, {
           kPlatformAdditionsSupportsHighResolutionScroll: true,
         });
         final input = session.inputModel;
-        drag(input, clock,
-            release == pause ? fractionalDrag : highResolutionFlick);
+        drag(input, clock, delta);
         final (_, x, y) = capture.scroll.single;
         expect(x, 0);
         expect(y, greaterThan(0));
@@ -100,7 +102,9 @@ void main() {
             PointerPanZoomEndEvent(timeStamp: clock.elapsed));
         clock.elapse(timeForFling);
         final afterRelease = capture.scroll.skip(1).where((e) => e.$3 != 0);
-        expect(afterRelease, release == pause ? isEmpty : isNotEmpty);
+        expect(afterRelease, hasInertia ? isNotEmpty : isEmpty,
+            reason:
+                '${delta.dy} logical pixels with a ${release.inMilliseconds} ms release');
         expect(afterRelease.every((e) => e.$3 > 0), isTrue);
       });
     }

@@ -182,8 +182,14 @@ jobs:
         run: |
           brew install nasm yasm
           export VCPKG_INSTALLED_ROOT="$RUNNER_TEMP/pr118-ios-vcpkg"
+          # libsodium-sys 0.2.7 cannot build its bundled source for this target.
+          jq '(.dependencies[] | select(type == "object" and .name == "libsodium") | .platform) |= "(" + . + ") | (ios & arm64)"' \
+            vcpkg.json > "$RUNNER_TEMP/pr118-ios-vcpkg.json"
+          cp "$RUNNER_TEMP/pr118-ios-vcpkg.json" vcpkg.json
           "$VCPKG_ROOT/vcpkg" install --triplet arm64-ios-simulator --x-install-root="$VCPKG_INSTALLED_ROOT"
           ln -s arm64-ios-simulator "$VCPKG_INSTALLED_ROOT/arm64-ios"
+          export SODIUM_LIB_DIR="$VCPKG_INSTALLED_ROOT/arm64-ios-simulator/lib"
+          test -s "$SODIUM_LIB_DIR/libsodium.a"
           SDKROOT=$(xcrun --sdk iphonesimulator --show-sdk-path)
           export SDKROOT
           cargo build --locked --features flutter,hwcodec --release --target aarch64-apple-ios-sim --lib

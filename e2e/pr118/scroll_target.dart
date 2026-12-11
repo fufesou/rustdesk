@@ -167,12 +167,19 @@ class ScrollTarget {
     expect(
         duringHold.single.abs(), inInclusiveRange(1, wheelUnitsPerDetent - 1));
     expect(afterHold, isEmpty, reason: 'held release added no wheel motion');
+    final (duringSmallFlick, afterSmallFlick) =
+        await release(wheel, fineDrag, tick);
+    final smallFlick = [...duringSmallFlick, ...afterSmallFlick];
+    expect(smallFlick, hasLength(1),
+        reason: 'quick release below one step added no wheel motion');
+    expect(smallFlick.single.sign, duringHold.single.sign);
     final (duringFlick, afterFlick) = await release(wheel, flickDrag, tick);
     final flick = [...duringFlick, ...afterFlick];
     expect(flick.length, greaterThan(1), reason: 'drag followed by inertia');
     expect(
         flick.every((value) => value.sign == duringHold.single.sign), isTrue);
-    print('Three-point drag: ${duringHold.single} wheel units and no inertia; '
+    print(
+        'Three-point drag: ${duringHold.single} wheel units with either release; '
         'quick ${flickDrag.dy.toInt()}-point drag: ${flick.length} wheel events');
   }
 
