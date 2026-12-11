@@ -1,0 +1,109 @@
+name: PR 119 macOS application IPC
+
+on:
+  push:
+    branches: [e2e/pr119-desktop-ipc]
+    paths: [.github/workflows/pr119-macos-app-e2e.yml, e2e/pr119/macos_app.py, e2e/pr119/main_ipc.py]
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  app:
+    if: github.repository == 'fufesou/rustdesk'
+    name: macOS app / ${{ matrix.variant }}
+    runs-on: macos-26-intel
+    timeout-minutes: 100
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { variant: pr, source: c6f3654278479ab663d9128764276b042f4ed276, run: '48687588749' }
+          - { variant: baseline, source: 16509d16a2f7c971c04293d6b27d62432e744387, run: '48496950728' }
+    env:
+      VCPKG_DEFAULT_HOST_TRIPLET: x64-osx
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          ref: ${{ matrix.source }}
+          path: app
+          submodules: recursive
+          persist-credentials: false
+      - name: Verify GUI session, source and Flutter bridge
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RD_SOURCE: ${{ matrix.source }}
+          BUILD_RUN: ${{ matrix.run }}
+        run: |
+          out="$RUNNER_TEMP/pr119-macos-evidence"
+          mkdir -p "$out"
+          test "$(git -C app rev-parse HEAD)" = "$RD_SOURCE"
+          if ! launchctl print "gui/$(id -u)" >/dev/null 2>&1; then
+            echo "::error::The macOS runner has no GUI login session"
+            exit 1
+          fi
+          producer="repos/$GITHUB_REPOSITORY/actions/runs/$BUILD_RUN"
+          test "$(gh api "$producer" --jq 'select(.path == ".github/workflows/flutter-ci.yml") | .head_sha')" = "$RD_SOURCE"
+          bridge="$(gh api "$producer/artifacts" --jq '.artifacts[] | select(.expired == false and .name == "bridge-artifact") | [.id, .digest] | @tsv')"
+          test -n "$bridge"
+          printf 'source=%s\nworkflow=%s\nrunner=%s %s %s\nbridge_run=%s\nbridge=%s\n' \
+            "$RD_SOURCE" "$GITHUB_SHA" "$ImageOS" "$ImageVersion" "$RUNNER_ARCH" "$BUILD_RUN" "$bridge" > "$out/provenance.txt"
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ matrix.run }}
+          name: bridge-artifact
+          path: app
+      - name: Install macOS build dependencies
+        run: |
+          brew install llvm pkg-config
+          cd "$RUNNER_TEMP"
+          curl --fail --silent --show-error --location --retry 2 \
+            https://www.nasm.us/pub/nasm/releasebuilds/2.16.03/macosx/nasm-2.16.03-macosx.zip \
+            -o nasm-2.16.03-macosx.zip
+          printf '%s  %s\n' '0d29bcd8a5fc617333f4549c7c1f93d1866a4a0915c40359e0a8585bb1a5aa75' nasm-2.16.03-macosx.zip | shasum -a 256 -c -
+          unzip -q nasm-2.16.03-macosx.zip
+          printf '%s\n' "$RUNNER_TEMP/nasm-2.16.03" >> "$GITHUB_PATH"
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
+        with:
+          channel: stable
+          flutter-version: '3.24.5'
+      - uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9 # v1
+        with:
+          toolchain: '1.81'
+          targets: x86_64-apple-darwin
+      - uses: lukka/run-vcpkg@b1a0dd252f06b9e25b3c022a9a03bd7a427fb6a2 # v11
+        with:
+          vcpkgDirectory: ${{ runner.temp }}/pr119-macos-vcpkg
+          vcpkgGitCommitId: 9e593bb18ea69cc5095e012465dcd675a822ed0d
+      - id: vcpkg-cache
+        uses: ./app/.github/actions/vcpkg-cache-restore
+        with:
+          name: x86_64-apple-darwin
+      - name: Build the unsigned RustDesk application
+        working-directory: app
+        env:
+          VCPKG_BINARY_SOURCES: ${{ steps.vcpkg-cache.outputs.binary-sources }}
+        run: |
+          "$VCPKG_ROOT/vcpkg" install --triplet x64-osx --x-install-root="$VCPKG_ROOT/installed"
+          sdk=$(dirname "$(dirname "$(command -v flutter)")")
+          git -C "$sdk" apply "$PWD/.github/patches/flutter_3.24.4_dropdown_menu_enableFilter.diff"
+          (cd flutter && flutter pub get --enforce-lockfile)
+          ./build.py --flutter --hwcodec --unix-file-copy-paste
+      - name: Validate main IPC and URL handoff from the same app bundle
+        shell: bash
+        working-directory: app
+        run: |
+          binary="$PWD/flutter/build/macos/Build/Products/Release/RustDesk.app/Contents/MacOS/RustDesk"
+          shasum -a 256 "$binary" >> "$RUNNER_TEMP/pr119-macos-evidence/provenance.txt"
+          python3 -u ../e2e/pr119/macos_app.py "$binary" | tee "$RUNNER_TEMP/pr119-macos-evidence/results.txt"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: always()
+        with:
+          name: macos-application-ipc-${{ matrix.variant }}
+          path: ${{ runner.temp }}/pr119-macos-evidence
+          retention-days: 7
