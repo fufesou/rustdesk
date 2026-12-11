@@ -22,7 +22,7 @@ defaults:
 
 jobs:
   android-x11:
-    name: Android ${{ matrix.android }} native keyboard to Linux X11
+    name: Android ${{ matrix.android }} ${{ matrix.scenario }} to Linux X11
     if: github.repository == 'fufesou/rustdesk'
     runs-on: ubuntu-24.04
     timeout-minutes: 120
@@ -30,8 +30,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { android: 14, api: 34 }
-          - { android: 10, api: 29 }
+          - { android: 14, api: 34, scenario: native keyboard }
+          - { android: 10, api: 29, scenario: native keyboard }
+          - { android: 14, api: 34, scenario: German AltGr, arguments: --german-altgr }
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
         with:
@@ -127,11 +128,11 @@ jobs:
           ram-size: 3072M
           disk-size: 4096M
           emulator-options: -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -camera-back none
-          script: dbus-run-session -- xvfb-run -a -s '-screen 0 1280x800x24 -nolisten tcp' /usr/bin/python3 -u e2e/pr17002/cases.py ${{ matrix.api }}
+          script: dbus-run-session -- xvfb-run -a -s '-screen 0 1280x800x24 -nolisten tcp' /usr/bin/python3 -u e2e/pr17002/cases.py ${{ matrix.api }} ${{ matrix.arguments }}
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         if: always()
         with:
-          name: pr17002-ime-evidence-api${{ matrix.api }}
+          name: pr17002-ime-evidence-api${{ matrix.api }}${{ matrix.arguments }}
           path: ${{ runner.temp }}/ime-evidence
           if-no-files-found: warn
           retention-days: 7
