@@ -32,15 +32,30 @@ def approve(ready):
             if item.get_role() == Atspi.Role.FRAME and item.get_name() == "Remote Desktop"
         )
         for dialog in dialogs:
-            for button in descendants(dialog):
-                if (button.get_role() == Atspi.Role.PUSH_BUTTON
-                        and button.get_name() == "Share"
-                        and button.get_state_set().contains(Atspi.StateType.SENSITIVE)
-                        and button.do_action(0)):
-                    ready.write_text("Approved the Remote Desktop Share dialog\n")
-                    return
+            if approve_dialog(Atspi, dialog):
+                ready.write_text("Approved the Remote Desktop Share dialog with input enabled\n")
+                return
         time.sleep(POLL_SECONDS)
     raise TimeoutError("GNOME did not present an enabled Remote Desktop Share button")
+
+
+def approve_dialog(atspi, dialog):
+    nodes = list(descendants(dialog))
+    for node in nodes:
+        if (node.get_role() in (atspi.Role.CHECK_BOX, atspi.Role.TOGGLE_BUTTON)
+                and node.get_name().casefold() == "allow remote interaction"
+                and node.get_n_actions() == 1):
+            if not node.get_state_set().contains(atspi.StateType.CHECKED):
+                node.do_action(0)
+                return False
+            return any(
+                button.get_role() == atspi.Role.PUSH_BUTTON
+                and button.get_name() == "Share"
+                and button.get_state_set().contains(atspi.StateType.SENSITIVE)
+                and button.do_action(0)
+                for button in nodes
+            )
+    return False
 
 
 def observe(log):

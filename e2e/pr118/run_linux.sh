@@ -36,7 +36,7 @@ start_portable() {
     local -a command=(xvfb-run -a -s '-screen 0 1280x800x24 -nolisten tcp' \
         /usr/bin/python3 "$test_dir/portable.py" "$bundle" "$host_home/password" "$host_home/position")
     if [[ "$PR118_BACKEND" == gnome-portal ]]; then
-        sudo apt-get install -y -qq gnome-shell xdg-desktop-portal-gnome pipewire at-spi2-core gir1.2-atspi-2.0 socat
+        sudo apt-get install -y -qq gnome-shell xdg-desktop-portal-gnome pipewire wireplumber at-spi2-core gir1.2-atspi-2.0 socat
         install -m 644 "$scripts/headless_gnome.sh" "$scripts/portal_probe.py" "$test_dir/"
         export PR118_PORTAL_DIR="$host_home"
         command=(bash "$test_dir/headless_gnome.sh" "$bundle" "$host_home")
