@@ -8,8 +8,9 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from inputs import BRIDGE_FILES, SOURCES, peer_input, sha256
-from matrix import PROTOCOL_FIXTURE, WIN32_XOR_EVIDENCE, acceptance, extension_matrix, first_phase, package_versions
+from matrix import PROTOCOL_FIXTURE, acceptance, extension_matrix, first_phase, package_versions
 from permission_evidence import forbidden_raster_errors
+from windows_evidence import WIN32_XOR_EVIDENCE, WIN32_XOR_SESSION_EVIDENCE
 
 
 class AcceptanceTest(unittest.TestCase):
@@ -214,7 +215,20 @@ class ExtendedCoverageTest(unittest.TestCase):
                 self.assertEqual(native["source"], source)
                 self.assertEqual(native["artifact_url"], evidence["artifact_url"])
                 self.assertEqual(native["pr_items"], [12])
-                self.assertEqual(coverage["extended-win32-xor-cursor-session"]["status"], "blocked")
+                if source not in WIN32_XOR_SESSION_EVIDENCE:
+                    self.assertEqual(coverage["extended-win32-xor-cursor-session"]["status"], "blocked")
+
+    def test_win32_remote_click_certificate_applies_only_to_the_tested_candidate(self):
+        for source, evidence in WIN32_XOR_SESSION_EVIDENCE.items():
+            with self.subTest(source=source):
+                coverage = {row["id"]: row for row in extension_matrix(source)}
+                session = coverage["extended-win32-xor-cursor-session"]
+                self.assertEqual(session["status"], "passed")
+                self.assertEqual(session["source"], source)
+                self.assertEqual(session["artifact_url"], evidence["artifact_url"])
+                self.assertEqual(session["controller"], PROTOCOL_FIXTURE)
+        coverage = {row["id"]: row for row in extension_matrix("different-source")}
+        self.assertEqual(coverage["extended-win32-xor-cursor-session"]["status"], "blocked")
 
     def test_win32_native_evidence_cannot_pass_for_a_different_candidate(self):
         coverage = {row["id"]: row for row in extension_matrix("different-source")}

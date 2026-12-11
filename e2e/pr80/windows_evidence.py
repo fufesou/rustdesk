@@ -1,0 +1,33 @@
+"""Hosted Windows measurements indexed by the tested product source."""
+
+WIN32_XOR_EVIDENCE = {
+    "baa5cf583f0390c9aac62f3d213738d84099969a": {
+        "test_commit": "c8b3cbee43f5f99f36fb43956182fe8d31c5b494",
+        "runner": "windows-2022",
+        "runner_image": "win22",
+        "runner_image_version": "20261129.381.1",
+        "artifact_url": "https://github.com/fufesou/rustdesk/actions/runs/48742080516/artifacts/16501059382",
+        "assertions": {"size": [34, 34], "hotspot": [18, 10]},
+    },
+    "9a2c50dca00bcca3f84e607a7bd0e280a7c68337": {
+        "test_commit": "efca74657635ce2c6ac58c08a1f2ea800871247d",
+        "runner": "windows-2022",
+        "runner_image": "win22",
+        "runner_image_version": "20261129.381.1",
+        "artifact_url": "https://github.com/fufesou/rustdesk/actions/runs/48767266859/artifacts/16518421182",
+        "assertions": {"size": [34, 34], "hotspot": [18, 10]},
+    },
+}
+
+WIN32_XOR_SESSION_EVIDENCE = {
+    "9a2c50dca00bcca3f84e607a7bd0e280a7c68337": {
+        "test_commit": "8ecfc4df940c374a258691e53fab035ffaf6feb9",
+        "runner": "windows-2022",
+        "runner_image": "win22",
+        "runner_image_version": "20261207.389.1",
+        "artifact_url": "https://github.com/fufesou/rustdesk/actions/runs/48810385961/artifacts/16536016869",
+        "controller": "protocol-fixture",
+        "host_sha256": "8cdb3b576ff5e05210782a09f2a4dcb5548ce6493d4bfa93aabbac366188c981",
+        "assertions": {"size": [34, 34], "hotspot": [18, 10], "click_offset": [-1, -1]},
+    },
+}

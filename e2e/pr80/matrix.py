@@ -9,6 +9,7 @@ import sys
 
 from inputs import SOURCES, peer_input
 from permission_evidence import PERMISSION_SUITES, forbidden_raster_errors, permission_error
+from windows_evidence import WIN32_XOR_EVIDENCE, WIN32_XOR_SESSION_EVIDENCE
 from xsettings_evidence import xsettings_error
 
 
@@ -129,29 +130,14 @@ EXTENSIONS = {
 }
 
 
-WIN32_XOR_EVIDENCE = {
-    "baa5cf583f0390c9aac62f3d213738d84099969a": {
-        "test_commit": "c8b3cbee43f5f99f36fb43956182fe8d31c5b494",
-        "runner": "windows-2022",
-        "runner_image": "win22",
-        "runner_image_version": "20261129.381.1",
-        "artifact_url": "https://github.com/fufesou/rustdesk/actions/runs/48742080516/artifacts/16501059382",
-        "assertions": {"size": [34, 34], "hotspot": [18, 10]},
-    },
-    "9a2c50dca00bcca3f84e607a7bd0e280a7c68337": {
-        "test_commit": "efca74657635ce2c6ac58c08a1f2ea800871247d",
-        "runner": "windows-2022",
-        "runner_image": "win22",
-        "runner_image_version": "20261129.381.1",
-        "artifact_url": "https://github.com/fufesou/rustdesk/actions/runs/48767266859/artifacts/16518421182",
-        "assertions": {"size": [34, 34], "hotspot": [18, 10]},
-    },
-}
-
-
 def extension_matrix(candidate_source):
+    session = WIN32_XOR_SESSION_EVIDENCE.get(candidate_source)
     for name, (items, reason) in EXTENSIONS.items():
-        yield {"id": f"extended-{name}", "pr_items": items, "status": "blocked", "reason": reason}
+        row = {"id": f"extended-{name}", "pr_items": items}
+        if name == "win32-xor-cursor-session" and session:
+            yield {**row, "status": "passed", "source": candidate_source, **session}
+        else:
+            yield {**row, "status": "blocked", "reason": reason}
     native = {"id": "extended-win32-xor-cursor-native", "pr_items": [12]}
     if evidence := WIN32_XOR_EVIDENCE.get(candidate_source):
         yield {**native, "status": "passed", "source": candidate_source, **evidence}
