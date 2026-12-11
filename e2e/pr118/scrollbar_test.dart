@@ -85,15 +85,18 @@ void main() {
     final ffi = gFFI;
     final session = RemoteSession(ffi, setting('ADDRESS'));
     final style = setting('VIEW');
-    await tester.runAsync(() async {
-      await bind.mainInit(appDir: setting('HOME'), customClientConfig: '');
-      session.start(File(setting('PASSWORD_FILE')).readAsStringSync().trim());
-    });
+    await tester.pumpWidget(const SizedBox.shrink());
+    var started = false;
     try {
-      await tester.runAsync(() async {
+      final ready = await tester.runAsync(() async {
+        await bind.mainInit(appDir: setting('HOME'), customClientConfig: '');
+        session.start(File(setting('PASSWORD_FILE')).readAsStringSync().trim());
+        started = true;
         await session.checkPeer();
         await setView(ffi, style);
+        return true;
       });
+      if (ready == null) return;
       await tester.pumpWidget(remoteImage(ffi));
       await tester.pump(layoutWait);
       final canvas = ffi.canvasModel;
@@ -117,7 +120,7 @@ void main() {
       print(
           'View $style retained scrollbar offsets ${offsets()} and pointer mapping');
     } finally {
-      await tester.runAsync(session.close);
+      if (started) await tester.runAsync(session.close);
     }
   }, timeout: const Timeout(testTimeout));
 }
