@@ -8,6 +8,7 @@ from pathlib import Path
 import sys
 
 from inputs import SOURCES, peer_input
+from xsettings_evidence import xsettings_error
 
 
 DPIS = (100, 200)
@@ -168,13 +169,14 @@ def result_error(result, case, *, test_commit, packages):
         expected = {version: packages[version] for version in versions if version in packages}
         if versions != expected.keys() or result.get("packages") != expected:
             return "Peer package manifests differ from the verified run artifacts"
-        return assertion_error(case["suite"], result.get("assertions"))
+        return assertion_error(case, result.get("assertions"))
     return None
 
 
-def assertion_error(suite, assertions):
+def assertion_error(case, assertions):
     if not isinstance(assertions, dict):
         return "Missing assertion evidence"
+    suite = case["suite"]
     fields = ASSERTION_FIELDS[suite.partition("-")[0]]
     missing = [field for field, kind in fields.items()
                if type(assertions.get(field)) is not kind or not assertions[field]]
@@ -188,6 +190,8 @@ def assertion_error(suite, assertions):
         denied = assertions["disabled"].get("receiver_input_events")
         if type(denied) is not int or denied != 0:
             return "Missing evidence that the receiver rejected the click while permission was disabled"
+    if suite == "xsettings":
+        return xsettings_error(assertions, expected_density=case["host_dpi"] / 100)
     return None
 
 

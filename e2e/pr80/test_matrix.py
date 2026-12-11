@@ -1,5 +1,6 @@
 """Verify that a passing result belongs to the configured run and peers."""
 
+from copy import deepcopy
 from dataclasses import asdict
 import json
 from pathlib import Path
@@ -115,6 +116,36 @@ class AcceptanceTest(unittest.TestCase):
                 result = self.result(**case, assertions=evidence)
                 self.assertEqual(result["status"], "failed")
                 self.assertIn("rejected the click", result["reason"])
+
+    def test_xsettings_requires_the_density_transition_and_two_successful_clicks(self):
+        case = next(asdict(case) for case in first_phase() if case.suite == "xsettings")
+        click = [{"event": "press", "x": 681, "y": 419}, {"event": "release", "x": 681, "y": 419}]
+        pixels = "a" * 64
+        stages = {
+            "unpublished": {"wire": {"density": 0.0, "cursor_id": 121, "pixels_sha256": pixels}, "input": click},
+            "published": {"wire": {"density": 2.0, "cursor_id": 122, "pixels_sha256": pixels}, "input": click},
+            "settings": {"read_errors": 0},
+        }
+        self.assertEqual(self.result(**case, assertions=stages)["status"], "passed")
+        for stage, fields, invalid, reason in (
+            ("unpublished", ("wire", "density"), 2, "density"),
+            ("published", ("wire", "density"), 0, "density"),
+            ("published", ("wire", "cursor_id"), 121, "cursor ID"),
+            ("published", ("wire", "pixels_sha256"), "b" * 64, "pixels"),
+            ("unpublished", ("input",), [], "click"),
+            ("published", ("input",), click[:1], "click"),
+            ("settings", ("read_errors",), 1, "read errors"),
+            ("settings", ("read_errors",), False, "read errors"),
+        ):
+            with self.subTest(stage=stage, fields=fields):
+                evidence = deepcopy(stages)
+                entry = evidence[stage]
+                for field in fields[:-1]:
+                    entry = entry[field]
+                entry[fields[-1]] = invalid
+                result = self.result(**case, assertions=evidence)
+                self.assertEqual(result["status"], "failed")
+                self.assertIn(reason, result["reason"])
 
 
 class ExtendedCoverageTest(unittest.TestCase):
