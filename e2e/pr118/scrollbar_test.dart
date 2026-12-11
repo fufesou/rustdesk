@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_hbb/common.dart' show gFFI, initGlobalFFI, isTest;
+import 'package:flutter_hbb/common/widgets/remote_input.dart';
 import 'package:flutter_hbb/consts.dart';
 import 'package:flutter_hbb/desktop/pages/remote_page.dart' show ImagePaint;
 import 'package:flutter_hbb/generated_bridge.dart';
@@ -75,8 +76,6 @@ void main() {
   testWidgets('Live wheel capability preserves scrollbar and pointer mapping',
       (tester) async {
     isTest = true;
-    tester.view.devicePixelRatio = 1;
-    tester.view.physicalSize = viewport;
     addTearDown(tester.view.resetDevicePixelRatio);
     addTearDown(tester.view.resetPhysicalSize);
     final library = DynamicLibrary.open(setting('LIBRARY'));
@@ -85,7 +84,8 @@ void main() {
     final ffi = gFFI;
     final session = RemoteSession(ffi, setting('ADDRESS'));
     final style = setting('VIEW');
-    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpWidget(RawPointerMouseRegion(
+        inputModel: ffi.inputModel, child: const SizedBox.expand()));
     var started = false;
     try {
       final ready = await tester.runAsync(() async {
@@ -93,10 +93,16 @@ void main() {
         session.start(File(setting('PASSWORD_FILE')).readAsStringSync().trim());
         started = true;
         await session.checkPeer();
-        await setView(ffi, style);
         return true;
       });
       if (ready == null) return;
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = viewport;
+      final configured = await tester.runAsync(() async {
+        await setView(ffi, style);
+        return true;
+      });
+      if (configured == null) return;
       await tester.pumpWidget(remoteImage(ffi));
       await tester.pump(layoutWait);
       final canvas = ffi.canvasModel;

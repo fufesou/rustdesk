@@ -49,6 +49,7 @@ class RemoteSession {
   late final StreamSubscription<EventToUI> subscription;
   final loggedIn = Completer<void>();
   final direct = Completer<bool>();
+  var receivedPeerInfo = false;
 
   RemoteSession(this.ffi, this.address);
 
@@ -88,6 +89,7 @@ class RemoteSession {
         if (!direct.isCompleted) direct.complete(message['direct'] == 'true');
       case 'peer_info':
         if (loggedIn.isCompleted) return;
+        receivedPeerInfo = true;
         try {
           await ffi.ffiModel.handlePeerInfo(message, address, false);
           loggedIn.complete();
@@ -118,7 +120,9 @@ class RemoteSession {
         ? portalLoginTimeout
         : targetLoginTimeout;
     await loggedIn.future.timeout(loginTimeout, onTimeout: () {
-      throw StateError('Missing the native peer_info login event');
+      throw StateError(receivedPeerInfo
+          ? 'The native peer_info event did not finish updating the controller'
+          : 'Missing the native peer_info login event');
     });
     expect(direct.isCompleted, isTrue,
         reason: 'Missing the native connection_ready event');
