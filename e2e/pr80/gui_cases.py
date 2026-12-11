@@ -11,6 +11,7 @@ from assertions import (COLOR_ERROR, MIN_CURSOR_SIDE, PIXEL_ERROR, Scene, assert
 from desktop import Blocked, Desktop, POLL_SECONDS, listening, run, video_markers, wait_for
 from fixture import CURSOR_COLORS, HOST_SIZE, MARKERS, make_cursor
 from protocol import REPLAY_DENSITY, REPLAY_IDS, observe, replay_peer
+from variants import dual_image
 from x11 import color_bounds, cursor_image, frame
 from zoom import zoom_resize
 
@@ -50,8 +51,8 @@ class GuiRun:
             if self.case.suite == "overlay":
                 return self.overlay()
             self.viewer = self.desktop("viewer", self.case.controller_dpi, "controller")
-            if self.case.suite == "replay":
-                return self.replay()
+            if self.case.suite in {"replay", "dual"}:
+                return self.replay() if self.case.suite == "replay" else dual_image(self)
             self.host = self.desktop("host", self.case.host_dpi, "receiver")
             self.start_host()
             if self.case.suite == "drag":

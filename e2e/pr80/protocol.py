@@ -22,6 +22,7 @@ CURSOR_BYTES_LIMIT = 4 * 1024 * 1024
 LOOPBACK = "127.0.0.1"
 VERSION = "1.5.5"
 REPLAY_IDS = {"custom32": 80001, "custom64": 80002}
+DUAL_CURSOR_ID = 80003
 REPLAY_DENSITY = 2
 IVF_FILE_HEADER = 32
 IVF_FRAME_HEADER = 12
@@ -102,6 +103,13 @@ def variant(shape):
             "hotspot": [shape.hotx, shape.hoty], "pixels_sha256": hashlib.sha256(pixels(shape)).hexdigest()}
 
 
+def cursor_data(cursor_id, source, density):
+    width, height = source.image.size
+    hotx, hoty = source.hotspot
+    return proto.CursorData(id=cursor_id, width=width, height=height, hotx=hotx, hoty=hoty,
+                            scale=density, colors=zstandard.ZstdCompressor().compress(source.image.tobytes()))
+
+
 def observe(password, source, expected_density):
     with socket.create_connection((LOOPBACK, PORT), timeout=TIMEOUT) as sock:
         channel = Channel(sock)
@@ -139,8 +147,10 @@ def video_frame():
 
 
 class Replay:
-    def __init__(self, password):
+    def __init__(self, password, *, capture_mouse):
         self.password = password
+        self.capture_mouse = capture_mouse
+        self.mouse_events = []
         self.ready = queue.Queue()
         self.writes = []
         self.ended = threading.Event()
@@ -178,24 +188,34 @@ class Replay:
                 message = channel.receive(time.monotonic() + TIMEOUT)
                 if message.HasField("test_delay") and message.test_delay.from_client:
                     channel.send(test_delay=message.test_delay)
+                if self.capture_mouse and message.HasField("mouse_event"):
+                    event = message.mouse_event
+                    self.mouse_events.append((event.mask, event.x, event.y))
 
-    def show(self, name, pixels_on_wire):
+    def connection(self):
         if not hasattr(self, "channel"):
             self.channel = self.ready.get(timeout=TIMEOUT)
-            if isinstance(self.channel, Exception):
-                raise self.channel
+        if isinstance(self.channel, Exception):
+            raise self.channel
+        return self.channel
+
+    def show(self, name, pixels_on_wire):
+        channel = self.connection()
         cursor_id = REPLAY_IDS[name]
         if pixels_on_wire:
             source = make_cursor(name, REPLAY_DENSITY)
-            width, height = source.image.size
-            hotx, hoty = source.hotspot
-            data = proto.CursorData(id=cursor_id, width=width, height=height, hotx=hotx, hoty=hoty,
-                                    scale=REPLAY_DENSITY, colors=zstandard.ZstdCompressor().compress(source.image.tobytes()))
-            self.channel.send(cursor_data=data)
+            data = cursor_data(cursor_id, source, REPLAY_DENSITY)
+            channel.send(cursor_data=data)
             self.writes.append({"message": "CursorData", "id": cursor_id, **variant(data)})
         else:
-            self.channel.send(cursor_id=cursor_id)
+            channel.send(cursor_id=cursor_id)
             self.writes.append({"message": "CursorId", "id": cursor_id})
+
+    def show_variants(self, *, outer, physical):
+        data = cursor_data(DUAL_CURSOR_ID, outer, 0)
+        data.high_resolution.CopyFrom(cursor_data(DUAL_CURSOR_ID, physical, REPLAY_DENSITY))
+        self.connection().send(cursor_data=data)
+        return {"id": data.id, "outer": variant(data), "high_resolution": variant(data.high_resolution)}
 
 
 def socket_ready(sock, timeout):
@@ -204,8 +224,8 @@ def socket_ready(sock, timeout):
 
 
 @contextmanager
-def replay_peer(password):
-    fixture = Replay(password)
+def replay_peer(password, *, capture_mouse=False):
+    fixture = Replay(password, capture_mouse=capture_mouse)
     with socket.socket() as listener:
         listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         listener.bind((LOOPBACK, PORT))
