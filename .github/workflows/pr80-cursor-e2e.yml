@@ -86,7 +86,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [cold-100-100, cold-100-200, cold-200-100, cold-200-200, compat, overlay, drag, replay]
+        suite: [cold-100-100, cold-100-200, cold-200-100, cold-200-200, compat, overlay, drag, replay, zoom]
     env:
       PR80_SUITE: ${{ matrix.suite }}
     steps:
@@ -110,6 +110,9 @@ jobs:
           sudo apt-get install -y -qq xvfb xdotool wmctrl openbox xsettingsd dbus-x11 x11-utils x11-xserver-utils \
             libxcursor1 libxfixes3 libayatana-appindicator3-1 libegl1 libgl1-mesa-dri ffmpeg \
             protobuf-compiler python3-protobuf python3-pil python3-zstandard
+          if [[ "$PR80_SUITE" == zoom ]]; then
+            sudo apt-get install -y -qq tesseract-ocr tesseract-ocr-eng
+          fi
           shopt -s nullglob
           for deb in "$PR80_PACKAGES"/peer-*/*.deb; do
             sudo apt-get -y -qq satisfy "$(dpkg-deb -f "$deb" Depends)"

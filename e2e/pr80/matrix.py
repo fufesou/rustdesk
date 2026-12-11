@@ -38,6 +38,8 @@ def first_phase():
                    view=view, zoom=zoom, cursor=cursor)
     for controller, host in PEERS:
         yield Case(f"x11-compat-{controller}-to-{host}", "compat", controller=controller, host=host)
+    for view in ("adaptive", "custom75"):
+        yield Case(f"x11-zoom-{view}", "zoom", host_dpi=200, view=view, cursor="custom64")
     for suite in ("overlay", "drag", "replay"):
         yield Case(f"x11-{suite}", suite)
 
