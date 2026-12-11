@@ -1,0 +1,72 @@
+"""Replace a word before punctuation with Gboard after tapping the remote editor."""
+
+import json
+import re
+import time
+
+from ime import (
+    EVIDENCE, HEIGHT, WIDTH, adb, expect_text, key, keyboard_bounds, keyboard_is_visible,
+    open_keyboard, remote_keybar_is_visible, screenshot, shell, wait_for, write_phone_options,
+)
+
+START_TEXT = "go home."
+PERIOD_TARGET = EVIDENCE / "period-target.json"
+TAP_OFFSET = EVIDENCE / "tap-offset.txt"
+FINGER_CONTACT_SECONDS = 0.12
+
+
+def prepare_direct_touch():
+    write_phone_options("RustDesk_local.toml", "touch-mode = 'Y'\n")
+
+
+def tap_canvas(x, y):
+    # The emulator's touchscreen uses physical pixels, including Android's letterboxing.
+    viewport = re.search(r"Viewport INTERNAL: displayId=0,[^\n]*physicalFrame=\[(\d+), (\d+), (\d+), (\d+)\]",
+                         shell("dumpsys", "input"))
+    if not viewport:
+        raise RuntimeError("Android did not report the physical display viewport")
+    left, top, right, bottom = map(int, viewport.groups())
+    px = str(round(left + x * (right - left) / WIDTH))
+    py = str(round(top + y * (bottom - top) / HEIGHT))
+    for contact in ("1", "0"):
+        if contact == "0":
+            time.sleep(FINGER_CONTACT_SECONDS)
+        reply = adb("emu", "event", "mouse", px, py, "0", contact)
+        if reply != "OK":
+            raise RuntimeError(f"The emulator rejected the touchscreen event: {reply}")
+
+
+def tap_before_period():
+    wait_for("GTK did not locate the period in the editor", PERIOD_TARGET.is_file)
+    x, y, width, height = json.loads(PERIOD_TARGET.read_text())
+    # The fixture fits the X11 desktop to the screen with the system keyboard hidden.
+    scale = min(WIDTH / width, HEIGHT / height)
+    screenshot("before-canvas-tap")
+    tap_canvas((WIDTH - width * scale) / 2 + x * scale, (HEIGHT - height * scale) / 2 + y * scale)
+    offset = wait_for("GTK did not receive the canvas tap",
+                      lambda: TAP_OFFSET.read_text().strip() if TAP_OFFSET.exists() else None)
+    if int(offset) != len(START_TEXT) - 1:
+        raise AssertionError(f"The canvas tap placed the caret at {offset}, expected it before the period")
+    if keyboard_is_visible() or remote_keybar_is_visible():
+        raise AssertionError("Tapping the remote editor reopened the dismissed keyboard")
+    print("PASS The canvas tap placed the caret before the period with Gboard hidden", flush=True)
+
+
+def replace_word(dismiss_keyboard):
+    bounds = keyboard_bounds()
+    for letter in START_TEXT:
+        key(letter, bounds)
+    expect_text(START_TEXT, "Gboard typed the original sentence")
+    dismiss_keyboard()
+    tap_before_period()
+    open_keyboard()
+    expect_text(START_TEXT, "Reopening Gboard preserved the sentence")
+    bounds = keyboard_bounds()
+    for _ in "home":
+        key("Backspace", bounds)
+    expect_text("go .", "Backspace removed home and preserved the period")
+    key("Backspace", bounds)
+    expect_text("go.", "The next Backspace removed the preceding space")
+    for letter in " now":
+        key(letter, bounds)
+    expect_text("go now.", "Gboard inserted the replacement word before the period")

@@ -32,6 +32,7 @@ from hardware import (
     expect_shift_tab, send_hardware_chord, send_hardware_events, verify_german_altgr, verify_korean_shift_tab,
 )
 from keyboard_setup import enable_german_hardware, enable_korean, gboard_bounds, tap_gboard_label
+from word_edit import prepare_direct_touch, replace_word
 
 RGBA_8888 = 1
 BYTES_PER_PIXEL = 4
@@ -165,6 +166,12 @@ def altgr_keyboard():
     verify_german_altgr()
 
 
+def edit_word():
+    open_keyboard_in_editor()
+    ensure_english_gboard()
+    replace_word(dismiss_keyboard)
+
+
 def native_keyboard():
     english_keyboard()
     korean_keyboard()
@@ -261,6 +268,7 @@ def main():
         "korean-shift-tab-after-return": (lambda: korean_shift_tab(after_return=True), enable_korean),
         "korean-words": (korean_words, enable_korean),
         "german-altgr": (altgr_keyboard, enable_german_hardware),
+        "edit-word": (edit_word, prepare_direct_touch),
     }
     options = parser.add_mutually_exclusive_group()
     for name in cases:

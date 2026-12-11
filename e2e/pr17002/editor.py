@@ -6,6 +6,7 @@ import time
 import gi
 
 from ime import BUFFER, EDITOR, EVIDENCE, LEFT_ARROW_EVENTS, TAB_EVENTS
+from word_edit import PERIOD_TARGET, START_TEXT, TAP_OFFSET
 
 gi.require_version("Gdk", "3.0")
 gi.require_version("Gtk", "3.0")
@@ -29,8 +30,27 @@ def record_left_arrow(_, event):
     return False
 
 
-def save_buffer(buffer):
+def locate_period(view):
+    period = view.get_buffer().get_end_iter()
+    period.backward_char()
+    rect = view.get_iter_location(period)
+    window_type = Gtk.TextWindowType.TEXT
+    x, y = view.buffer_to_window_coords(window_type, rect.x, rect.y + rect.height // 2)
+    _, left, top = view.get_window(window_type).get_origin()
+    screen = view.get_screen()
+    PERIOD_TARGET.write_text(json.dumps([left + x, top + y, screen.get_width(), screen.get_height()]))
+
+
+def record_canvas_tap(view, event):
+    if event.button == Gdk.BUTTON_PRIMARY and PERIOD_TARGET.exists():
+        TAP_OFFSET.write_text(str(view.get_buffer().props.cursor_position))
+    return False
+
+
+def save_buffer(buffer, view):
     content = buffer.get_text(buffer.get_start_iter(), buffer.get_end_iter(), True)
+    if content == START_TEXT:
+        locate_period(view)
     change = {"monotonic_ns": time.monotonic_ns(), "text": content}
     with (EVIDENCE / "x11-buffer-changes.jsonl").open("a") as history:
         print(json.dumps(change, ensure_ascii=False), file=history)
@@ -45,11 +65,12 @@ def editor():
     view = Gtk.TextView()
     window.add(view)
     buffer = view.get_buffer()
-    buffer.connect("changed", save_buffer)
+    buffer.connect("changed", save_buffer, view)
+    view.connect("button-release-event", record_canvas_tap)
     for signal in ("key-press-event", "key-release-event"):
         view.connect(signal, record_tab_chord)
         view.connect(signal, record_left_arrow)
-    save_buffer(buffer)
+    save_buffer(buffer, view)
     window.connect("destroy", Gtk.main_quit)
     window.show_all()
     view.grab_focus()
