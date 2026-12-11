@@ -217,8 +217,13 @@ jobs:
           cp "$VCPKG_ROOT/triplets/community/arm64-ios-simulator.cmake" "$simulator"
           # Autoconf must cross-compile simulator programs on the arm64 Mac.
           printf '\nlist(APPEND VCPKG_MAKE_CONFIGURE_OPTIONS --host=aarch64-apple-ios)\n' >> "$simulator"
-          "$VCPKG_ROOT/vcpkg" install --triplet arm64-ios-simulator --host-triplet arm64-osx \
-            --overlay-triplets="$triplets" --x-install-root="$VCPKG_INSTALLED_ROOT"
+          if ! "$VCPKG_ROOT/vcpkg" install --triplet arm64-ios-simulator --host-triplet arm64-osx \
+            --overlay-triplets="$triplets" --x-install-root="$VCPKG_INSTALLED_ROOT"; then
+            for log in "$VCPKG_ROOT/buildtrees/ffmpeg"/build-arm64-ios-simulator-*-out.log; do
+              if [[ -f "$log" ]]; then tail -60 "$log"; fi
+            done
+            exit 1
+          fi
           for archive in "$VCPKG_INSTALLED_ROOT/arm64-ios-simulator/lib/"*.a; do
             xcrun otool -l "$archive" | awk -v archive="$archive" '
               $1 == "cmd" && $2 ~ /^LC_VERSION_MIN_/ {
