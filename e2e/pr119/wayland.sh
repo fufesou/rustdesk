@@ -22,6 +22,36 @@ desktop_processes() {
         sudo ss -Hlpt "( sport = :21118 )" | awk '\''match($0, /"rustdesk",pid=[0-9]+/) {print substr($0,RSTART,RLENGTH)}'\'''
 }
 
+wait_for_desktop_server() {
+    guest 'set -e
+        session=$(loginctl list-sessions --no-legend | awk '\''$3 == "e2e" && $4 == "seat0" {print $1; exit}'\'')
+        test -n "$session"
+        test "$(loginctl show-session "$session" -p Type --value)" = wayland
+        last=""
+        stable=0
+        for attempt in {1..20}; do
+            listener=$(sudo ss -Hlpt "( sport = :21118 )" |
+                sed -nE "s/.*\"rustdesk\",pid=([0-9]+).*/\1/p" | head -n 1)
+            if [[ -n "$listener" && $(loginctl show-session "$session" -p Active --value) == yes ]] &&
+                [[ $(ps -o euid= -p "$listener" | xargs) == "$(id -u)" ]]; then
+                if [[ "$listener" == "$last" ]]; then
+                    stable=$((stable + 1))
+                    if (( stable == 4 )); then
+                        printf "PASS: the active Wayland user owns the stable direct listener\n"
+                        exit 0
+                    fi
+                fi
+            else
+                listener=""
+            fi
+            if [[ "$listener" != "$last" ]]; then stable=0; fi
+            last=$listener
+            sleep 1
+        done
+        printf "The direct listener did not stabilize in the active Wayland session\n" >&2
+        exit 1'
+}
+
 finish() {
     local status=$?
     if [[ -f "$state/guest/qemu.pid" ]]; then
@@ -36,7 +66,7 @@ finish() {
                 sudo journalctl -k -b --no-pager;
                 sudo bash -c "tail -n 80 /root/.local/share/logs/RustDesk/{,*/}*.log" 2>/dev/null;
                 tail -n 80 "$HOME"/.local/share/logs/RustDesk/{,*/}*.log 2>/dev/null' 2>/dev/null |
-                grep -Eio 'UInput (keyboard|mouse) created|permission denied|panicked at [a-z0-9_./:-]+|memory allocation of [0-9]+ bytes failed|segmentation fault|rustdesk\[[0-9]+\]: (segfault|trap)|status=[0-9]+/[a-z]+|failed to [a-z]+ (the )?(portal|display|pipewire|socket)|connection reset|session terminated|fatal pipewire error|Wayland portal handshake failed|failed scrap|failed to get capturer display info|org\.freedesktop\.portal\.Error\.[a-z]+' |
+                grep -Eio 'UInput (keyboard|mouse) created|permission denied|panicked at [a-z0-9_./:-]+|memory allocation of [0-9]+ bytes failed|segmentation fault|rustdesk\[[0-9]+\]: (segfault|trap)|status=[0-9]+/[a-z]+|failed to [a-z]+ (the )?(portal|display|pipewire|socket)|connection reset|session terminated|fatal pipewire error|Wayland portal handshake failed|failed scrap|failed to get capturer display info|org\.freedesktop\.portal\.Error\.[a-z]+|restarting --server|restart server|ipc is occupied by another process|--server exited exit status: [0-9]+' |
                 sort -u | tee "$out/diagnostics.txt" || true
         fi
         kill "$(cat "$state/guest/qemu.pid")" 2>/dev/null || true
@@ -73,6 +103,7 @@ if ! verify_devices 2>&1 | tee "$out/input.txt"; then
 fi
 
 printf 'Phase: delivering authenticated remote input\n'
+wait_for_desktop_server | tee "$out/session.txt"
 desktop_processes | tee "$out/processes-before-login.txt"
 if ! guest 'export XDG_RUNTIME_DIR="/run/user/$(id -u)"
     gst-inspect-1.0 pipewiresrc >/dev/null &&
