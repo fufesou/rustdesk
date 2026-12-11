@@ -9,6 +9,7 @@ import time
 
 CONSENT_TIMEOUT = 20
 MAX_ABSOLUTE_POSITION = 0x7FFF
+PORTAL_LABEL_WORDS = {"allow", "cancel", "choose", "desktop", "remote", "screen", "share"}
 
 
 def qmp(stream, command, **arguments):
@@ -24,19 +25,23 @@ def qmp(stream, command, **arguments):
     raise ConnectionError("The QEMU console closed")
 
 
-def share_button(image):
+def read_words(image):
     ocr = subprocess.run(
         ["tesseract", image, "stdout", "--psm", "11", "tsv"],
         capture_output=True, text=True, check=True, timeout=5,
     )
-    buttons = {"cancel": [], "share": []}
+    words = []
     for row in csv.DictReader(ocr.stdout.splitlines(), delimiter="\t"):
-        text = row["text"].strip().casefold()
-        if text in buttons:
+        text = row["text"].strip().casefold().strip(".,:!")
+        if text in PORTAL_LABEL_WORDS:
             x, y, width, height = (int(row[key]) for key in ("left", "top", "width", "height"))
-            buttons[text].append((x + width // 2, y + height // 2, height))
-    for left in buttons["cancel"]:
-        for right in buttons["share"]:
+            words.append((text, (x + width // 2, y + height // 2, height)))
+    return words
+
+
+def share_button(words):
+    for left in (position for text, position in words if text == "cancel"):
+        for right in (position for text, position in words if text == "share"):
             if left[0] < right[0] and abs(left[1] - right[1]) <= max(left[2], right[2]):
                 return right[:2]
     return None
@@ -59,6 +64,7 @@ def click(stream, image, point):
 def approve_screen_share(monitor):
     image = monitor.with_suffix(".ppm")
     deadline = time.monotonic() + CONSENT_TIMEOUT
+    visible_labels = set()
     with socket.socket(socket.AF_UNIX) as sock:
         sock.settimeout(5)
         sock.connect(str(monitor))
@@ -68,9 +74,12 @@ def approve_screen_share(monitor):
             qmp(stream, "qmp_capabilities")
             while time.monotonic() < deadline:
                 qmp(stream, "screendump", filename=str(image))
-                if point := share_button(image):
+                words = read_words(image)
+                visible_labels.update(text for text, _ in words)
+                if point := share_button(words):
                     click(stream, image, point)
                     print("Clicked Share in the guest's screen-sharing dialog", flush=True)
                     return
                 time.sleep(0.3)
-    raise TimeoutError("The guest's screen-sharing dialog was not visible")
+    labels = ", ".join(sorted(visible_labels)) or "none"
+    raise RuntimeError(f"Could not find the guest program's Share button; recognized labels: {labels}")

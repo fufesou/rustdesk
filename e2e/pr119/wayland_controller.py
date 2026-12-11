@@ -57,13 +57,16 @@ def wait_for_file(path, expected):
 
 def verify_input(session, display, guest):
     position = guest / "position"
+    (guest / "show-target").touch()
+    wait_for_file(guest / "target-visible", lambda state: state == "yes")
     initial = position.read_text().strip()
+    idle = {"ready", initial}
     x = display.x + display.width // 2
     y = display.y + display.height // 2
     move(session, x, y)
-    first = wait_for_file(position, lambda point: point not in {"ready", initial})
+    first = wait_for_file(position, lambda point: point not in idle)
     move(session, x + display.width // 8, y)
-    wait_for_file(position, lambda point: point not in {"ready", initial, first})
+    wait_for_file(position, lambda point: point not in idle | {first})
     print("PASS: the controlled Wayland window reported both remote pointer moves", flush=True)
 
     move(session, x, y, LEFT_DOWN)

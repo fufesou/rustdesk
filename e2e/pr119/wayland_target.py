@@ -7,7 +7,7 @@ import gi
 
 gi.require_version("Gdk", "3.0")
 gi.require_version("Gtk", "3.0")
-from gi.repository import Gdk, Gtk
+from gi.repository import Gdk, GLib, Gtk
 
 
 def write_result(path, value):
@@ -31,11 +31,20 @@ def observe(position):
         write_result(position, f"{int(event.x)},{int(event.y)}")
         return False
 
+    def show_requested_window():
+        if not position.with_name("show-target").is_file():
+            return True
+        window.fullscreen()
+        window.show_all()
+        window.present()
+        keyboard.grab_focus()
+        write_result(position.with_name("target-visible"), "yes")
+        return False
+
     keyboard.connect("motion-notify-event", motion)
-    window.fullscreen()
-    window.show_all()
-    keyboard.grab_focus()
+    # Keep the desktop unobstructed while the portal asks the local user to share it.
     write_result(position, "ready")
+    GLib.timeout_add(100, show_requested_window)
     Gtk.main()
 
 
