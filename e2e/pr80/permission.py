@@ -5,7 +5,7 @@ import time
 
 from assertions import ADAPTIVE_SIZE, assert_native_shape, await_view_style, click
 from desktop import Desktop, case_user, run, wait_for
-from fixture import MARKERS, SURFACE_FILE
+from fixture import MARKER_HALF_SIZE, MARKERS, SURFACE_FILE
 from x11 import FLUSH, INT, PTR, X11, XID, bind, color_bounds, connection, cursor_image, frame
 from zoom import checkbox_position
 
@@ -78,6 +78,18 @@ def toggle_keyboard(host, window, *, enabled):
              lambda: keyboard_tile(host, window, enabled))
 
 
+def prepare_manager(host, window):
+    lower_fixture(host)
+    wait_for("The connection manager did not draw the enabled keyboard permission",
+             lambda: keyboard_tile(host, window, True))
+    left, _, right, _ = host.window_bounds(window)
+    clear_of_markers = MARKERS[1][0][0] + MARKER_HALF_SIZE
+    if left <= clear_of_markers:
+        host.xdo("windowmove", window, host.size[0] - (right - left), 0)
+    wait_for("The connection manager still covers the receiver's click target",
+             lambda: host.window_bounds(window)[0] > clear_of_markers)
+
+
 def forbidden_cursor(viewer):
     cursor = cursor_image(viewer.display)
     if cursor.image.size != FORBIDDEN_SIZE or cursor.hotspot != FORBIDDEN_HOTSPOT:
@@ -132,5 +144,5 @@ def keyboard_permission(session):
         window = session.start_viewer(case)
         manager = wait_for("The receiver did not open its connection manager",
                            lambda: next(iter(set(host.windows()) - original_windows), None))
-        lower_fixture(host)
+        prepare_manager(host, manager)
         return observe_permission(session, window, manager)
