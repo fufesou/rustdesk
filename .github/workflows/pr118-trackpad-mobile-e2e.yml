@@ -191,7 +191,8 @@ jobs:
         env:
           SOURCE: ${{ steps.peer.outputs.sha }}
         run: |
-          brew install nasm yasm
+          brew install nasm yasm autoconf autoconf-archive automake libtool
+          export PATH="$(brew --prefix libtool)/libexec/gnubin:$PATH"
           export VCPKG_INSTALLED_ROOT="$RUNNER_TEMP/pr118-ios-vcpkg"
           # libsodium-sys 0.2.7 cannot build its bundled source for this target.
           jq '(.dependencies[] | select(type == "object" and .name == "libsodium") | .platform) |= "(" + . + ") | (ios & arm64)"' \
