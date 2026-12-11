@@ -1,0 +1,85 @@
+name: PR 80 Windows XOR remote session
+
+on:
+  push:
+    branches: [e2e/pr80-cursor]
+    paths:
+      - .github/workflows/pr80-cursor-windows-session.yml
+      - e2e/pr80/windows_xor_fixture.cs
+      - e2e/pr80/windows_xor_session.py
+      - e2e/pr80/wire.py
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  windows-session:
+    if: github.repository == 'fufesou/rustdesk'
+    runs-on: windows-2022
+    timeout-minutes: 12
+    env:
+      PR80_SOURCE: 9a2c50dca00bcca3f84e607a7bd0e280a7c68337
+      PR80_WINDOWS_RUN: '48767266859'
+      PR80_WINDOWS_BUILD_TEST: efca74657635ce2c6ac58c08a1f2ea800871247d
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            e2e/pr80
+            libs/base/protos
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ env.PR80_WINDOWS_RUN }}
+          name: pr80-peer-windows-x64
+          path: ${{ runner.temp }}/pr80-windows-input
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ env.PR80_WINDOWS_RUN }}
+          name: pr80-windows-pe
+          path: ${{ runner.temp }}/pr80-windows-pe
+      - name: Verify the pinned Windows build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $sha = gh api "repos/$env:GITHUB_REPOSITORY/actions/runs/$env:PR80_WINDOWS_RUN" --jq .head_sha
+          if ($LASTEXITCODE -ne 0 -or $sha -ne $env:PR80_WINDOWS_BUILD_TEST) { throw 'Unexpected Windows test build' }
+          $manifest = Get-Content "$env:RUNNER_TEMP/pr80-windows-pe/manifest.json" -Raw | ConvertFrom-Json
+          if ($manifest.source -ne $env:PR80_SOURCE) { throw 'The Windows bundle was built from a different candidate' }
+          $bundle = Join-Path $env:RUNNER_TEMP 'pr80-windows-input'
+          foreach ($name in @('rustdesk.exe', 'librustdesk.dll')) {
+            $file = @($manifest.files | Where-Object { $_.file -eq $name })
+            if ($file.Count -ne 1 -or (Get-FileHash (Join-Path $bundle $name)).Hash -ne $file[0].sha256) {
+              throw "The Windows artifact hash for $name differs from the build manifest"
+            }
+          }
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: '3.12'
+      - name: Prepare the capture client and Win32 test window
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          python -m venv "$env:RUNNER_TEMP/pr80-venv"
+          $python = Join-Path $env:RUNNER_TEMP 'pr80-venv/Scripts/python.exe'
+          & $python -m pip install grpcio-tools==1.78.0 imageio-ffmpeg==0.6.0 Pillow==12.0.0 zstandard==0.25.0
+          $proto = New-Item -ItemType Directory (Join-Path $env:RUNNER_TEMP 'pr80-proto')
+          & $python -m grpc_tools.protoc -I libs/base/protos "--python_out=$($proto.FullName)" libs/base/protos/message.proto
+          $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
+          & $compiler /nologo /target:winexe /reference:System.Drawing.dll /reference:System.Windows.Forms.dll `
+            "/out:$env:RUNNER_TEMP/pr80-xor-fixture.exe" e2e/pr80/windows_xor_fixture.cs
+      - name: Verify the received XOR bitmap and the receiver click
+        env:
+          PYTHONPATH: ${{ runner.temp }}/pr80-proto
+        run: |
+          $python = Join-Path $env:RUNNER_TEMP 'pr80-venv/Scripts/python.exe'
+          & $python -u e2e/pr80/windows_xor_session.py "$env:RUNNER_TEMP/pr80-windows-input" `
+            "$env:RUNNER_TEMP/pr80-xor-fixture.exe" "$env:RUNNER_TEMP/pr80-windows-xor-session.json"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: pr80-windows-xor-session
+          path: ${{ runner.temp }}/pr80-windows-xor-session.json
+          if-no-files-found: error
+          retention-days: 7

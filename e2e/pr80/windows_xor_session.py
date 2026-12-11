@@ -1,0 +1,197 @@
+"""Check a packaged Windows host over authenticated loopback remote desktop."""
+
+from contextlib import ExitStack, contextmanager
+from hashlib import sha256
+import json
+import os
+from pathlib import Path
+import secrets
+import socket
+import struct
+import subprocess
+import sys
+import tempfile
+import time
+
+from imageio_ffmpeg import get_ffmpeg_exe
+from PIL import Image
+
+from wire import Channel, LOOPBACK, TIMEOUT, login, pixels, proto, variant
+
+
+PORT = 21118
+POLL_INTERVAL = 0.1
+PROCESS_EXIT_TIMEOUT = 5
+CURSOR_SIZE = (34, 34)
+CURSOR_HOTSPOT = (18, 10)
+CURSOR_MARKS = ((2, 3), CURSOR_HOTSPOT, (29, 22))
+TRANSPARENT, BLACK, WHITE = (0, 0, 0, 0), (0, 0, 0, 255), (255, 255, 255, 255)
+MARKER_COLOR = (29, 216, 229)
+MARKER_SEARCH_RADIUS = 32
+MARKER_COLOR_TOLERANCE = 24
+LANDING_TOLERANCE = 2
+IVF_HEADER_SIZE = 32
+LEFT_BUTTON = 1 << 3
+MOVE, PRESS, RELEASE = (0, LEFT_BUTTON | 1, LEFT_BUTTON | 2)
+
+
+def configure(password):
+    folder = Path(os.environ["APPDATA"]) / "RustDesk" / "config"
+    folder.mkdir(parents=True, exist_ok=False)
+    (folder / "RustDesk.toml").write_text(f"password = '{password}'\n", encoding="ascii")
+    options = (
+        "[options]\ncustom-rendezvous-server = '127.0.0.1'\n"
+        "enable-lan-discovery = 'N'\nenable-check-update = 'N'\n"
+        "direct-server = 'Y'\nwhitelist = '127.0.0.1/32,::1/128'\n"
+        "approve-mode = 'password'\nverification-method = 'use-permanent-password'\n"
+    )
+    (folder / "RustDesk2.toml").write_text(options, encoding="ascii")
+
+
+@contextmanager
+def launch(executable, *arguments):
+    with subprocess.Popen([executable, *arguments], cwd=executable.parent,
+                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as child:
+        try:
+            yield child
+        finally:
+            if child.poll() is None:
+                child.terminate()
+                child.wait(timeout=PROCESS_EXIT_TIMEOUT)
+
+
+def wait_for(process, description, probe):
+    deadline = time.monotonic() + TIMEOUT
+    while time.monotonic() < deadline:
+        if process.poll() is not None:
+            raise RuntimeError(f"{description}: {Path(process.args[0]).name} exited with {process.returncode}")
+        value = probe()
+        if value is not None:
+            return value
+        time.sleep(POLL_INTERVAL)
+    raise TimeoutError(description)
+
+
+def connect():
+    try:
+        return socket.create_connection((LOOPBACK, PORT), timeout=TIMEOUT)
+    except ConnectionRefusedError:
+        return None
+
+
+def read_target(path):
+    return tuple(map(int, path.read_text().split(","))) if path.is_file() else None
+
+
+def key_frame(message, display_index):
+    if message.HasField("video_frame") and message.video_frame.display == display_index:
+        return next((frame for frame in message.video_frame.vp8s.frames if frame.key), None)
+    return None
+
+
+def decode_frame(frame, size):
+    header = struct.pack("<4sHH4sHHIIII", b"DKIF", 0, IVF_HEADER_SIZE, b"VP80", *size, 1, 1, 1, 0)
+    ivf = header + struct.pack("<IQ", len(frame.data), 0) + frame.data
+    output = subprocess.run([get_ffmpeg_exe(), "-v", "error", "-f", "ivf", "-i", "pipe:0",
+                             "-pix_fmt", "rgb24", "-frames:v", "1", "-f", "rawvideo", "pipe:1"],
+                            input=ivf, stdout=subprocess.PIPE, check=True, timeout=TIMEOUT).stdout
+    return Image.frombytes("RGB", size, output)
+
+
+def frame_target(channel, peer, fixture_target):
+    index = peer.current_display
+    display = peer.displays[index]
+    message = channel.until("a VP8 key frame for the active Windows display", lambda value: key_frame(value, index))
+    image = decode_frame(key_frame(message, index), (display.width, display.height))
+    expected = (fixture_target[0] - display.x, fixture_target[1] - display.y)
+    measured = locate_marker(image, expected)
+    if any(abs(actual - wanted) > LANDING_TOLERANCE for actual, wanted in zip(measured, expected)):
+        raise AssertionError(f"Video marker {measured} differs from the Win32 fixture position {expected}")
+    return (measured[0] + display.x, measured[1] + display.y), display
+
+
+def locate_marker(image, expected):
+    x, y = expected
+    radius = MARKER_SEARCH_RADIUS
+    matching = []
+    for row in range(max(0, y - radius), min(image.height, y + radius + 1)):
+        for column in range(max(0, x - radius), min(image.width, x + radius + 1)):
+            rgb = image.getpixel((column, row))
+            if all(abs(actual - color) <= MARKER_COLOR_TOLERANCE for actual, color in zip(rgb, MARKER_COLOR)):
+                matching.append((column, row))
+    if not matching:
+        raise AssertionError(f"The captured Windows video does not contain the fixture marker near {expected}")
+    return tuple(round((min(axis) + max(axis)) / 2) for axis in zip(*matching))
+
+
+def outlined_rgba():
+    image = Image.new("RGBA", CURSOR_SIZE, TRANSPARENT)
+    for x, y in CURSOR_MARKS:
+        for row in range(y - 1, y + 2):
+            for column in range(x - 1, x + 2):
+                image.putpixel((column, row), BLACK if (column, row) == (x, y) else WHITE)
+    return image.tobytes()
+
+
+def observed_cursor(channel):
+    response = channel.until("the outlined 34×34 Win32 cursor", lambda message: message.HasField("cursor_data")
+                             and (message.cursor_data.width, message.cursor_data.height) == CURSOR_SIZE)
+    cursor = response.cursor_data
+    if (cursor.hotx, cursor.hoty) != CURSOR_HOTSPOT or pixels(cursor) != outlined_rgba():
+        raise AssertionError("The remote XOR cursor's image or hotspot disagrees with the Win32 fixture")
+    return variant(cursor)
+
+
+def recorded_clicks(path):
+    if not path.is_file():
+        return None
+    clicks = []
+    for row in path.read_text().splitlines(keepends=True):
+        if row.endswith("\n"):
+            name, x, y = row.strip().split(",")
+            clicks.append({"event": name, "x": int(x), "y": int(y)})
+    return clicks if clicks and clicks[-1]["event"] == "release" else None
+
+
+def observe_session(channel, fixture, *, password, directory):
+    peer = login(channel, password)
+    print("Authenticated on the Windows direct session", flush=True)
+    expected = read_target(directory / "target.txt")
+    target, display = frame_target(channel, peer, expected)
+    print(f"Found the video marker at {target}", flush=True)
+    channel.send(mouse_event=proto.MouseEvent(mask=MOVE, x=target[0], y=target[1]))
+    cursor = observed_cursor(channel)
+    print(f"Verified the cursor bitmap and hotspot {cursor['hotspot']}", flush=True)
+    for event in (PRESS, RELEASE):
+        channel.send(mouse_event=proto.MouseEvent(mask=event, x=target[0], y=target[1]))
+    clicks = wait_for(fixture, "The Win32 fixture did not receive the remote click",
+                      lambda: recorded_clicks(directory / "clicks.txt"))
+    expected_clicks = [{"event": event, "x": target[0], "y": target[1]} for event in ("press", "release")]
+    if clicks != expected_clicks:
+        raise AssertionError(f"The Windows click did not land on the video target: {clicks}")
+    channel.send(misc=proto.Misc(close_reason="XOR click verified"))
+    return {"endpoint_type": "windows-to-loopback-protocol", "display": [display.width, display.height],
+            "video_target": target, "win32_target": expected, "cursor": cursor, "input": clicks}
+
+
+def run(bundle, fixture_path, report):
+    if sys.platform != "win32" or os.environ.get("GITHUB_ACTIONS") != "true":
+        raise RuntimeError("The session must run on an ephemeral Windows GitHub runner")
+    password = secrets.token_hex(16)
+    configure(password)
+    binary = bundle / "rustdesk.exe"
+    with ExitStack() as resources:
+        directory = Path(resources.enter_context(tempfile.TemporaryDirectory()))
+        fixture = resources.enter_context(launch(fixture_path, directory))
+        wait_for(fixture, "The Win32 cursor fixture did not open", lambda: read_target(directory / "target.txt"))
+        host = resources.enter_context(launch(binary, "--server"))
+        connection = resources.enter_context(wait_for(host, "RustDesk did not start its direct server", connect))
+        result = observe_session(Channel(connection), fixture, password=password, directory=directory)
+    result.update(source=os.environ["PR80_SOURCE"], test_commit=os.environ["GITHUB_SHA"],
+                  runner_image=os.environ["ImageOS"], runner_image_version=os.environ["ImageVersion"],
+                  host_sha256=sha256(binary.read_bytes()).hexdigest())
+    report.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
+
+
+if __name__ == "__main__":
+    run(*(Path(argument).resolve() for argument in sys.argv[1:]))
