@@ -1,0 +1,80 @@
+name: PR 80 macOS cursor capture
+
+on:
+  push:
+    branches: [e2e/pr80-cursor]
+    paths:
+      - .github/workflows/pr80-cursor-macos.yml
+      - e2e/pr80/macos_cursor_test.rs
+      - e2e/pr80/macos_capture.py
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  appkit:
+    if: github.repository == 'fufesou/rustdesk'
+    runs-on: macos-26
+    timeout-minutes: 70
+    env:
+      PR80_SOURCE: 9a2c50dca00bcca3f84e607a7bd0e280a7c68337
+      PR80_BRIDGE_RUN: '48751423091'
+      LEGACY_PROTOCOL: 7e1c392c62d39c364127307cd408421dd5f8cfb0 # RustDesk 1.4.9 hbb_common
+      MACOSX_DEPLOYMENT_TARGET: '12.3'
+      CARGO_INCREMENTAL: '0'
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          ref: ${{ env.PR80_SOURCE }}
+          persist-credentials: false
+          submodules: recursive
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          path: pr80-tests
+          persist-credentials: false
+          sparse-checkout: e2e/pr80
+      - name: Verify source and obtain the released schema
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$PR80_SOURCE"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$PR80_BRIDGE_RUN" --jq .head_sha)" = "$PR80_SOURCE"
+          git -C libs/hbb_common fetch --depth 1 origin "$LEGACY_PROTOCOL"
+          git -C libs/hbb_common show "$LEGACY_PROTOCOL:protos/message.proto" > "$RUNNER_TEMP/message.proto"
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ env.PR80_BRIDGE_RUN }}
+          name: bridge-artifact-flutter-3.44
+      - uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9 # v1
+        with:
+          toolchain: '1.81'
+      - uses: lukka/run-vcpkg@b1a0dd252f06b9e25b3c022a9a03bd7a427fb6a2 # v11
+        with:
+          vcpkgGitCommitId: 9e593bb18ea69cc5095e012465dcd675a822ed0d
+      - id: cache
+        uses: ./.github/actions/vcpkg-cache-restore
+        with:
+          name: aarch64-apple-darwin
+      - name: Build the candidate's native cursor test
+        env:
+          VCPKG_BINARY_SOURCES: ${{ steps.cache.outputs.binary-sources }}
+        run: |
+          "$VCPKG_ROOT/vcpkg" install --triplet arm64-osx --x-install-root="$VCPKG_ROOT/installed"
+          cp pr80-tests/e2e/pr80/macos_cursor_test.rs src/platform/macos/pr80_cursor_test.rs
+          printf '\n#[cfg(test)]\n#[path = "macos/pr80_cursor_test.rs"]\nmod pr80_cursor_test;\n' >> src/platform/macos.rs
+          cargo test --locked --lib --features flutter,hwcodec,unix-file-copy-paste,screencapturekit --no-run --message-format=json > "$RUNNER_TEMP/build.jsonl"
+      - name: Check AppKit pixels, hotspots and the released protocol
+        env:
+          PR80_MACOS_RESULTS: ${{ runner.temp }}/pr80-appkit
+        run: |
+          binary=$(jq -ser '[.[] | select(.reason == "compiler-artifact" and .target.name == "librustdesk" and .profile.test) | .executable] | select(length == 1) | .[0]' "$RUNNER_TEMP/build.jsonl")
+          test -x "$binary"
+          python3 pr80-tests/e2e/pr80/macos_capture.py "$binary" "$RUNNER_TEMP/message.proto"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: pr80-appkit-captures
+          path: ${{ runner.temp }}/pr80-appkit
+          if-no-files-found: error
+          retention-days: 7
