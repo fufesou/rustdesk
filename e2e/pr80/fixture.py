@@ -24,6 +24,7 @@ CURSOR_COLORS = {"custom32": ((246, 22, 69), (112, 242, 53)),
 HOTSPOTS = {"custom32": (7, 19), "custom64": (36, 12)}
 CURSOR_SIZES = {"custom32": 32, "custom64": 64}
 POLL_SECONDS = 0.025
+SURFACE_FILE = "surface"
 MOTION, BUTTON_PRESS, BUTTON_RELEASE, EXPOSE = 6, 4, 5, 12
 BUTTON1 = 1 << 8
 INPUT_EVENTS = (1 << 2) | (1 << 3) | (1 << 6) | (1 << 15)
@@ -109,6 +110,7 @@ class Surface:
         shape_path = directory / "shape"
         event = Event()
         self.paint()
+        (directory / SURFACE_FILE).write_text(str(self.window))
         next_frame = time.monotonic() + FRAME_UPDATE_SECONDS
         changed = False
         with (directory / "input.jsonl").open("w", buffering=1) as events:

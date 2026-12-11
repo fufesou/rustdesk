@@ -5,8 +5,8 @@ import time
 
 from assertions import ADAPTIVE_SIZE, assert_native_shape, await_view_style, click
 from desktop import Desktop, case_user, run, wait_for
-from fixture import MARKERS
-from x11 import cursor_image
+from fixture import MARKERS, SURFACE_FILE
+from x11 import FLUSH, INT, PTR, X11, XID, bind, connection, cursor_image
 from zoom import checkbox_position
 
 
@@ -17,7 +17,9 @@ FORBIDDEN_SIZE = (32, 32)
 FORBIDDEN_HOTSPOT = (0, 0)
 FORBIDDEN_RED = (216, 30, 6, 255)
 FORBIDDEN_ARTWORK = ((10, 2), (15, 8), (6, 18))
+REMOTE_CLICK_QUIET_SECONDS = 0.25
 DENIED_CLICK_SECONDS = 1.0
+LOWER_WINDOW = bind(X11, "XLowerWindow", INT, PTR, XID)
 
 
 @contextmanager
@@ -44,6 +46,14 @@ def active_login(user):
         if {"State=active", "Type=x11"}.issubset(values):
             return True
     return False
+
+
+def lower_fixture(host):
+    # The receiver fixture bypasses the window manager and otherwise covers the connection manager.
+    window = int((host.directory / SURFACE_FILE).read_text())
+    with connection(host.display) as display:
+        LOWER_WINDOW(display, window)
+        FLUSH(display)
 
 
 def keyboard_tile(host, window):
@@ -86,8 +96,10 @@ def observe_permission(session, window, tile):
     source = host.source_cursor(case.cursor)
     before = assert_native_shape(viewer, case, scene, source=source, shape=case.cursor)
     input_before = click(viewer, host, scene, target=MARKERS[1][0])
+    # The connection manager ignores its buttons just after remote mouse input.
+    time.sleep(REMOTE_CLICK_QUIET_SECONDS)
     disabled = blocked_click(session, scene, tile)
-    host.xdo("mousemove", "--sync", *tile, "click", 1)
+    host.xdo("mousemove", "--sync", *tile, "click", 1, "mousemove", "--sync", *MARKERS[1][0])
     after = assert_native_shape(viewer, case, scene, source=source, shape=case.cursor)
     if before.image.tobytes() != after.image.tobytes() or before.hotspot != after.hotspot:
         raise AssertionError("Restoring permission did not restore the original raster and hotspot")
@@ -107,6 +119,7 @@ def keyboard_permission(session):
         window = session.start_viewer(case)
         manager = wait_for("The receiver did not open its connection manager",
                            lambda: next(iter(set(host.windows()) - original_windows), None))
+        lower_fixture(host)
         tile = wait_for("The connection manager did not draw the Permissions panel",
                         lambda: keyboard_tile(host, manager))
         return observe_permission(session, window, tile)
