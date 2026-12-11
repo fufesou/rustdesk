@@ -3,6 +3,9 @@ import 'dart:typed_data';
 
 import 'package:image/image.dart' as img;
 
+int webCursorHotspot(double value, int side) =>
+    value.round().clamp(0, side - 1);
+
 img.Image decodeWebCursor(Uint8List rgba, int width, int height,
     {required bool premultiplied}) {
   final image = img.Image.fromBytes(

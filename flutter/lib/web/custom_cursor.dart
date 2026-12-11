@@ -54,8 +54,8 @@ class CursorManager {
         jsonEncode({
           'url': cursorData.url,
           // Rounding must keep the hotspot inside even a one-pixel raster.
-          'hotx': cursorData.hotX.round().clamp(0, cursorData.width - 1),
-          'hoty': cursorData.hotY.round().clamp(0, cursorData.height - 1),
+          'hotx': webCursorHotspot(cursorData.hotX, cursorData.width),
+          'hoty': webCursorHotspot(cursorData.hotY, cursorData.height),
         })
       ]);
     }
