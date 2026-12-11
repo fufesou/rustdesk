@@ -25,6 +25,10 @@ def observe(position):
         lambda entry: write_result(position.with_name("keyboard"), entry.get_text()),
     )
 
+    def report_focus(*_args):
+        focused = window.is_active() and keyboard.has_focus()
+        write_result(position.with_name("keyboard-focused"), "yes" if focused else "no")
+
     def show_requested_window():
         if not position.with_name("show-target").is_file():
             return True
@@ -32,11 +36,18 @@ def observe(position):
         window.show_all()
         window.present()
         keyboard.grab_focus()
+        report_focus()
         return False
 
+    def report_pointer(_controller, x, y):
+        write_result(position, f"{int(x)},{int(y)}")
+
+    window.connect("notify::is-active", report_focus)
+    keyboard.connect("notify::has-focus", report_focus)
     motion = Gtk.EventControllerMotion.new(window)
     motion.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
-    motion.connect("motion", lambda _controller, x, y: write_result(position, f"{int(x)},{int(y)}"))
+    motion.connect("enter", report_pointer)
+    motion.connect("motion", report_pointer)
     window.connect("map", lambda _window: write_result(position.with_name("target-visible"), "yes"))
     # Keep the desktop unobstructed while the portal asks the local user to share it.
     write_result(position, "ready")

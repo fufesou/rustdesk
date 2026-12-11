@@ -7,7 +7,7 @@ import sys
 import time
 
 import controller
-from controller import HOST, PORT, LEFT_DOWN, LEFT_UP, Session, proto
+from controller import HOST, PORT, Session, proto
 from wayland_consent import approve_screen_share
 
 MARKER = "pr119wayland"
@@ -60,18 +60,24 @@ def wait_for_file(path, expected):
 
 
 def verify_pointer(session, display, position):
-    initial = position.read_text().strip()
-    idle = {"ready", initial}
-    send_mouse(session, MOUSE_MOVE_RELATIVE, display.width // 8, 0)
-    first = wait_for_file(position, lambda point: point not in idle)
-    send_mouse(session, MOUSE_MOVE_RELATIVE, -(display.width // 16), display.height // 8)
-    wait_for_file(position, lambda point: point not in idle | {first})
-    print("PASS: the controlled Wayland window reported both relative pointer moves", flush=True)
+    def horizontal(point):
+        return int(point.split(",", 1)[0])
+
+    start = horizontal(wait_for_file(position, lambda point: "," in point))
+    direction = 1 if start < display.width // 2 else -1
+    delta = direction * (display.width // 8)
+    send_mouse(session, MOUSE_MOVE_RELATIVE, delta)
+    first = horizontal(
+        wait_for_file(position, lambda point: (horizontal(point) - start) * direction > 0)
+    )
+    send_mouse(session, MOUSE_MOVE_RELATIVE, -delta)
+    wait_for_file(position, lambda point: (horizontal(point) - first) * direction < 0)
+    print("PASS: the Wayland window observed both requested pointer directions", flush=True)
 
 
 def verify_keyboard(session, guest):
-    send_mouse(session, LEFT_DOWN)
-    send_mouse(session, LEFT_UP)
+    wait_for_file(guest / "keyboard-focused", lambda state: state == "yes")
+    print("The Wayland text field has keyboard focus", flush=True)
     for char in MARKER:
         key = proto.KeyEvent(press=True, chr=ord(char), mode=proto.Legacy)
         session.send(proto.Message(key_event=key))
@@ -83,13 +89,18 @@ def verify_input(session, display, guest):
     (guest / "show-target").touch()
     wait_for_file(guest / "target-visible", lambda state: state == "yes")
     session.wait_for("the first video frame", lambda msg: msg.HasField("video_frame"))
-    try:
-        verify_pointer(session, display, guest / "position")
-    except TimeoutError as pointer_error:
-        print(f"FAIL: {pointer_error}", flush=True)
-        verify_keyboard(session, guest)
-        raise
-    verify_keyboard(session, guest)
+    failed = []
+    for name, check in (
+        ("keyboard", lambda: verify_keyboard(session, guest)),
+        ("pointer", lambda: verify_pointer(session, display, guest / "position")),
+    ):
+        try:
+            check()
+        except TimeoutError as error:
+            print(f"FAIL: {name}: {error}", flush=True)
+            failed.append(name)
+    if failed:
+        raise RuntimeError(f"Wayland input assertions failed: {', '.join(failed)}")
 
 
 def main():
