@@ -6,13 +6,15 @@ import time
 from assertions import ADAPTIVE_SIZE, assert_native_shape, await_view_style, click
 from desktop import Desktop, case_user, run, wait_for
 from fixture import MARKERS, SURFACE_FILE
-from x11 import FLUSH, INT, PTR, X11, XID, bind, connection, cursor_image
+from x11 import FLUSH, INT, PTR, X11, XID, bind, color_bounds, connection, cursor_image, frame
 from zoom import checkbox_position
 
 
 HOST_SCREEN = (1280, 720)
 LOGIN_UNIT = "pr80-permission-host"
 KEYBOARD_TILE = (49, 46)
+TILE_SAMPLE_RADIUS = 16
+TILE_BACKGROUND = {True: (0, 113, 255), False: (97, 97, 97)}
 FORBIDDEN_SIZE = (32, 32)
 FORBIDDEN_HOTSPOT = (0, 0)
 FORBIDDEN_RED = (216, 30, 6, 255)
@@ -56,13 +58,24 @@ def lower_fixture(host):
         FLUSH(display)
 
 
-def keyboard_tile(host, window):
+def keyboard_tile(host, window, enabled):
     box = host.window_bounds(window)
     heading = checkbox_position(host, box, "Permissions")
     if heading is None:
         return None
     left, below_heading = KEYBOARD_TILE
-    return box[0] + left, heading[1] + below_heading
+    x, y = box[0] + left, heading[1] + below_heading
+    radius = TILE_SAMPLE_RADIUS
+    sample = frame(host.display, (x - radius, y - radius, x + radius, y + radius))
+    return (x, y) if color_bounds(sample, TILE_BACKGROUND[enabled], tolerance=0) else None
+
+
+def toggle_keyboard(host, window, *, enabled):
+    position = wait_for(f"The connection manager did not show keyboard permission = {not enabled}",
+                        lambda: keyboard_tile(host, window, not enabled))
+    host.xdo("mousemove", "--sync", *position, "click", 1, "mousemove", "--sync", *MARKERS[1][0])
+    wait_for(f"The connection manager did not switch keyboard permission to {enabled}",
+             lambda: keyboard_tile(host, window, enabled))
 
 
 def forbidden_cursor(viewer):
@@ -72,9 +85,9 @@ def forbidden_cursor(viewer):
     return cursor if all(cursor.image.getpixel(point) == FORBIDDEN_RED for point in FORBIDDEN_ARTWORK) else None
 
 
-def blocked_click(session, scene, position):
+def blocked_click(session, scene, manager):
     host = session.host
-    host.xdo("mousemove", "--sync", *position, "click", 1)
+    toggle_keyboard(host, manager, enabled=False)
     viewer = session.viewer
     viewer.xdo("mousemove", "--sync", *scene.screen_point(MARKERS[0][0]))
     disabled = wait_for("The controller did not show the forbidden cursor", lambda: forbidden_cursor(viewer))
@@ -89,7 +102,7 @@ def blocked_click(session, scene, position):
     return {"cursor": disabled.evidence(), "receiver_input_events": 0}
 
 
-def observe_permission(session, window, tile):
+def observe_permission(session, window, manager):
     viewer, host, case = session.viewer, session.host, session.case
     viewer.fit_window(window, ADAPTIVE_SIZE)
     scene = await_view_style(viewer, window, case.view, source_size=host.size)
@@ -98,8 +111,8 @@ def observe_permission(session, window, tile):
     input_before = click(viewer, host, scene, target=MARKERS[1][0])
     # The connection manager ignores its buttons just after remote mouse input.
     time.sleep(REMOTE_CLICK_QUIET_SECONDS)
-    disabled = blocked_click(session, scene, tile)
-    host.xdo("mousemove", "--sync", *tile, "click", 1, "mousemove", "--sync", *MARKERS[1][0])
+    disabled = blocked_click(session, scene, manager)
+    toggle_keyboard(host, manager, enabled=True)
     after = assert_native_shape(viewer, case, scene, source=source, shape=case.cursor)
     if before.image.tobytes() != after.image.tobytes() or before.hotspot != after.hotspot:
         raise AssertionError("Restoring permission did not restore the original raster and hotspot")
@@ -120,6 +133,4 @@ def keyboard_permission(session):
         manager = wait_for("The receiver did not open its connection manager",
                            lambda: next(iter(set(host.windows()) - original_windows), None))
         lower_fixture(host)
-        tile = wait_for("The connection manager did not draw the Permissions panel",
-                        lambda: keyboard_tile(host, manager))
-        return observe_permission(session, window, tile)
+        return observe_permission(session, window, manager)
