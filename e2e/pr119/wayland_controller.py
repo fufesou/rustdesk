@@ -7,11 +7,12 @@ import sys
 import time
 
 import controller
-from controller import HOST, PORT, LEFT_DOWN, LEFT_UP, MOUSE_MOVE, Session, proto
+from controller import HOST, PORT, LEFT_DOWN, LEFT_UP, Session, proto
 from wayland_consent import approve_screen_share
 
 MARKER = "pr119wayland"
 EVENT_TIMEOUT = 8
+MOUSE_MOVE_RELATIVE = 5
 
 
 class WaylandSession(Session):
@@ -43,7 +44,7 @@ class WaylandSession(Session):
         return message
 
 
-def move(session, x, y, mask=MOUSE_MOVE):
+def send_mouse(session, mask, x=0, y=0):
     session.send(proto.Message(mouse_event=proto.MouseEvent(mask=mask, x=x, y=y)))
 
 
@@ -58,28 +59,37 @@ def wait_for_file(path, expected):
     raise TimeoutError(f"The guest did not report the expected {path.name} event")
 
 
-def verify_input(session, display, guest):
-    position = guest / "position"
-    (guest / "show-target").touch()
-    wait_for_file(guest / "target-visible", lambda state: state == "yes")
+def verify_pointer(session, display, position):
     initial = position.read_text().strip()
     idle = {"ready", initial}
-    # The compositor can start its pointer at the center of the display.
-    x = display.x + display.width // 4
-    y = display.y + display.height // 3
-    move(session, x, y)
+    send_mouse(session, MOUSE_MOVE_RELATIVE, display.width // 8, 0)
     first = wait_for_file(position, lambda point: point not in idle)
-    move(session, x + display.width // 2, y)
+    send_mouse(session, MOUSE_MOVE_RELATIVE, -(display.width // 16), display.height // 8)
     wait_for_file(position, lambda point: point not in idle | {first})
-    print("PASS: the controlled Wayland window reported both remote pointer moves", flush=True)
+    print("PASS: the controlled Wayland window reported both relative pointer moves", flush=True)
 
-    move(session, x, y, LEFT_DOWN)
-    move(session, x, y, LEFT_UP)
+
+def verify_keyboard(session, guest):
+    send_mouse(session, LEFT_DOWN)
+    send_mouse(session, LEFT_UP)
     for char in MARKER:
         key = proto.KeyEvent(press=True, chr=ord(char), mode=proto.Legacy)
         session.send(proto.Message(key_event=key))
     wait_for_file(guest / "keyboard", lambda line: line == MARKER)
     print("PASS: the controlled Wayland window received the exact keyboard marker", flush=True)
+
+
+def verify_input(session, display, guest):
+    (guest / "show-target").touch()
+    wait_for_file(guest / "target-visible", lambda state: state == "yes")
+    session.wait_for("the first video frame", lambda msg: msg.HasField("video_frame"))
+    try:
+        verify_pointer(session, display, guest / "position")
+    except TimeoutError as pointer_error:
+        print(f"FAIL: {pointer_error}", flush=True)
+        verify_keyboard(session, guest)
+        raise
+    verify_keyboard(session, guest)
 
 
 def main():
@@ -91,6 +101,7 @@ def main():
     with socket.create_connection((HOST, PORT), timeout=15) as sock:
         session = WaylandSession(sock, monitor)
         display = session.login()
+        controller.TIMEOUT = EVENT_TIMEOUT
         print("PASS: the loopback controller authenticated to the guest", flush=True)
         verify_input(session, display, guest)
         session.send(proto.Message(misc=proto.Misc(close_reason="Test completed")))
