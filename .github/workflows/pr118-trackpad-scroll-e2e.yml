@@ -3,6 +3,10 @@ name: PR 118 trackpad scroll E2E
 on:
   push:
     branches: [e2e/pr118-trackpad-scroll]
+    paths-ignore:
+      - e2e/pr118/mobile_*
+      - e2e/pr118/run_mobile.sh
+      - .github/workflows/pr118-trackpad-mobile-e2e.yml
 
 permissions:
   actions: read
