@@ -8,7 +8,7 @@ from pathlib import Path
 import sys
 
 from inputs import SOURCES, peer_input
-from permission_evidence import forbidden_raster_errors
+from permission_evidence import PERMISSION_SUITES, forbidden_raster_errors, permission_error
 from xsettings_evidence import xsettings_error
 
 
@@ -188,10 +188,8 @@ def assertion_error(case, assertions):
         invalid = invalid_overlay_stages(assertions)
         if invalid:
             return f"Missing or invalid overlay measurements: {', '.join(invalid)}"
-    if suite in ("permission", "permission-hidpi"):
-        denied = assertions["disabled"].get("receiver_input_events")
-        if type(denied) is not int or denied != 0:
-            return "Missing evidence that the receiver rejected the click while permission was disabled"
+    if suite in PERMISSION_SUITES:
+        return permission_error(assertions, host_dpi=case["host_dpi"])
     if suite == "xsettings":
         return xsettings_error(assertions, expected_density=case["host_dpi"] / 100)
     return None

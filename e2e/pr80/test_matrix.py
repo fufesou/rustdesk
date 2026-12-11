@@ -109,7 +109,7 @@ class AcceptanceTest(unittest.TestCase):
 
     def test_permission_requires_evidence_that_the_disabled_click_was_rejected(self):
         case = next(asdict(case) for case in first_phase() if case.suite == "permission")
-        evidence = {"enabled": self.cursor, "disabled": {"receiver_input_events": 0}, "restored": self.cursor}
+        evidence = self.permission_result()
         self.assertEqual(self.result(**case, assertions=evidence)["status"], "passed")
         for events in (None, 1, False):
             with self.subTest(events=events):
@@ -117,6 +117,37 @@ class AcceptanceTest(unittest.TestCase):
                 result = self.result(**case, assertions=evidence)
                 self.assertEqual(result["status"], "failed")
                 self.assertIn("rejected the click", result["reason"])
+
+    def test_hidpi_permission_requires_wire_density_clicks_and_restored_cursor(self):
+        case = next(asdict(case) for case in first_phase() if case.suite == "permission-hidpi")
+        evidence = self.permission_result()
+        source = {"size": [64, 64], "hotspot": [14, 38], "pixels_sha256": "b" * 64}
+        evidence.update(source=source, wire={"outer": {**source, "density": 2.0}})
+        click = evidence["enabled"]["input"]
+        self.assertEqual(self.result(**case, assertions=evidence)["status"], "passed")
+        for stage_name, fields, changed, reason in (
+            ("wire", ("outer", "density"), 1, "wire density"),
+            ("enabled", ("input",), [], "enabled click"),
+            ("restored", ("input",), click[:1], "restored click"),
+            ("restored", ("cursor", "hotspot"), [1, 1], "restored cursor"),
+            ("restored", ("cursor", "pixels_sha256"), "c" * 64, "restored cursor"),
+            ("wire", ("outer", "pixels_sha256"), "d" * 64, "source raster"),
+        ):
+            with self.subTest(stage=stage_name, fields=fields):
+                invalid = deepcopy(evidence)
+                entry = invalid[stage_name]
+                for field in fields[:-1]:
+                    entry = entry[field]
+                entry[fields[-1]] = changed
+                self.assertIn(reason, self.result(**case, assertions=invalid).get("reason", ""))
+
+    def permission_result(self):
+        click = [{"event": "press", "x": 680, "y": 417}, {"event": "release", "x": 680, "y": 417}]
+        cursor = {"size": [32, 32], "hotspot": [7, 19], "pixels_sha256": "a" * 64}
+        stage = {"cursor": cursor, "input": click}
+        forbidden = {**cursor, "hotspot": [0, 0], "pixels_sha256": "f" * 64}
+        return {"enabled": stage, "disabled": {"receiver_input_events": 0, "cursor": forbidden},
+                "restored": deepcopy(stage)}
 
     def test_xsettings_requires_the_density_transition_and_two_successful_clicks(self):
         case = next(asdict(case) for case in first_phase() if case.suite == "xsettings")
