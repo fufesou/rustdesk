@@ -67,7 +67,7 @@ jobs:
     uses: ./.github/workflows/pr80-linux-package.yml
     with:
       peer: pr
-      source: 00885e9627c31c3210dea2b962e6b70ff9d9bcf3
+      source: 3b2510620fae1a20d6d83f0c8643a3eb79f3f317
 
   build-master:
     needs: packages
