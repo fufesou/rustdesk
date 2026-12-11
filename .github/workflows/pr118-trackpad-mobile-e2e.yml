@@ -1,0 +1,216 @@
+name: PR 118 mobile trackpad native send
+
+on:
+  push:
+    branches: [e2e/pr118-trackpad-scroll]
+    paths: [e2e/pr118/**, .github/workflows/pr118-trackpad-mobile-e2e.yml]
+
+permissions:
+  actions: read
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+concurrency:
+  group: pr118-mobile-trackpad-e2e
+  cancel-in-progress: true
+
+env:
+  FLUTTER_SUPPRESS_ANALYTICS: 'true'
+  FLUTTER_VERSION: '3.24.5'
+
+jobs:
+  android:
+    name: Android API ${{ matrix.api }} native scroll packets
+    if: github.repository == 'fufesou/rustdesk'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 125
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [29, 34]
+    env:
+      PR118_PLATFORM: Android
+      PR118_API: ${{ matrix.api }}
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          persist-credentials: false
+          sparse-checkout: e2e/pr118
+      - name: Read the mobile source pin
+        id: peer
+        run: |
+          sha=$(python3 e2e/pr118/inputs.py sha pr)
+          printf 'sha=%s\n' "$sha" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          ref: ${{ steps.peer.outputs.sha }}
+          path: app
+          submodules: recursive
+          persist-credentials: false
+      - name: Fetch the exact Android library and bridge
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE: ${{ steps.peer.outputs.sha }}
+        run: |
+          test "$(git -C app rev-parse HEAD)" = "$SOURCE"
+          export PR118_EVIDENCE="$RUNNER_TEMP/pr118-evidence"
+          mkdir -p "$PR118_EVIDENCE"
+          printf 'PR118_EVIDENCE=%s\n' "$PR118_EVIDENCE" >> "$GITHUB_ENV"
+          printf 'source=%s\nrunner=%s %s %s\nobserver=Linux loopback wire\n' \
+            "$SOURCE" "$ImageOS" "$ImageVersion" "$RUNNER_ARCH" > "$PR118_EVIDENCE/environment.txt"
+          python3 e2e/pr118/inputs.py pr bridge app
+          python3 e2e/pr118/inputs.py pr android "$RUNNER_TEMP/pr118-android-lib"
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: '3.12'
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+      - uses: nttld/setup-ndk@ed92fe6cadad69be94a966a7ee3271275e62f779 # v1
+        id: ndk
+        with:
+          ndk-version: r28c
+          add-to-path: false
+      - name: Package the Android controller
+        env:
+          NDK: ${{ steps.ndk.outputs.ndk-path }}
+          CARGO_NET_GIT_FETCH_WITH_CLI: 'true'
+        run: |
+          export JAVA_HOME="$JAVA_HOME_17_X64"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          cargo metadata --manifest-path app/Cargo.toml --locked --format-version 1 > "$RUNNER_TEMP/cargo-metadata.json"
+          sdk=$(dirname "$(dirname "$(command -v flutter)")")
+          git -C "$sdk" apply "$GITHUB_WORKSPACE/app/.github/patches/flutter_3.24.4_dropdown_menu_enableFilter.diff"
+          bash e2e/pr118/run_mobile.sh prepare
+          cd app/flutter
+          flutter pub get --enforce-lockfile
+          sed -i 's/signingConfigs.release/signingConfigs.debug/' android/app/build.gradle
+          sed -i 's/-Xmx1024M/-Xmx2g/' android/gradle.properties
+          jni=android/app/src/main/jniLibs/x86_64
+          mkdir -p "$jni"
+          cp "$RUNNER_TEMP/pr118-android-lib/liblibrustdesk.so" "$jni/librustdesk.so"
+          cp "$NDK/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/x86_64-linux-android/libc++_shared.so" "$jni/"
+          flutter build apk --release --target-platform android-x64 --split-per-abi \
+            --target lib/pr118_mobile.dart --dart-define-from-file="$RUNNER_TEMP/pr118-mobile/config.json"
+          cp build/app/outputs/flutter-apk/app-x86_64-release.apk "$RUNNER_TEMP/pr118-mobile/rustdesk.apk"
+      - name: Enable emulator acceleration
+        run: |
+          sudo chmod a+rw /dev/kvm
+          test -c /dev/kvm && test -w /dev/kvm
+      - uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        with:
+          api-level: ${{ matrix.api }}
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          ram-size: 3072M
+          disk-size: 4096M
+          emulator-options: -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -camera-back none
+          script: bash e2e/pr118/run_mobile.sh android
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: always()
+        with:
+          name: android-api${{ matrix.api }}-native-scroll
+          path: ${{ runner.temp }}/pr118-evidence
+          if-no-files-found: error
+          retention-days: 7
+
+  ios-simulator:
+    name: iOS Simulator native scroll packets
+    if: github.repository == 'fufesou/rustdesk'
+    runs-on: macos-26
+    timeout-minutes: 160
+    env:
+      PR118_PLATFORM: iOS
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          persist-credentials: false
+          sparse-checkout: e2e/pr118
+      - name: Read the mobile source pin
+        id: peer
+        run: |
+          sha=$(python3 e2e/pr118/inputs.py sha pr)
+          printf 'sha=%s\n' "$sha" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          ref: ${{ steps.peer.outputs.sha }}
+          path: app
+          submodules: recursive
+          persist-credentials: false
+      - name: Fetch the matching bridge
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE: ${{ steps.peer.outputs.sha }}
+        run: |
+          test "$(git -C app rev-parse HEAD)" = "$SOURCE"
+          export PR118_EVIDENCE="$RUNNER_TEMP/pr118-evidence"
+          mkdir -p "$PR118_EVIDENCE"
+          printf 'PR118_EVIDENCE=%s\n' "$PR118_EVIDENCE" >> "$GITHUB_ENV"
+          printf 'source=%s\nrunner=%s %s %s\nobserver=macOS loopback wire\n' \
+            "$SOURCE" "$ImageOS" "$ImageVersion" "$RUNNER_ARCH" > "$PR118_EVIDENCE/environment.txt"
+          python3 e2e/pr118/inputs.py pr bridge app
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: '3.12'
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+      - uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9 # v1
+        with:
+          toolchain: '1.75'
+          targets: aarch64-apple-ios-sim
+      - uses: lukka/run-vcpkg@b1a0dd252f06b9e25b3c022a9a03bd7a427fb6a2 # v11
+        with:
+          vcpkgGitCommitId: 9e593bb18ea69cc5095e012465dcd675a822ed0d
+          vcpkgJsonGlob: app/vcpkg.json
+          doNotCache: true
+      - name: Build the simulator archive and native dependencies
+        working-directory: app
+        env:
+          SOURCE: ${{ steps.peer.outputs.sha }}
+        run: |
+          brew install nasm yasm
+          export VCPKG_INSTALLED_ROOT="$RUNNER_TEMP/pr118-ios-vcpkg"
+          "$VCPKG_ROOT/vcpkg" install --triplet arm64-ios-simulator --x-install-root="$VCPKG_INSTALLED_ROOT"
+          ln -s arm64-ios-simulator "$VCPKG_INSTALLED_ROOT/arm64-ios"
+          SDKROOT=$(xcrun --sdk iphonesimulator --show-sdk-path)
+          export SDKROOT
+          cargo build --locked --features flutter,hwcodec --release --target aarch64-apple-ios-sim --lib
+          archive="$RUNNER_TEMP/pr118-ios-archive"
+          mkdir -p "$archive"
+          cp target/aarch64-apple-ios-sim/release/liblibrustdesk.a "$archive/liblibrustdesk-ios-sim.a"
+          printf '%s\n' "$SOURCE" > "$archive/source-sha.txt"
+          (cd "$archive" && shasum -a 256 liblibrustdesk-ios-sim.a > SHA256SUMS)
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: liblibrustdesk-ios-sim.a
+          path: ${{ runner.temp }}/pr118-ios-archive
+          if-no-files-found: error
+          retention-days: 7
+      - name: Link the simulator app against its archive
+        run: |
+          sdk=$(dirname "$(dirname "$(command -v flutter)")")
+          git -C "$sdk" apply "$GITHUB_WORKSPACE/app/.github/patches/flutter_3.24.4_dropdown_menu_enableFilter.diff"
+          bash e2e/pr118/run_mobile.sh prepare
+          destination=app/target/aarch64-apple-ios/release
+          mkdir -p "$destination"
+          ln -s "$RUNNER_TEMP/pr118-ios-archive/liblibrustdesk-ios-sim.a" "$destination/liblibrustdesk.a"
+          cd app/flutter
+          flutter pub get --enforce-lockfile
+          flutter build ios --simulator --debug --no-codesign --target lib/pr118_mobile.dart \
+            --dart-define-from-file="$RUNNER_TEMP/pr118-mobile/config.json"
+      - name: Launch the simulator app and check actual wire events
+        run: bash e2e/pr118/run_mobile.sh ios
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: always()
+        with:
+          name: ios-simulator-native-scroll
+          path: ${{ runner.temp }}/pr118-evidence
+          if-no-files-found: error
+          retention-days: 7
