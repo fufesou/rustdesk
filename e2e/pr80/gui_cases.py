@@ -10,7 +10,8 @@ from assertions import (COLOR_ERROR, MIN_CURSOR_SIDE, PIXEL_ERROR, Scene, assert
                         styled_scene)
 from desktop import Blocked, Desktop, POLL_SECONDS, listening, run, video_markers, wait_for
 from fixture import CURSOR_COLORS, HOST_SIZE, MARKERS, make_cursor
-from matrix import OVERLAY_TARGETS, OVERLAY_TOLERANCE
+from matrix import OVERLAY_STATES, OVERLAY_TARGETS, OVERLAY_TOLERANCE
+from overlay_scroll import OVERLAY_FULL, scrolling_overlay
 from protocol import REPLAY_DENSITY, REPLAY_IDS, observe, replay_peer
 from variants import dual_image
 from x11 import color_bounds, cursor_image, frame
@@ -22,8 +23,6 @@ REPLAY_LARGE = (910, 750)
 REPLAY_SMALL = (585, 635)
 OVERLAY_SOURCE = (2560, 880)
 OVERLAY_SMALL = (620, 620)
-OVERLAY_OVERFLOW = (770, 780)
-OVERLAY_FULL = (1150, 780)
 DRAG_WINDOW = (655, 650)
 DRAG_ORIGINS = ((10, 55), (1130, 55))
 DRAG_WAYPOINT = (480, 330)
@@ -31,9 +30,6 @@ MAPPING_TOLERANCE = 4
 ABSENCE_SECONDS = 0.65
 REMOTE_INPUT_QUIET_SECONDS = 0.4
 MINIMUM_SCALE_CHANGE = 0.15
-SCROLLBAR_INSET = 12
-SCROLLBAR_END_INSET = 40
-SCROLLBAR_COLOR = (158, 158, 158)
 
 
 class GuiRun:
@@ -72,9 +68,9 @@ class GuiRun:
         self.host.launch(self.binaries[self.case.host], "--server")
         wait_for("The packaged host did not listen on its direct access port", listening)
 
-    def start_viewer(self, case, *, show=False, other_peer=False):
-        self.viewer.configure(self.password)
-        self.viewer.peer_options(case, show=show)
+    def start_viewer(self, case, *, show=False, other_peer=False, texture_render=None, scroll_style="scrollbar"):
+        self.viewer.configure(self.password, texture_render=texture_render)
+        self.viewer.peer_options(case, show=show, scroll_style=scroll_style)
         if other_peer:
             self.viewer.peer_options(case, address=SECOND_ADDRESS)
         return connect(self.viewer, self.binaries[case.controller], self.password)
@@ -146,24 +142,21 @@ class GuiRun:
 
     def overlay(self):
         results = []
-        for show, zoom in ((False, False), (False, True), (True, False), (True, True)):
+        for name, show, zoom in OVERLAY_STATES:
             case = replace(self.case, zoom=zoom)
-            name = f"show-{int(show)}-zoom-{int(zoom)}"
             with self.overlay_session(case, name, show=show) as window:
                 results.append(self.overlay_state(window, case, show=show, name=name))
-        with self.overlay_session(replace(self.case, view="original"), "overflow", show=True) as window:
-            overflow = self.overlay_scroll(window)
-        return {"states": results, "overflow": overflow, "live": live_overlay(self, size=OVERLAY_FULL)}
+        return {"states": results, "overflow": scrolling_overlay(self), "live": live_overlay(self, size=OVERLAY_FULL)}
 
     @contextmanager
-    def overlay_session(self, case, name, *, show):
+    def overlay_session(self, case, name, *, show, texture_render=None, scroll_style="scrollbar"):
         with ExitStack() as resources:
             self.viewer = resources.enter_context(Desktop(self.directory / name, "viewer", case.controller_dpi))
             host_size = OVERLAY_SOURCE if case.view == "adaptive" else HOST_SIZE
             self.host = resources.enter_context(Desktop(self.directory / name, "host", case.host_dpi,
                                                        source_size=host_size))
             self.start_host()
-            yield self.start_viewer(case, show=show)
+            yield self.start_viewer(case, show=show, texture_render=texture_render, scroll_style=scroll_style)
 
     def overlay_state(self, window, case, *, show, name):
         self.viewer.fit_window(window, OVERLAY_FULL)
@@ -183,40 +176,6 @@ class GuiRun:
         snapshot.save(self.evidence / f"overlay-{name}.png")
         return {"state": name, "stationary_pointer": stationary, "native_cursor": native.evidence(),
                 "small": small_result, "expanded": full_result}
-
-    def overlay_scroll(self, window):
-        self.viewer.fit_window(window, OVERLAY_OVERFLOW)
-        before = wait_for("Original overflow did not show both markers", lambda: styled_scene(self.viewer, window, "original"))
-        shifted = self.drag_scrollbar(window, before)
-        self.viewer.xdo("mousemove", self.viewer.size[0] - 1, self.viewer.size[1] - 1)
-        stationary = cursor_image(self.viewer.display).pointer
-        scrolled = self.overlay_motion(window, True, stationary=stationary)
-        self.viewer.fit_window(window, OVERLAY_FULL)
-        after = await_view_style(self.viewer, window, "original")
-        recentred = self.overlay_motion(window, True, stationary=stationary)
-        return {"original_markers": before.points, "scrolled_markers": shifted.points,
-                "recentred_markers": after.points, "scrolled": scrolled, "recentred": recentred}
-
-    def drag_scrollbar(self, window, before):
-        x1, _, x2, y2 = before.box
-        middle, track_y = (x1 + x2) // 2, y2 - SCROLLBAR_INSET
-        end = x2 - SCROLLBAR_END_INSET
-        self.viewer.xdo("mousemove", "--sync", middle, track_y + SCROLLBAR_INSET // 2)
-        self.viewer.xdo("mousemove", "--sync", middle, track_y)
-        thumb = (middle, track_y, middle + 1, track_y + 1)
-        wait_for("The horizontal scrollbar did not appear on hover",
-                 lambda: frame(self.viewer.display, thumb).getpixel((0, 0)) == SCROLLBAR_COLOR)
-        self.viewer.xdo("mousedown", 1, "mousemove", "--sync", (middle + end) // 2, track_y)
-        try:
-            self.viewer.xdo("mousemove", "--sync", end, track_y)
-            return wait_for("Dragging the horizontal scrollbar did not move the video markers",
-                            lambda: self.shifted_scene(window, before))
-        finally:
-            self.viewer.xdo("mouseup", 1)
-
-    def shifted_scene(self, window, before):
-        current = styled_scene(self.viewer, window, "original")
-        return current if current and abs(current.points[0][0] - before.points[0][0]) > MAPPING_TOLERANCE else None
 
     def overlay_motion(self, window, show, *, stationary):
         # The host suppresses position echoes to the controller for 300 ms after its input.

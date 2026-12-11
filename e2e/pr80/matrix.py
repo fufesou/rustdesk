@@ -19,6 +19,10 @@ PROTOCOL_FIXTURE = "protocol-fixture"
 DUAL_DPI = 200
 OVERLAY_TARGETS = ((334, 291), (739, 463))
 OVERLAY_TOLERANCE = 5
+OVERLAY_STATES = tuple((f"show-{int(show)}-zoom-{int(zoom)}", show, zoom)
+                       for show, zoom in product((False, True), repeat=2))
+OVERLAY_SCROLL_CASES = tuple((f"{renderer}-{style}", renderer, style)
+                             for renderer, style in product(("texture", "software"), ("scrollbar", "scrolledge")))
 OVERLAY_LIVE_STAGES = (
     ("hidden", False, False),
     ("shown-zoom-off", True, False),
@@ -99,7 +103,7 @@ EXTENSIONS = {
     "dpi-and-view-presets": ([1, 2], "Requires fractional DPI, additional view presets and standard shapes"),
     "live-dpi-and-output-changes": ([3, 7], "Requires movable windows and GNOME/KDE output reconfiguration"),
     "all-displays-and-drm": ([4, 6], "Requires mixed-density displays and a physical DRM cursor plane"),
-    "overlay-renderers-and-scroll": ([5, 13, 14], "Requires both renderers and overflow/edge-scroll coverage"),
+    "overlay-renderers-and-scroll": ([5, 13, 14], "Requires overlay and scrolling evidence on non-X11 peers"),
     "macos-retina-legacy-and-sciter": ([8, 9], "Requires a Retina host, 1.4.9 macOS, x86 Sciter and a test relay"),
     "thin-alpha-and-predefined": ([10, 11], "Requires GUI fixtures for thin, translucent and predefined cursors"),
     "win32-xor-cursor-and-keyboard-permission": ([12, 15], "Requires a Win32 monochrome cursor and permission toggles"),
@@ -141,12 +145,27 @@ def assertion_error(suite, assertions):
     if missing:
         return f"Missing or invalid assertion evidence: {', '.join(missing)}"
     if suite == "overlay":
-        live = assertions["live"]
-        invalid = [name for name, visible, _ in OVERLAY_LIVE_STAGES
-                   if not valid_overlay_stage(live.get(name), visible=visible)]
+        invalid = invalid_overlay_stages(assertions)
         if invalid:
-            return f"Missing or invalid live overlay measurements: {', '.join(invalid)}"
+            return f"Missing or invalid overlay measurements: {', '.join(invalid)}"
     return None
+
+
+def invalid_overlay_stages(assertions):
+    states, overflow, live = (assertions[key] for key in ("states", "overflow", "live"))
+    invalid = [name for name, visible, _ in OVERLAY_LIVE_STAGES
+               if not valid_overlay_stage(live.get(name), visible=visible)]
+    for name, visible, _ in OVERLAY_STATES:
+        stages = [entry for entry in states if isinstance(entry, dict) and entry.get("state") == name]
+        if len(stages) != 1 or not all(valid_overlay_stage(stages[0].get(phase), visible=visible)
+                                      for phase in ("small", "expanded")):
+            invalid.append(name)
+    for name, renderer, _ in OVERLAY_SCROLL_CASES:
+        entry = overflow.get(name)
+        if not isinstance(entry, dict) or entry.get("renderer") != renderer or not all(
+                valid_overlay_stage(entry.get(phase), visible=True) for phase in ("scrolled", "recentred")):
+            invalid.append(name)
+    return invalid
 
 
 def valid_overlay_stage(measurements, *, visible):

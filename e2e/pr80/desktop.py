@@ -177,24 +177,26 @@ class Desktop:
     def tool(self, args, log):
         return start(self.resources, args, self.directory / log, env=self.env)
 
-    def configure(self, password):
+    def configure(self, password, *, texture_render=None):
         options = "custom-rendezvous-server = '127.0.0.1'\nenable-lan-discovery = 'N'\nenable-check-update = 'N'\n"
         if self.role == "host":
             (self.config / "RustDesk.toml").write_text(f"password = '{password}'\n")
             options += "direct-server = 'Y'\napprove-mode = 'password'\nverification-method = 'use-permanent-password'\n"
         (self.config / "RustDesk2.toml").write_text(f"[options]\n{options}")
-        (self.config / "RustDesk_local.toml").write_text(
-            "[options]\nshow-scam-warning = 'N'\ndisable-floating-window = 'Y'\n"
-            "enable-open-new-connections-in-tabs = 'N'\nenable-confirm-closing-tabs = 'N'\n")
+        local = ("[options]\nshow-scam-warning = 'N'\ndisable-floating-window = 'Y'\n"
+                 "enable-open-new-connections-in-tabs = 'N'\nenable-confirm-closing-tabs = 'N'\n")
+        if texture_render is not None:
+            local += f"use-texture-render = '{'Y' if texture_render else 'N'}'\n"
+        (self.config / "RustDesk_local.toml").write_text(local)
 
-    def peer_options(self, case, address=ADDRESS, show=False):
+    def peer_options(self, case, address=ADDRESS, show=False, *, scroll_style="scrollbar"):
         peers = self.config / "peers"
         peers.mkdir(exist_ok=True)
         name = "base64_" + base64.b64encode(address.encode()).decode() + ".toml"
         style = "custom" if case.view == "custom75" else case.view
         zoom = "Y" if case.zoom else ""
         remote = "true" if show else "false"
-        (peers / name).write_text(f"view_style = '{style}'\nscroll_style = 'scrollbar'\n"
+        (peers / name).write_text(f"view_style = '{style}'\nscroll_style = '{scroll_style}'\n"
                                   f"show_remote_cursor = {remote}\n[options]\n"
                                   f"zoom-cursor = '{zoom}'\n[ui_flutter]\ncustom_scale_percent = '75'\n"
                                   "[info]\nplatform = 'Linux'\n")

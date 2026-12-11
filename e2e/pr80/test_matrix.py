@@ -46,14 +46,9 @@ class AcceptanceTest(unittest.TestCase):
         self.assertIn("off-again", self.result(**case, assertions=evidence).get("reason", ""))
 
     def test_overlay_requires_every_live_stage(self):
-        case = next(asdict(case) for case in first_phase() if case.suite == "overlay")
-        targets = ([334, 291], [739, 463])
-        hidden = [{"visible": False, "host_target": target} for target in targets]
-        shown = [{"visible": True, "host_target": target,
-                  "expected_hotspot": target, "measured_hotspot": target} for target in targets]
-        live = {"hidden": hidden, "shown-zoom-off": shown, "shown-zoom-on": shown,
-                "shown-zoom-off-again": shown, "hidden-again": hidden}
-        evidence = {"states": [self.cursor], "overflow": self.cursor, "live": live}
+        case, evidence = self.overlay_result()
+        live = evidence["live"]
+        shown, hidden = live["shown-zoom-on"], live["hidden"]
         self.assertEqual(self.result(**case, assertions=evidence)["status"], "passed")
         for measurements in ([None], [None, None], shown[:1], [shown[0], shown[0]], hidden,
                              [shown[0], {**shown[1], "measured_hotspot": [800, 500]}],
@@ -65,6 +60,36 @@ class AcceptanceTest(unittest.TestCase):
                 self.assertIn("shown-zoom-on", result["reason"])
         live.pop("hidden-again")
         self.assertIn("hidden-again", self.result(**case, assertions=evidence).get("reason", ""))
+
+    def overlay_result(self):
+        case = next(asdict(case) for case in first_phase() if case.suite == "overlay")
+        targets = ([334, 291], [739, 463])
+        hidden = [{"visible": False, "host_target": target} for target in targets]
+        shown = [{"visible": True, "host_target": target,
+                  "expected_hotspot": target, "measured_hotspot": target} for target in targets]
+        live = {"hidden": hidden, "shown-zoom-off": shown, "shown-zoom-on": shown,
+                "shown-zoom-off-again": shown, "hidden-again": hidden}
+        states = [{"state": name, "small": points, "expanded": points} for name, points in
+                  (("show-0-zoom-0", hidden), ("show-0-zoom-1", hidden),
+                   ("show-1-zoom-0", shown), ("show-1-zoom-1", shown))]
+        overflow = {f"{renderer}-{style}": {"renderer": renderer, "scrolled": shown, "recentred": shown}
+                    for renderer in ("texture", "software") for style in ("scrollbar", "scrolledge")}
+        return case, {"states": states, "overflow": overflow, "live": live}
+
+    def test_overlay_requires_static_and_scroll_measurements(self):
+        case, evidence = self.overlay_result()
+        self.assertEqual(self.result(**case, assertions=evidence)["status"], "passed")
+        stages = {**evidence["overflow"]}
+        state, = [state for state in evidence["states"] if state["state"] == "show-1-zoom-1"]
+        for invalid, stage in (
+            ({"states": [*evidence["states"][:-1], {**state, "small": [None, None]}]}, "show-1-zoom-1"),
+            ({"overflow": {**stages, "software-scrolledge": None}}, "software-scrolledge"),
+            ({"overflow": {**stages, "software-scrolledge": stages["texture-scrolledge"]}}, "software-scrolledge"),
+        ):
+            with self.subTest(stage=stage, invalid=invalid):
+                result = self.result(**case, assertions={**evidence, **invalid})
+                self.assertEqual(result["status"], "failed")
+                self.assertIn(stage, result["reason"])
 
     def test_passing_result_with_wrong_metadata_is_rejected(self):
         for changes, reason in (
