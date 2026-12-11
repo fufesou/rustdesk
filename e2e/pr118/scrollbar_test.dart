@@ -82,17 +82,17 @@ void main() {
     platformFFI.setBindingForTesting(RustdeskImpl(library));
     await initGlobalFFI();
     final ffi = gFFI;
-    final session = RemoteSession(ffi, setting('ADDRESS'));
     final style = setting('VIEW');
     await tester.pumpWidget(RawPointerMouseRegion(
         inputModel: ffi.inputModel, child: const SizedBox.expand()));
-    var started = false;
+    RemoteSession? session;
     try {
       final ready = await tester.runAsync(() async {
         await bind.mainInit(appDir: setting('HOME'), customClientConfig: '');
-        session.start(File(setting('PASSWORD_FILE')).readAsStringSync().trim());
-        started = true;
-        await session.checkPeer();
+        final remote = RemoteSession(ffi, setting('ADDRESS'));
+        remote.start(File(setting('PASSWORD_FILE')).readAsStringSync().trim());
+        session = remote;
+        await remote.checkPeer();
         return true;
       });
       if (ready == null) return;
@@ -126,7 +126,8 @@ void main() {
       print(
           'View $style retained scrollbar offsets ${offsets()} and pointer mapping');
     } finally {
-      if (started) await tester.runAsync(session.close);
+      final remote = session;
+      if (remote != null) await tester.runAsync(remote.close);
     }
   }, timeout: const Timeout(testTimeout));
 }

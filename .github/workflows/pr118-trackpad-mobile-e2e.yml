@@ -219,6 +219,9 @@ jobs:
           test -s "$SODIUM_LIB_DIR/libsodium.a"
           SDKROOT=$(xcrun --sdk iphonesimulator --show-sdk-path)
           export SDKROOT
+          export IPHONEOS_DEPLOYMENT_TARGET=15.0
+          # Older bindgen passes Cargo's simulator target to Clang verbatim.
+          export BINDGEN_EXTRA_CLANG_ARGS_aarch64_apple_ios_sim="--target=arm64-apple-ios${IPHONEOS_DEPLOYMENT_TARGET}-simulator"
           cargo build --locked --features flutter,hwcodec --release --target aarch64-apple-ios-sim --lib
           archive="$RUNNER_TEMP/pr118-ios-archive"
           mkdir -p "$archive"
