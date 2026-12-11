@@ -117,9 +117,10 @@ class RemoteSession {
 
   Future<void> checkPeer() async {
     final backend = setting('BACKEND');
-    final loginTimeout = portalBackends.contains(backend)
-        ? portalLoginTimeout
-        : targetLoginTimeout;
+    final loginTimeout =
+        portalBackends.contains(backend) || backend == 'installed-wayland'
+            ? portalLoginTimeout
+            : targetLoginTimeout;
     await loggedIn.future.timeout(loginTimeout, onTimeout: () {
       throw StateError(receivedPeerInfo
           ? 'The native peer_info event did not finish updating the controller'
@@ -295,6 +296,11 @@ void main() {
       session.start(File(setting('PASSWORD_FILE')).readAsStringSync().trim());
       try {
         await session.checkPeer();
+        if (backend == 'installed-wayland') {
+          expect(File('${setting('GUEST_DIR')}/portal-approved').existsSync(),
+              isTrue,
+              reason: 'The guest accepted fresh screen sharing consent');
+        }
         final target = ScrollTarget(listener, File(setting('TARGET')));
         if (portalBackends.contains(backend)) await moveToPortalTarget();
         if (native != null) {
