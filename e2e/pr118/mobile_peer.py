@@ -70,7 +70,9 @@ def authenticate(connection, receive_message, config):
     expected = hashlib.sha256(salted + challenge.encode()).digest()
     if not hmac.compare_digest(login.login_request.password, expected):
         raise PermissionError("The mobile probe did not authenticate")
-    if login.login_request.my_platform != config["PR118_PLATFORM"]:
+    # The pinned whoami crate reports the iOS target as "Unknown: iOS".
+    expected_platform = {"Android": "Android", "iOS": "Unknown: iOS"}[config["PR118_PLATFORM"]]
+    if login.login_request.my_platform != expected_platform:
         raise AssertionError(f"Unexpected probe platform: {login.login_request.my_platform}")
 
     response = Message()
