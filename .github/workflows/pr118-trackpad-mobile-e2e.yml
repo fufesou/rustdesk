@@ -107,10 +107,6 @@ jobs:
           flutter build apk --release --target-platform android-x64 --split-per-abi \
             --target lib/pr118_mobile.dart --dart-define-from-file="$RUNNER_TEMP/pr118-mobile/config.json"
           cp build/app/outputs/flutter-apk/app-x86_64-release.apk "$RUNNER_TEMP/pr118-mobile/rustdesk.apk"
-          flutter build apk --release --target-platform android-x64 --split-per-abi \
-            --target lib/pr118_mobile.dart --dart-define-from-file="$RUNNER_TEMP/pr118-mobile/config.json" \
-            --dart-define=PR118_RECEIVER=installed-wheel
-          cp build/app/outputs/flutter-apk/app-x86_64-release.apk "$RUNNER_TEMP/pr118-mobile/rustdesk-guest.apk"
       - name: Enable emulator acceleration
         run: |
           sudo apt-get update -qq
