@@ -119,11 +119,15 @@ class AcceptanceTest(unittest.TestCase):
 
 class ExtendedCoverageTest(unittest.TestCase):
     def test_win32_native_evidence_does_not_complete_the_remote_session(self):
-        coverage = {row["id"]: row for row in extension_matrix(WIN32_XOR_EVIDENCE["source"])}
-        native = coverage["extended-win32-xor-cursor-native"]
-        self.assertEqual(native["status"], "passed")
-        self.assertEqual(native["pr_items"], [12])
-        self.assertEqual(coverage["extended-win32-xor-cursor-session"]["status"], "blocked")
+        for source, evidence in WIN32_XOR_EVIDENCE.items():
+            with self.subTest(source=source):
+                coverage = {row["id"]: row for row in extension_matrix(source)}
+                native = coverage["extended-win32-xor-cursor-native"]
+                self.assertEqual(native["status"], "passed")
+                self.assertEqual(native["source"], source)
+                self.assertEqual(native["artifact_url"], evidence["artifact_url"])
+                self.assertEqual(native["pr_items"], [12])
+                self.assertEqual(coverage["extended-win32-xor-cursor-session"]["status"], "blocked")
 
     def test_win32_native_evidence_cannot_pass_for_a_different_candidate(self):
         coverage = {row["id"]: row for row in extension_matrix("different-source")}

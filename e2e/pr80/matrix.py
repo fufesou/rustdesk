@@ -119,13 +119,22 @@ EXTENSIONS = {
 
 
 WIN32_XOR_EVIDENCE = {
-    "source": "baa5cf583f0390c9aac62f3d213738d84099969a",
-    "test_commit": "c8b3cbee43f5f99f36fb43956182fe8d31c5b494",
-    "runner": "windows-2022",
-    "runner_image": "win22",
-    "runner_image_version": "20261129.381.1",
-    "artifact_url": "https://github.com/fufesou/rustdesk/actions/runs/48742080516/artifacts/16501059382",
-    "assertions": {"size": [34, 34], "hotspot": [18, 10]},
+    "baa5cf583f0390c9aac62f3d213738d84099969a": {
+        "test_commit": "c8b3cbee43f5f99f36fb43956182fe8d31c5b494",
+        "runner": "windows-2022",
+        "runner_image": "win22",
+        "runner_image_version": "20261129.381.1",
+        "artifact_url": "https://github.com/fufesou/rustdesk/actions/runs/48742080516/artifacts/16501059382",
+        "assertions": {"size": [34, 34], "hotspot": [18, 10]},
+    },
+    "9a2c50dca00bcca3f84e607a7bd0e280a7c68337": {
+        "test_commit": "efca74657635ce2c6ac58c08a1f2ea800871247d",
+        "runner": "windows-2022",
+        "runner_image": "win22",
+        "runner_image_version": "20261129.381.1",
+        "artifact_url": "https://github.com/fufesou/rustdesk/actions/runs/48767266859/artifacts/16518421182",
+        "assertions": {"size": [34, 34], "hotspot": [18, 10]},
+    },
 }
 
 
@@ -133,8 +142,8 @@ def extension_matrix(candidate_source):
     for name, (items, reason) in EXTENSIONS.items():
         yield {"id": f"extended-{name}", "pr_items": items, "status": "blocked", "reason": reason}
     native = {"id": "extended-win32-xor-cursor-native", "pr_items": [12]}
-    if candidate_source == WIN32_XOR_EVIDENCE["source"]:
-        yield {**native, "status": "passed", **WIN32_XOR_EVIDENCE}
+    if evidence := WIN32_XOR_EVIDENCE.get(candidate_source):
+        yield {**native, "status": "passed", "source": candidate_source, **evidence}
     else:
         yield {**native, "status": "blocked", "reason": "Requires native XOR cursor evidence for the pinned candidate"}
 
