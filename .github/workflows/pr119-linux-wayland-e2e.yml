@@ -1,0 +1,74 @@
+name: PR 119 installed Linux Wayland IPC
+
+on:
+  push:
+    branches: [e2e/pr119-desktop-ipc]
+    paths: [.github/workflows/pr119-linux-wayland-e2e.yml, e2e/pr119/wayland*]
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  wayland:
+    if: github.repository == 'fufesou/rustdesk'
+    name: Installed Wayland / ${{ matrix.variant }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { variant: pr, source: c6f3654278479ab663d9128764276b042f4ed276, run: '48687588749', artifact: '16476876176' }
+          - { variant: baseline, source: 16509d16a2f7c971c04293d6b27d62432e744387, run: '48496950728', artifact: '16379747413' }
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          ref: 14585fddda86b350365acd86f3b7c3a710acbe2d
+          path: guest-fixture
+          sparse-checkout: e2e/pr118
+          persist-credentials: false
+      - name: Fetch and verify the matching Ubuntu package
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE: ${{ matrix.source }}
+          PRODUCER: ${{ matrix.run }}
+          ARTIFACT: ${{ matrix.artifact }}
+        run: |
+          out="$RUNNER_TEMP/pr119-wayland-evidence"
+          mkdir -p "$out"
+          test "$(git -C guest-fixture rev-parse HEAD)" = '14585fddda86b350365acd86f3b7c3a710acbe2d'
+          run="repos/$GITHUB_REPOSITORY/actions/runs/$PRODUCER"
+          test "$(gh api "$run" --jq 'select(.path == ".github/workflows/flutter-ci.yml") | .head_sha')" = "$SOURCE"
+          digest="$(gh api "$run/artifacts" --jq ".artifacts[] | select(.expired == false and .id == $ARTIFACT and .name == \"rustdesk-1.5.5-x86_64.deb\") | .digest")"
+          test -n "$digest"
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT/zip" > "$RUNNER_TEMP/rd-wayland.zip"
+          printf '%s  %s\n' "${digest#sha256:}" "$RUNNER_TEMP/rd-wayland.zip" | sha256sum --check
+          unzip -p "$RUNNER_TEMP/rd-wayland.zip" rustdesk-1.5.5-x86_64.deb > "$RUNNER_TEMP/rd-wayland.deb"
+          printf 'source=%s\nworkflow=%s\nrunner=%s %s %s\nproducer=%s\nartifact=%s\n' \
+            "$SOURCE" "$GITHUB_SHA" "$ImageOS" "$ImageVersion" "$RUNNER_ARCH" "$PRODUCER" "$ARTIFACT" > "$out/provenance.txt"
+          sha256sum "$RUNNER_TEMP/rd-wayland.deb" >> "$out/provenance.txt"
+      - name: Exercise root uinput from a genuine controller session
+        run: |
+          test -c /dev/kvm
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq acl cloud-image-utils qemu-system-x86 qemu-utils \
+            dbus-x11 libayatana-appindicator3-1 libegl1 libgl1-mesa-dri openbox xauth xdotool xvfb
+          sudo apt-get -y -qq satisfy "$(dpkg-deb -f "$RUNNER_TEMP/rd-wayland.deb" Depends)"
+          sudo setfacl -m "u:$(id -u):rw" /dev/kvm
+          bash e2e/pr119/wayland.sh "$RUNNER_TEMP/rd-wayland.deb" "$GITHUB_WORKSPACE/guest-fixture/e2e/pr118"
+      - name: Record Wayland result
+        if: always()
+        run: |
+          for path in "$RUNNER_TEMP/pr119-wayland-evidence/"*.txt; do
+            if [[ -f "$path" ]]; then cat "$path" >> "$GITHUB_STEP_SUMMARY"; fi
+          done
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: always()
+        with:
+          name: installed-wayland-${{ matrix.variant }}
+          path: ${{ runner.temp }}/pr119-wayland-evidence
+          retention-days: 7
