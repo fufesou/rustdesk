@@ -64,7 +64,7 @@ jobs:
           CARGO_NET_GIT_FETCH_WITH_CLI: 'true'
           GRADLE_USER_HOME: ${{ runner.temp }}/pr17002-gradle
           # Set to https://repo.maven.apache.org/maven2/ to restore Gradle's default endpoint.
-          PR17002_MAVEN_CENTRAL_URL: https://repo1.maven.org/maven2/
+          PR17002_MAVEN_CENTRAL_URL: https://maven-central.storage-download.googleapis.com/maven2/
         run: |
           export JAVA_HOME="$JAVA_HOME_17_X64"
           export PATH="$JAVA_HOME/bin:$PATH"
@@ -106,7 +106,9 @@ jobs:
         run: |
           deb=("$RUNNER_TEMP"/desktop-deb/*.deb)
           [[ ${#deb[@]} == 1 && -f "${deb[0]}" ]]
-          sudo apt-get update -qq
+          ubuntu_sources=/etc/apt/sources.list.d/ubuntu.sources
+          [[ -s "$ubuntu_sources" ]]
+          sudo apt-get -o Dir::Etc::sourcelist="$ubuntu_sources" -o Dir::Etc::sourceparts=- update -qq
           sudo apt-get -y -qq satisfy "$(dpkg-deb -f "${deb[0]}" Depends)"
           sudo apt-get install -y -qq xvfb xauth wmctrl openbox dbus-x11 python3-gi gir1.2-gtk-3.0 \
             libayatana-appindicator3-1 libegl1 libgl1-mesa-dri
