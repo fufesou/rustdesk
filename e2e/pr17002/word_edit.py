@@ -14,7 +14,7 @@ START_TEXT = "go home."
 PERIOD_TARGET = EVIDENCE / "period-target.json"
 TAP_OFFSET = EVIDENCE / "tap-offset.txt"
 FINGER_CONTACT_SECONDS = 0.12
-BACKSPACE_TAP_INTERVAL_SECONDS = 0.25
+TAP_INTERVAL_SECONDS = 0.25
 DELETION_TEXTS = ("go hom.", "go ho.", "go h.", "go .", "go.")
 
 
@@ -61,21 +61,22 @@ def tap_before_period():
     print("PASS The canvas tap placed the caret before the period with Gboard hidden", flush=True)
 
 
+def tap_at_typing_pace(buttons, bounds):
+    for button in buttons:
+        key(button, bounds)
+        time.sleep(TAP_INTERVAL_SECONDS)
+
+
 def continuous_replacement(dismiss_keyboard):
     prefix = "go now or tomorrow a\n"
-    bounds = keyboard_bounds()
-    key("Return", bounds)
-    for letter in "go home":
-        key(letter, bounds)
+    tap_at_typing_pace(("Return", *"go home"), keyboard_bounds())
     expect_text(prefix + START_TEXT, "The second sentence kept the original period")
     dismiss_keyboard()
     open_keyboard()
     bounds = keyboard_bounds()
     with (EVIDENCE / "x11-buffer-changes.jsonl").open() as history:
         history.seek(0, SEEK_END)
-        for button in ("Backspace",) * len(DELETION_TEXTS) + tuple(" now"):
-            key(button, bounds)
-            time.sleep(BACKSPACE_TAP_INTERVAL_SECONDS)
+        tap_at_typing_pace(("Backspace",) * len(DELETION_TEXTS) + tuple(" now"), bounds)
         expect_text(prefix + "go now.", "Consecutive Backspaces and continued typing replaced the word")
         edits = [json.loads(line)["text"] for line in history]
     expected = [prefix + text for text in DELETION_TEXTS]
@@ -96,7 +97,7 @@ def replace_word(dismiss_keyboard):
     expect_text(START_TEXT, "Reopening Gboard preserved the sentence")
     bounds = keyboard_bounds()
     for press, expected in enumerate(DELETION_TEXTS, start=1):
-        time.sleep(BACKSPACE_TAP_INTERVAL_SECONDS)
+        time.sleep(TAP_INTERVAL_SECONDS)
         key("Backspace", bounds)
         expect_text(expected, f"Backspace {press} removed one character before the period")
     for letter in " now":
