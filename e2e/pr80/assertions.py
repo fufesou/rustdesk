@@ -113,7 +113,7 @@ def assert_view_style(snapshot, style, *, source_size=HOST_SIZE):
 def pixel_factor(case, ratio, source, dpr):
     if case.view == "original" or case.zoom:
         return max(ratio, MIN_CURSOR_SIDE * dpr / source.image.width)
-    if case.host == "pr":
+    if case.controller == "pr" and case.host == "pr":
         return dpr / (case.host_dpi / 100)
     return 1.0
 

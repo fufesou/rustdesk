@@ -15,6 +15,7 @@ VIEWS = ("original", "adaptive", "custom75")
 CURSORS = ("custom32", "custom64")
 PEERS = (("pr", "pr"), ("master", "master"), ("pr", "master"),
          ("master", "pr"), ("pr", "1.4.9"), ("1.4.9", "pr"))
+HIGH_DPI_COMPAT_HOST = 200
 PROTOCOL_FIXTURE = "protocol-fixture"
 DUAL_DPI = 200
 OVERLAY_TARGETS = ((334, 291), (739, 463))
@@ -65,6 +66,9 @@ def first_phase():
                    view=view, zoom=zoom, cursor=cursor)
     for controller, host in PEERS:
         yield Case(f"x11-compat-{controller}-to-{host}", "compat", controller=controller, host=host)
+    for controller, host in (("pr", "1.4.9"), ("1.4.9", "pr")):
+        yield Case(f"x11-compat-{controller}-to-{host}-100-200", "compat",
+                   controller=controller, host=host, host_dpi=HIGH_DPI_COMPAT_HOST)
     for view in ("adaptive", "custom75"):
         yield Case(f"x11-zoom-{view}", "zoom", host_dpi=200, view=view, cursor="custom64")
     for controller in ("pr", "1.4.9"):

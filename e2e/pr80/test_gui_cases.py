@@ -1,10 +1,20 @@
-"""Timing regressions for the desktop test assertions."""
+"""Regressions for the desktop test assertions."""
 
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
+from assertions import pixel_factor
+from fixture import make_cursor
 from gui_cases import ABSENCE_SECONDS, OVERLAY_TARGETS, GuiRun
+from matrix import Case
+
+
+class CompatibilitySizeTest(unittest.TestCase):
+    def test_old_controller_keeps_the_hidpi_source_bitmap_size(self):
+        case = Case("legacy-controller", "compat", controller="1.4.9", host_dpi=200)
+        source = make_cursor(case.cursor, case.host_dpi // 100)
+        self.assertEqual(pixel_factor(case, 0.75, source, 1), 1.0)
 
 
 class OverlayMotionTest(unittest.TestCase):
