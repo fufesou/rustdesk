@@ -26,7 +26,8 @@ EOF
 
 install_wayland() {
     sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq \
-        gdm3 gnome-session gnome-shell xdg-desktop-portal-gnome pipewire wireplumber x11-utils
+        gdm3 gnome-session gnome-shell xdg-desktop-portal-gnome pipewire wireplumber \
+        x11-utils at-spi2-core gir1.2-atspi-2.0
     sudo tee /etc/gdm3/custom.conf >/dev/null <<'EOF'
 [daemon]
 WaylandEnable=true
@@ -36,6 +37,16 @@ DefaultSession=gnome.desktop
 EOF
     sudo systemctl enable gdm3
     sudo systemctl restart gdm3
+}
+
+prepare_screen_cast() {
+    systemctl --user start pipewire.socket wireplumber.service
+    test -S "$XDG_RUNTIME_DIR/pipewire-0"
+    gsettings set org.gnome.desktop.interface toolkit-accessibility true
+    export GTK_A11Y=atspi
+    dbus-update-activation-environment --systemd GTK_A11Y
+    nohup /usr/bin/python3 "$share/portal_probe.py" approve-screen "$share/portal-approved" \
+        > "$share/guest-consent.log" 2>&1 </dev/null &
 }
 
 wait_for_desktop() {
@@ -112,6 +123,7 @@ case "$desktop" in
     *) echo "Unknown guest desktop: $desktop" >&2; exit 1 ;;
 esac
 wait_for_desktop
+if [[ "$desktop" == wayland ]]; then prepare_screen_cast; fi
 install_rustdesk
 nohup /usr/bin/python3 "$share/portable.py" --target-only "$share/position" \
     > "$share/guest-target.log" 2>&1 </dev/null &

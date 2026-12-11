@@ -102,7 +102,10 @@ mkdir -m 700 -p "$state" "$share"
 cp "$package" "$share/rustdesk.deb"
 cp "$scripts/guest_desktop.sh" "$scripts/portable.py" "$scripts/wheel_probe.py" "$share/"
 if [[ "$desktop" == cosmic ]]; then
-    cp "$scripts/cosmic_guest.sh" "$scripts/portal_probe.py" "$share/"
+    cp "$scripts/cosmic_guest.sh" "$share/"
+fi
+if [[ "$desktop" != x11 ]]; then
+    cp "$scripts/portal_probe.py" "$share/"
 fi
 if [[ -n "${PR118_GUEST_PASSWORD_FILE:-}" ]]; then
     install -m 600 "$PR118_GUEST_PASSWORD_FILE" "$share/password"

@@ -37,23 +37,29 @@ def actions(node):
     return {node.get_action_name(index): index for index in range(node.get_n_actions())}
 
 
-def approve(ready):
+def approve(ready, screen_cast=False):
     import gi
 
     gi.require_version("Atspi", "2.0")
     from gi.repository import Atspi, GLib
 
     deadline = time.monotonic() + WAIT_SECONDS
+    title = "Share Screen" if screen_cast else "Remote Desktop"
     reported = False
     reported_removed = False
     while time.monotonic() < deadline:
         try:
-            for dialog in remote_dialogs(Atspi):
+            for dialog in dialogs(Atspi, title):
                 if not reported:
-                    print("GNOME Remote Desktop dialog is visible", flush=True)
+                    print(f"GNOME {title} dialog is visible", flush=True)
                     reported = True
-                if approve_dialog(Atspi, dialog):
-                    message = "Approved the Remote Desktop Share dialog with input enabled"
+                approved = (
+                    click_share(Atspi, list(descendants(dialog)))
+                    if screen_cast
+                    else approve_dialog(Atspi, dialog)
+                )
+                if approved:
+                    message = f"Approved the GNOME {title} dialog"
                     ready.write_text(message + "\n")
                     print(message, flush=True)
                     return
@@ -64,13 +70,13 @@ def approve(ready):
                 print(f"An AT-SPI object was removed during consent discovery: {error.message.strip()}", flush=True)
                 reported_removed = True
         time.sleep(POLL_SECONDS)
-    raise TimeoutError("GNOME did not present an enabled Remote Desktop Share button")
+    raise TimeoutError(f"GNOME did not present an enabled Share button in {title}")
 
 
-def remote_dialogs(atspi):
+def dialogs(atspi, title):
     for application in children(atspi.get_desktop(0)):
         for window in children(application):
-            if window.get_role() in (atspi.Role.FRAME, atspi.Role.DIALOG) and window.get_name() == "Remote Desktop":
+            if window.get_role() in (atspi.Role.FRAME, atspi.Role.DIALOG) and window.get_name() == title:
                 yield window
 
 
@@ -84,13 +90,18 @@ def approve_dialog(atspi, dialog):
             if not node.get_state_set().contains(atspi.StateType.CHECKED):
                 node.do_action(toggle)
                 return False
-            for button in nodes:
-                if button.get_role() == atspi.Role.PUSH_BUTTON and button.get_name() == "Share":
-                    if button.get_state_set().contains(atspi.StateType.SENSITIVE):
-                        click = actions(button).get("click")
-                        return click is not None and button.do_action(click)
-                    select_virtual_display(atspi, nodes)
-                    return False
+            return click_share(atspi, nodes)
+    return False
+
+
+def click_share(atspi, nodes):
+    for button in nodes:
+        if button.get_role() == atspi.Role.PUSH_BUTTON and button.get_name() == "Share":
+            if button.get_state_set().contains(atspi.StateType.SENSITIVE):
+                click = actions(button).get("click")
+                return click is not None and button.do_action(click)
+            select_virtual_display(atspi, nodes)
+            return False
     return False
 
 
@@ -171,4 +182,7 @@ def approve_cosmic(guest):
 
 if __name__ == "__main__":
     operation, path = sys.argv[1:]
-    {"approve": approve, "approve-cosmic": approve_cosmic, "observe": observe}[operation](Path(path))
+    if operation == "approve-screen":
+        approve(Path(path), screen_cast=True)
+    else:
+        {"approve": approve, "approve-cosmic": approve_cosmic, "observe": observe}[operation](Path(path))
