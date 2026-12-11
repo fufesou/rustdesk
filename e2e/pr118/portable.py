@@ -1,4 +1,4 @@
-"""Run a portable RustDesk X11 host and report native scroll positions."""
+"""Run a portable RustDesk host and report native scroll positions."""
 
 import os
 from pathlib import Path
@@ -39,7 +39,7 @@ def wait_for_host(process):
     while time.monotonic() < deadline:
         status = process.poll()
         if status is not None:
-            raise RuntimeError(f"Packaged X11 host exited with status {status}")
+            raise RuntimeError(f"Packaged host exited with status {status}")
         with socket.socket() as conn:
             conn.settimeout(SOCKET_TIMEOUT)
             if conn.connect_ex(("127.0.0.1", DIRECT_PORT)) == 0:
@@ -93,9 +93,13 @@ def run(bundle, password_file, position_file):
     configure_host(Path(password_file).read_text().strip())
     window = scroll_target(Path(position_file))
     binary = Path(bundle) / "usr/share/rustdesk/rustdesk"
-    process = subprocess.Popen([binary, "--server"])
+    command = [binary]
+    if os.environ["XDG_SESSION_TYPE"] == "x11":
+        command.append("--server")
+    process = subprocess.Popen(command)
     try:
         wait_for_host(process)
+        window.present()
         run_window(window)
     finally:
         process.terminate()
