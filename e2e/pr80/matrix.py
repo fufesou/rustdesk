@@ -7,6 +7,8 @@ import os
 from pathlib import Path
 import sys
 
+from inputs import SOURCES, peer_input
+
 
 DPIS = (100, 200)
 VIEWS = ("original", "adaptive", "custom75")
@@ -81,7 +83,23 @@ def extension_matrix():
         yield {"id": f"extended-{name}", "pr_items": items, "status": "blocked", "reason": reason}
 
 
-def acceptance(directory):
+def result_error(result, case, *, test_commit, packages):
+    if result.get("status") not in {"passed", "failed", "blocked"}:
+        return "Invalid result status"
+    if result.get("test_commit") != test_commit:
+        return "Result was produced by a different test commit"
+    mismatched = [field for field, value in case.items() if result.get(field) != value]
+    if mismatched:
+        return f"Result inputs differ from the matrix: {', '.join(mismatched)}"
+    if result["status"] == "passed":
+        versions = {case["controller"], case["host"]}
+        expected = {version: packages[version] for version in versions if version in packages}
+        if versions != expected.keys() or result.get("packages") != expected:
+            return "Peer package manifests differ from the verified run artifacts"
+    return None
+
+
+def acceptance(directory, *, test_commit, packages):
     expected = {case.id: asdict(case) for case in first_phase()}
     results = {key: [] for key in expected}
     errors = []
@@ -94,20 +112,31 @@ def acceptance(directory):
             results[key].append(result)
     report = []
     for key, entries in results.items():
-        if len(entries) == 1 and entries[0]["status"] in {"passed", "failed", "blocked"}:
+        if len(entries) != 1:
+            reason = f"Expected one result, received {len(entries)}"
+        else:
+            reason = result_error(entries[0], expected[key], test_commit=test_commit, packages=packages)
+        if reason is None:
             report.append(entries[0])
         else:
-            reason = f"Expected one valid result, received {len(entries)}"
             report.append({**expected[key], "status": "missing" if not entries else "failed", "reason": reason})
     return report, errors
 
 
-def write_report(evidence, output):
-    report, errors = acceptance(evidence)
+def write_report(evidence, output, package_directory):
+    test_commit = os.environ["GITHUB_SHA"]
+    packages, package_errors = {}, []
+    for version in SOURCES:
+        try:
+            _, packages[version] = peer_input(package_directory, version)
+        except (OSError, ValueError, KeyError) as error:
+            package_errors.append(f"Cannot verify the {version} package ({type(error).__name__}): {error}")
+    report, errors = acceptance(evidence, test_commit=test_commit, packages=packages)
+    errors.extend(package_errors)
     counts = {status: sum(item["status"] == status for item in report)
               for status in ("passed", "failed", "blocked", "missing")}
     extra = [*desktop_matrix(), *extension_matrix()]
-    output.write_text(json.dumps({"test_commit": os.environ.get("GITHUB_SHA"), "required": report,
+    output.write_text(json.dumps({"test_commit": test_commit, "required": report,
                                  "extended": extra, "counts": counts, "errors": errors}, indent=2) + "\n")
     summary = f"Required X11 cases ({len(report)}) · " + " · ".join(f"{key} {n}" for key, n in counts.items())
     print(summary)
@@ -123,4 +152,4 @@ def write_report(evidence, output):
 
 
 if __name__ == "__main__":
-    raise SystemExit(write_report(Path(sys.argv[1]), Path(sys.argv[2])))
+    raise SystemExit(write_report(Path(sys.argv[1]), Path(sys.argv[2]), Path(sys.argv[3])))
