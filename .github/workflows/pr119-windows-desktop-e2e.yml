@@ -1,6 +1,14 @@
 name: PR 119 Windows desktop IPC
 
 on:
+  workflow_call:
+    inputs:
+      source:
+        type: string
+        required: true
+      artifact:
+        type: string
+        required: true
   push:
     branches: [e2e/pr119-desktop-ipc]
     paths: [.github/workflows/pr119-windows-desktop-e2e.yml, e2e/pr119/windows*]
@@ -46,6 +54,7 @@ jobs:
           if ($LASTEXITCODE) { throw 'Could not generate the controller messages' }
           "PYTHONPATH=$stub;$(Resolve-Path controller-source/e2e/pr116)" >> $env:GITHUB_ENV
       - name: Verify the Windows build artifact
+        if: inputs.artifact == ''
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -59,21 +68,28 @@ jobs:
             throw 'Unexpected or expired Windows build artifact'
           }
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        if: inputs.artifact == ''
         with:
           github-token: ${{ github.token }}
           run-id: 48687763131
           name: installed-cm-test-build
           path: ${{ runner.temp }}/rd119-package
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        if: inputs.artifact != ''
+        with:
+          name: ${{ inputs.artifact }}
+          path: ${{ runner.temp }}/rd119-package
       - name: Verify the interactive desktop
         env:
           RD_SCENARIO: ${{ matrix.scenario }}
+          RD_SOURCE: ${{ inputs.source || 'c6f3654278479ab663d9128764276b042f4ed276' }}
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           $package = Join-Path $env:RUNNER_TEMP 'rd119-package'
           $bundle = Join-Path $package 'bundle'
           $source = (Get-Content -Raw (Join-Path $package 'source.txt')).Trim()
-          if ($source -ne 'c6f3654278479ab663d9128764276b042f4ed276') { throw 'Unexpected build source' }
+          if ($source -ne $env:RD_SOURCE) { throw 'Unexpected build source' }
           $hash = (Get-FileHash (Join-Path $bundle 'rustdesk.exe')).Hash
           $case = Join-Path $env:ProgramData "rd119-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
           $evidence = Join-Path $env:RUNNER_TEMP 'desk-evidence.txt'

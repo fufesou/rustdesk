@@ -1,0 +1,69 @@
+name: PR 119 Windows desktop baseline
+
+on:
+  push:
+    branches: [e2e/pr119-desktop-ipc]
+    paths: [.github/workflows/pr119-windows-baseline-e2e.yml]
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  build:
+    if: github.repository == 'fufesou/rustdesk'
+    runs-on: windows-2022
+    timeout-minutes: 80
+    env:
+      VCPKG_DEFAULT_HOST_TRIPLET: x64-windows-static
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          ref: 16509d16a2f7c971c04293d6b27d62432e744387
+          submodules: recursive
+          persist-credentials: false
+      - uses: KyleMayes/install-llvm-action@ebc0426251bc40c7cd31162802432c68818ab8f0
+        with:
+          version: '15.0.6'
+      - uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9
+        with:
+          toolchain: stable
+      - uses: lukka/run-vcpkg@b1a0dd252f06b9e25b3c022a9a03bd7a427fb6a2
+        with:
+          vcpkgDirectory: ${{ runner.temp }}/pr119-vcpkg
+          vcpkgGitCommitId: 9e593bb18ea69cc5095e012465dcd675a822ed0d
+      - id: cache
+        uses: ./.github/actions/vcpkg-cache-restore
+        with:
+          name: x86_64-pc-windows-msvc
+      - name: Build the parent application with its embedded Sciter UI
+        shell: bash
+        env:
+          VCPKG_BINARY_SOURCES: ${{ steps.cache.outputs.binary-sources }}
+        run: |
+          set -euo pipefail
+          "$VCPKG_ROOT/vcpkg" install --triplet x64-windows-static --x-install-root="$VCPKG_ROOT/installed"
+          python res/inline-sciter.py
+          cargo build --locked --features inline --bin rustdesk
+          mkdir bundle
+          cp target/debug/rustdesk.exe bundle/
+          curl --fail --location --silent --show-error https://raw.githubusercontent.com/c-smile/sciter-sdk/f33df075d9eb2f8d252cb88f1b2c8096e56197ed/bin.win/x64/sciter.dll --output bundle/sciter.dll
+          git rev-parse HEAD > source.txt
+          sha256sum bundle/rustdesk.exe bundle/sciter.dll >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: pr119-windows-baseline
+          path: |
+            bundle/
+            source.txt
+          if-no-files-found: error
+          retention-days: 3
+
+  desktop:
+    needs: build
+    uses: ./.github/workflows/pr119-windows-desktop-e2e.yml
+    with:
+      source: 16509d16a2f7c971c04293d6b27d62432e744387
+      artifact: pr119-windows-baseline
