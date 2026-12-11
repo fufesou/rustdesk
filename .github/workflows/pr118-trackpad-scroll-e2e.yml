@@ -61,7 +61,7 @@ jobs:
           retention-days: 7
 
   linux-scroll:
-    name: Linux ${{ matrix.backend }} / ${{ matrix.controller }} → ${{ matrix.host }} (${{ matrix.view || matrix.runner || 'ubuntu-24.04' }})
+    name: Linux ${{ matrix.backend }} / ${{ matrix.controller }} → ${{ matrix.host }} (${{ matrix.view || matrix.label || matrix.runner || 'ubuntu-24.04' }})
     if: github.repository == 'fufesou/rustdesk'
     runs-on: ${{ matrix.runner || 'ubuntu-24.04' }}
     timeout-minutes: 130
@@ -79,7 +79,10 @@ jobs:
           - { backend: installed, controller: PR, host: RELEASE, mode: legacy, checks: compatibility }
           - { backend: installed, controller: RELEASE, host: PR, mode: high-resolution, checks: compatibility }
           - { backend: installed-wayland, controller: PR, host: PR, mode: high-resolution, checks: kernel }
+          - { backend: installed-wayland, controller: MASTER, host: MASTER, mode: legacy, checks: compatibility }
           - { backend: gnome-portal, controller: PR, host: PR, mode: legacy, checks: portal }
+          - { backend: gnome-portal, controller: PR, host: PR, mode: legacy, checks: ordinary-wheel, label: ordinary-wheel }
+          - { backend: gnome-portal, controller: MASTER, host: MASTER, mode: legacy, checks: ordinary-wheel, label: ordinary-wheel }
           - { backend: gnome-portal, controller: PR, host: PR, mode: smooth, checks: portal, runner: ubuntu-26.04 }
           - { backend: kde-portal, controller: PR, host: PR, mode: legacy, checks: portal }
     steps:
@@ -152,7 +155,7 @@ jobs:
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         if: always()
         with:
-          name: linux-${{ matrix.backend }}-${{ matrix.controller }}-${{ matrix.host }}-${{ matrix.view || matrix.runner || 'ubuntu-24.04' }}
+          name: linux-${{ matrix.backend }}-${{ matrix.controller }}-${{ matrix.host }}-${{ matrix.view || matrix.label || matrix.runner || 'ubuntu-24.04' }}
           path: ${{ runner.temp }}/pr118-evidence
           if-no-files-found: error
           retention-days: 7

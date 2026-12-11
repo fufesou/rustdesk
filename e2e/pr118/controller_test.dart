@@ -234,10 +234,14 @@ Future<void> checkNativeInertia(
 }
 
 Future<void> checkTarget(ScrollTarget target, String backend) async {
+  if (setting('CHECKS') == 'ordinary-wheel') {
+    return target.checkDirections(wheelOnly: true);
+  }
   if (portalBackends.contains(backend) && setting('MODE') == 'legacy') {
     await checkPortalSteps(target, backend);
     if (backend == 'kde-portal') return;
     await target.checkDiscreteFlick(Directory(setting('PORTAL_DIR')));
+    return;
   }
   await target.checkDirections();
 }
