@@ -71,7 +71,11 @@ wait_for_ssh() {
 mkdir -m 700 -p "$state" "$share"
 cp "$package" "$share/rustdesk.deb"
 cp "$scripts/guest_desktop.sh" "$scripts/portable.py" "$scripts/wheel_probe.py" "$share/"
-(umask 077; python3 -c 'import secrets; print(secrets.token_hex(16), end="")' > "$share/password")
+if [[ -n "${PR118_GUEST_PASSWORD_FILE:-}" ]]; then
+    install -m 600 "$PR118_GUEST_PASSWORD_FILE" "$share/password"
+else
+    (umask 077; python3 -c 'import secrets; print(secrets.token_hex(16), end="")' > "$share/password")
+fi
 fetch_image
 cloud_init_seed
 start_guest

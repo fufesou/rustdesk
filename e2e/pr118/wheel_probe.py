@@ -14,6 +14,7 @@ BUS_VIRTUAL = 0x06
 UNITS_PER_DETENT = 120
 READY_SECONDS = 45
 POLL_SECONDS = 0.1
+MOBILE_EVENT_TIMEOUT = 25
 AXES = ("REL_WHEEL", "REL_HWHEEL", "REL_WHEEL_HI_RES", "REL_HWHEEL_HI_RES")
 
 
@@ -99,6 +100,25 @@ def detents(samples):
     return steps
 
 
+def verify_mobile(directory):
+    expected = ["REL_WHEEL_HI_RES -361", "REL_HWHEEL_HI_RES -241",
+                "REL_WHEEL_HI_RES 361", "REL_HWHEEL_HI_RES 241"]
+    log = directory / "wheel-events.txt"
+    observed = []
+    deadline = time.monotonic() + MOBILE_EVENT_TIMEOUT
+    while time.monotonic() < deadline:
+        if log.exists():
+            observed = [line for line in log.read_text().splitlines()
+                        if line.startswith(("REL_WHEEL_HI_RES ", "REL_HWHEEL_HI_RES "))]
+            if len(observed) >= len(expected):
+                break
+        time.sleep(POLL_SECONDS)
+    if observed != expected:
+        raise RuntimeError(f"Unexpected Android high-resolution wheel events: {observed}")
+    print("Installed Linux wheel received Android scroll on both axes in both directions")
+    print("\n".join(observed))
+
+
 if __name__ == "__main__":
     command, directory = sys.argv[1:]
-    {"observe": observe, "verify": verify}[command](Path(directory))
+    {"observe": observe, "verify": verify, "verify-mobile": verify_mobile}[command](Path(directory))

@@ -9,8 +9,10 @@ import 'package:uuid/uuid.dart';
 
 const address = String.fromEnvironment('PR118_ADDRESS');
 const password = String.fromEnvironment('PR118_PASSWORD');
+const receiver = String.fromEnvironment('PR118_RECEIVER', defaultValue: 'wire');
 const loginTimeout = Duration(seconds: 15);
 const motion = (2, -3);
+const guestMotion = (241, -361);
 const scrollTypes = ['trackpad_high_resolution', 'trackpad_smooth'];
 
 Future<UuidValue> openSession() async {
@@ -52,8 +54,9 @@ Future<UuidValue> openSession() async {
 
 Future<void> sendScroll(UuidValue session, String reverse) async {
   await bind.sessionSetReverseMouseWheel(sessionId: session, value: reverse);
-  final (x, y) = motion;
-  for (final type in scrollTypes) {
+  final (x, y) = receiver == 'wire' ? motion : guestMotion;
+  final types = receiver == 'wire' ? scrollTypes : [scrollTypes.first];
+  for (final type in types) {
     await bind.sessionSendMouse(
         sessionId: session,
         msg: jsonEncode({'type': type, 'x': '$x', 'y': '$y'}));
