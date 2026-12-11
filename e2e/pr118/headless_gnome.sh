@@ -9,7 +9,7 @@ export GTK_A11Y=atspi LIBGL_ALWAYS_SOFTWARE=1 GSETTINGS_BACKEND=memory LC_ALL=C.
 export RUSTDESK_FORCED_DISPLAY_SERVER=wayland
 
 pipewire > "$state/pipewire.log" 2>&1 &
-shell_args=(--headless --wayland --no-x11 --virtual-monitor 1280x800 --wayland-display "$WAYLAND_DISPLAY" --sm-disable)
+shell_args=(--headless --wayland --no-x11 --virtual-monitor 1280x800 --wayland-display "$WAYLAND_DISPLAY")
 gnome-shell "${shell_args[@]}" > "$state/gnome-shell.log" 2>&1 &
 desktop=$!
 for attempt in {1..40}; do
