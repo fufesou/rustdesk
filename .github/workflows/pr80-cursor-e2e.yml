@@ -86,7 +86,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [cold-100-100, cold-100-200, cold-200-100, cold-200-200, compat, overlay, drag, replay, replay-dual, zoom, dual, permission, permission-hidpi, thin-alpha, xsettings]
+        suite: [cold-100-100, cold-100-200, cold-200-100, cold-200-200, compat, overlay, drag, replay, replay-dual, zoom, dual, permission, permission-hidpi, thin-alpha, xsettings, resolution]
     env:
       PR80_SUITE: ${{ matrix.suite }}
     steps:
@@ -112,6 +112,9 @@ jobs:
             protobuf-compiler python3-protobuf python3-pil python3-zstandard
           if [[ "$PR80_SUITE" == zoom || "$PR80_SUITE" == overlay || "$PR80_SUITE" == permission* || "$PR80_SUITE" == thin-alpha ]]; then
             sudo apt-get install -y -qq tesseract-ocr tesseract-ocr-eng
+          fi
+          if [[ "$PR80_SUITE" == resolution ]]; then
+            sudo apt-get install -y -qq xserver-xephyr
           fi
           shopt -s nullglob
           for deb in "$PR80_PACKAGES"/peer-*/*.deb; do

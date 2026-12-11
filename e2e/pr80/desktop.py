@@ -120,11 +120,12 @@ def marker_error(first, second):
 
 
 class Desktop:
-    def __init__(self, directory, role, dpi, *, source_size=HOST_SIZE, publish_xsettings=True):
+    def __init__(self, directory, role, dpi, *, source_size=HOST_SIZE, publish_xsettings=True, resizable=False):
         self.directory = directory / role
         self.role = role
         self.density = dpi // 100
         self.publish_xsettings = publish_xsettings
+        self.resizable = resizable
         self.size = source_size if role == "host" else VIEWER_SIZE
         self.config = self.directory / "config" / "rustdesk"
         self.log = self.directory / "rustdesk.log"
@@ -147,8 +148,12 @@ class Desktop:
             (self.directory / folder).mkdir(mode=0o700)
         reader, writer = os.pipe()
         try:
-            xvfb = start(self.resources, ["Xvfb", "-displayfd", str(writer), "-ac", "-noreset", "-nolisten", "tcp",
-                                         "-screen", "0", f"{self.size[0]}x{self.size[1]}x24"],
+            size = f"{self.size[0]}x{self.size[1]}"
+            # Xephyr exposes RandR modes inside a private parent display.
+            server = (["xvfb-run", "-a", "-s", f"-screen 0 {size}x24 -nolisten tcp",
+                       "Xephyr", "-resizeable", "-screen", size] if self.resizable
+                      else ["Xvfb", "-screen", "0", f"{size}x24"])
+            xvfb = start(self.resources, [*server, "-displayfd", str(writer), "-ac", "-noreset", "-nolisten", "tcp"],
                          self.directory / "xvfb.log", pass_fds=(writer,))
         finally:
             os.close(writer)

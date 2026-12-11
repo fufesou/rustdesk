@@ -48,6 +48,18 @@ class AcceptanceTest(unittest.TestCase):
         evidence.pop("off-again")
         self.assertIn("off-again", self.result(**case, assertions=evidence).get("reason", ""))
 
+    def test_live_resolution_requires_the_requested_modes_on_one_connection(self):
+        case = next(asdict(case) for case in first_phase() if case.suite == "resolution")
+        def stage(size, ratio):
+            return {"output": size, "video_scale": [ratio, ratio],
+                    "native": {"size": [32, 32], "hotspot": [7, 4]},
+                    "input": [{"event": "press"}, {"event": "release"}]}
+        proof = {"wide": stage([1920, 1080], 0.42), "compact": stage([1280, 960], 0.64),
+                 "restored": stage([1920, 1080], 0.42), "same_connection": True}
+        self.assertEqual(self.result(**case, assertions=proof)["status"], "passed")
+        for updates in ({"compact": proof["wide"]}, {"same_connection": False}):
+            self.assertEqual(self.result(**case, assertions={**proof, **updates})["status"], "failed")
+
     def test_overlay_requires_every_live_stage(self):
         case, evidence = self.overlay_result()
         live = evidence["live"]

@@ -23,6 +23,7 @@ PROTOCOL_FIXTURE = "protocol-fixture"
 DUAL_DPI = 200
 OVERLAY_TARGETS = ((334, 291), (739, 463))
 OVERLAY_TOLERANCE = 5
+RESOLUTION_STAGES = (("wide", (1920, 1080)), ("compact", (1280, 960)), ("restored", (1920, 1080)))
 OVERLAY_STATES = tuple((f"show-{int(show)}-zoom-{int(zoom)}", show, zoom)
                        for show, zoom in product((False, True), repeat=2))
 OVERLAY_SCROLL_CASES = tuple((f"{renderer}-{style}", renderer, style)
@@ -46,6 +47,7 @@ ASSERTION_FIELDS = {
     "permission": dict.fromkeys(("enabled", "disabled", "restored"), dict),
     "thin": {"source": dict, "unscaled": dict, "scaled": dict, "video_scale": float, "input": list},
     "xsettings": dict.fromkeys(("unpublished", "published", "settings"), dict),
+    "resolution": {**dict.fromkeys((name for name, _ in RESOLUTION_STAGES), dict), "same_connection": bool},
 }
 
 
@@ -87,6 +89,10 @@ def first_phase():
     yield Case("x11-keyboard-permission-100-200", "permission-hidpi", host_dpi=200)
     yield Case("x11-thin-alpha", "thin-alpha", cursor="thin-alpha")
     yield Case("x11-xsettings-late-publication", "xsettings", host_dpi=200)
+    for zoom, controller, host in ((True, 100, 200), (False, 200, 100)):
+        toggle = "on" if zoom else "off"
+        yield Case(f"x11-live-resolution-zoom-{toggle}", "resolution", controller_dpi=controller,
+                   host_dpi=host, zoom=zoom, cursor="custom64")
 
 
 def package_versions(controller, host):
@@ -180,6 +186,15 @@ def assertion_error(case, assertions):
         return permission_error(assertions, host_dpi=case["host_dpi"])
     if suite == "xsettings":
         return xsettings_error(assertions, expected_density=case["host_dpi"] / 100)
+    if suite == "resolution":
+        for label, size in RESOLUTION_STAGES:
+            stage = assertions[label]
+            native = stage.get("native") or {}
+            events = {event.get("event") for event in stage.get("input", []) if isinstance(event, dict)}
+            if (stage.get("output") != list(size) or not finite_point(stage.get("video_scale"))
+                    or not finite_point(native.get("size")) or not finite_point(native.get("hotspot"))
+                    or not {"press", "release"}.issubset(events)):
+                return f"Missing live display, cursor or click evidence at {label}"
     return None
 
 
