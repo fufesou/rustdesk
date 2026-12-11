@@ -1,0 +1,23 @@
+--- a/res/vcpkg/libvpx/portfile.cmake
++++ b/res/vcpkg/libvpx/portfile.cmake
+@@ -214,7 +214,19 @@
+             set(LIBVPX_TARGET "${LIBVPX_TARGET_ARCH}-darwin17-gcc") # enable latest CPU instructions for best performance and less CPU usage on MacOS
+         endif()
+     elseif(VCPKG_TARGET_IS_IOS)
+-        if(VCPKG_TARGET_ARCHITECTURE STREQUAL arm)
++        if(TARGET_TRIPLET STREQUAL "arm64-ios-simulator")
++            # The plain arm64-darwin target selects the physical iPhone SDK.
++            set(LIBVPX_TARGET "arm64-darwin20-gcc")
++            execute_process(COMMAND xcrun --sdk iphonesimulator --show-sdk-path
++                OUTPUT_VARIABLE simulator_sdk OUTPUT_STRIP_TRAILING_WHITESPACE
++                COMMAND_ERROR_IS_FATAL ANY)
++            set(simulator_flags "--target=arm64-apple-ios15.0-simulator --sysroot=${simulator_sdk}")
++            set(ENV{AS} "${VCPKG_DETECTED_CMAKE_C_COMPILER} -c")
++            set(ENV{LD} "${VCPKG_DETECTED_CMAKE_CXX_COMPILER}")
++            foreach(flags CFLAGS CXXFLAGS ASFLAGS LDFLAGS)
++                set(ENV{${flags}} "$ENV{${flags}} ${simulator_flags}")
++            endforeach()
++        elseif(VCPKG_TARGET_ARCHITECTURE STREQUAL arm)
+             set(LIBVPX_TARGET "armv7-darwin-gcc")
+         elseif(VCPKG_TARGET_ARCHITECTURE STREQUAL arm64)
+             set(LIBVPX_TARGET "arm64-darwin-gcc")

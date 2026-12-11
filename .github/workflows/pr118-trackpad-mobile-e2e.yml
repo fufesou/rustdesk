@@ -204,6 +204,7 @@ jobs:
           export PATH="$(brew --prefix libtool)/libexec/gnubin:$PATH"
           # hwcodec reads VCPKG_ROOT/installed directly.
           export VCPKG_INSTALLED_ROOT="$VCPKG_ROOT/installed"
+          git apply "$GITHUB_WORKSPACE/e2e/pr118/mobile_libvpx_simulator.patch"
           # libsodium-sys 0.2.7 cannot build its bundled source for this target.
           jq '(.dependencies[] | select(type == "object" and .name == "libsodium") | .platform) |= "(" + . + ") | (ios & arm64)"
               | .dependencies += [{"name": "libsodium", "host": true}]' \
@@ -217,6 +218,10 @@ jobs:
           printf '\nlist(APPEND VCPKG_MAKE_CONFIGURE_OPTIONS --host=aarch64-apple-ios)\n' >> "$simulator"
           "$VCPKG_ROOT/vcpkg" install --triplet arm64-ios-simulator --host-triplet arm64-osx \
             --overlay-triplets="$triplets" --x-install-root="$VCPKG_INSTALLED_ROOT"
+          vpx_object="$RUNNER_TEMP/pr118-vpx-decoder.o"
+          xcrun ar -p "$VCPKG_INSTALLED_ROOT/arm64-ios-simulator/lib/libvpx.a" vpx_decoder.c.o > "$vpx_object"
+          xcrun vtool -show-build "$vpx_object" | tee "$RUNNER_TEMP/pr118-vpx-platform.txt"
+          grep -Eqi 'platform[[:space:]]+IOSSIMULATOR' "$RUNNER_TEMP/pr118-vpx-platform.txt"
           ln -s arm64-ios-simulator "$VCPKG_INSTALLED_ROOT/arm64-ios"
           test -s "$VCPKG_INSTALLED_ROOT/arm64-ios/include/libavcodec/avcodec.h"
           test -s "$VCPKG_INSTALLED_ROOT/arm64-ios-simulator/lib/libsodium.a"
