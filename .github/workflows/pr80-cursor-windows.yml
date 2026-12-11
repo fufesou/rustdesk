@@ -16,8 +16,8 @@ jobs:
     runs-on: windows-2022
     timeout-minutes: 70
     env:
-      PR80_SOURCE: 3b2510620fae1a20d6d83f0c8643a3eb79f3f317
-      PR80_BRIDGE_RUN: '48598558682'
+      PR80_SOURCE: baa5cf583f0390c9aac62f3d213738d84099969a
+      PR80_BRIDGE_RUN: '48705088420'
       VCPKG_DEFAULT_HOST_TRIPLET: x64-windows-static
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4

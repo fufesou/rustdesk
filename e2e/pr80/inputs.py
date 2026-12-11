@@ -10,7 +10,7 @@ import time
 
 
 SOURCES = {
-    "pr": "3b2510620fae1a20d6d83f0c8643a3eb79f3f317",
+    "pr": "baa5cf583f0390c9aac62f3d213738d84099969a",
     "master": "689a3d0e9d2298ba9640ad24c74bcb642ee941fe",
     "1.4.9": "6c578292e8ebbbec708b76986ba8c4bc7c509747",
 }
