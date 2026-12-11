@@ -23,7 +23,8 @@ const closeTimeout = Duration(seconds: 5);
 class NativeController extends RustdeskImpl {
   final smoothMotion = <(int, int)>[];
 
-  NativeController(DynamicLibrary library) : super.raw(RustdeskPlatform(library));
+  NativeController(DynamicLibrary library)
+      : super.raw(RustdeskPlatform(library));
 
   @override
   Future<void> sessionSendMouse(
@@ -132,8 +133,7 @@ class RemoteSession {
   }
 }
 
-Future<void> checkPortalGesture(
-    ScrollTarget target, NativeController native, bool interrupted) async {
+Future<void> moveToPortalTarget() async {
   final display = gFFI.ffiModel.pi.displays.single;
   await bind.sessionSendMouse(
       sessionId: gFFI.sessionId,
@@ -142,6 +142,10 @@ Future<void> checkPortalGesture(
         'x': '${display.x + display.width ~/ 2}',
         'y': '${display.y + display.height ~/ 2}',
       }));
+}
+
+Future<void> checkPortalGesture(
+    ScrollTarget target, NativeController native, bool interrupted) async {
   await target.checkPortal(
     Directory(setting('PORTAL_DIR')),
     cutTransport: interrupted
@@ -162,8 +166,10 @@ void main() {
       (tester) async {
     isTest = true;
     final library = DynamicLibrary.open(setting('LIBRARY'));
-    final native =
-        setting('BACKEND') == 'gnome-portal' ? NativeController(library) : null;
+    final usePortal = setting('BACKEND') == 'gnome-portal';
+    final native = usePortal && setting('MODE') == 'smooth'
+        ? NativeController(library)
+        : null;
     platformFFI.setBindingForTesting(native ?? RustdeskImpl(library));
     await initGlobalFFI();
     await tester.pumpWidget(RawPointerMouseRegion(
@@ -181,6 +187,7 @@ void main() {
       try {
         await session.checkPeer();
         final target = ScrollTarget(listener, File(setting('TARGET')));
+        if (usePortal) await moveToPortalTarget();
         if (native != null) {
           await checkPortalGesture(target, native, interrupted);
           if (interrupted) return;
@@ -188,7 +195,11 @@ void main() {
         if (setting('CHECKS') == 'regressions') {
           await target.checkRelease(Directory(setting('GUEST_DIR')));
         }
-        await target.checkDirections();
+        if (usePortal && native == null) {
+          await target.checkDiscretePortal(Directory(setting('PORTAL_DIR')));
+        } else {
+          await target.checkDirections();
+        }
         if (setting('CHECKS') == 'regressions') {
           await target.checkControls(gFFI);
           await target.checkCapabilityWithdrawal(

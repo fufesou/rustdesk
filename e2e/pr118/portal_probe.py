@@ -66,7 +66,10 @@ def observe(log):
     ) as monitor, log.open("w", buffering=1) as output:
         for line in monitor.stdout:
             message = json.loads(line)
-            if message["member"] == "NotifyPointerAxis":
+            if message["member"] == "NotifyPointerAxisDiscrete":
+                _, _, axis, steps = message["payload"]["data"]
+                output.write(json.dumps({"axis": axis, "steps": steps}) + "\n")
+            elif message["member"] == "NotifyPointerAxis":
                 _, options, x, y = message["payload"]["data"]
                 finish = options.get("finish", {}).get("data", False)
                 output.write(json.dumps({"x": x, "y": y, "finish": finish}) + "\n")

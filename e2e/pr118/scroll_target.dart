@@ -124,6 +124,49 @@ class ScrollTarget {
     print('GNOME portal received fractional movement and one finish');
   }
 
+  Future<void> checkDiscretePortal(Directory host) async {
+    expect(File('${host.path}/portal-approved').existsSync(), isTrue);
+    final events = File('${host.path}/portal-axis.jsonl');
+    final before = events.readAsLinesSync().length;
+    List<Map<String, dynamic>> callsSince(int index) => events
+        .readAsLinesSync()
+        .skip(index)
+        .map((row) => jsonDecode(row) as Map<String, dynamic>)
+        .toList();
+    await checkDirections();
+    final steps = callsSince(before);
+    expect(steps.every((call) => call.containsKey('steps')), isTrue);
+    for (final axis in [0, 1]) {
+      final values =
+          steps.where((e) => e['axis'] == axis).map((e) => e['steps'] as int);
+      expect(values.any((step) => step > 0), isTrue);
+      expect(values.any((step) => step < 0), isTrue);
+    }
+
+    final beforeFlick = before + steps.length;
+    final update = time.elapsed + tick;
+    listener.onPointerPanZoomStart!(
+        PointerPanZoomStartEvent(timeStamp: time.elapsed));
+    await Future<void>.delayed(tick);
+    listener.onPointerPanZoomUpdate!(PointerPanZoomUpdateEvent(
+        timeStamp: update, pan: flickDrag, panDelta: flickDrag));
+    await Future<void>.delayed(tick);
+    listener
+        .onPointerPanZoomEnd!(PointerPanZoomEndEvent(timeStamp: update + tick));
+    await Future<void>.delayed(settle);
+    listener.onPointerPanZoomStart!(
+        PointerPanZoomStartEvent(timeStamp: time.elapsed));
+    final flick = callsSince(beforeFlick);
+    expect(flick, hasLength(greaterThan(1)));
+    final sign = (flick.first['steps'] as int).sign;
+    expect(
+        flick.every(
+            (call) => call['axis'] == 0 && (call['steps'] as int).sign == sign),
+        isTrue);
+    print(
+        'GNOME portal delivered discrete steps on both axes and a quick fling');
+  }
+
   List<int> verticalWheel(File wheel) => wheel
       .readAsLinesSync()
       .where((line) => line.startsWith(verticalHighResolution))
