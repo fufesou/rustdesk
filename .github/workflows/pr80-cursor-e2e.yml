@@ -86,7 +86,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [cold-100-100, cold-100-200, cold-200-100, cold-200-200, compat, overlay, drag, replay, zoom]
+        suite: [cold-100-100, cold-100-200, cold-200-100, cold-200-200, compat, overlay, drag, replay, zoom, dual]
     env:
       PR80_SUITE: ${{ matrix.suite }}
     steps:

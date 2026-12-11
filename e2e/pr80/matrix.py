@@ -15,6 +15,8 @@ VIEWS = ("original", "adaptive", "custom75")
 CURSORS = ("custom32", "custom64")
 PEERS = (("pr", "pr"), ("master", "master"), ("pr", "master"),
          ("master", "pr"), ("pr", "1.4.9"), ("1.4.9", "pr"))
+PROTOCOL_FIXTURE = "protocol-fixture"
+DUAL_DPI = 200
 ASSERTION_FIELDS = {
     "cold": {"first": dict},
     "compat": {"first": dict, "changed": dict, "reconnected": dict},
@@ -23,6 +25,7 @@ ASSERTION_FIELDS = {
     "drag": {"input": list, "destination_cursor": dict, "view_scales": list},
     "replay": {"initial": dict, "switched": dict, "replayed": dict, "sent": list,
                "native_registrations_before": int, "native_registrations_after": int},
+    "dual": {"cursor": dict, "wire": dict, "input": list},
 }
 
 
@@ -49,8 +52,16 @@ def first_phase():
         yield Case(f"x11-compat-{controller}-to-{host}", "compat", controller=controller, host=host)
     for view in ("adaptive", "custom75"):
         yield Case(f"x11-zoom-{view}", "zoom", host_dpi=200, view=view, cursor="custom64")
+    for controller in ("pr", "1.4.9"):
+        shape = "custom64" if controller == "pr" else "custom32"
+        yield Case(f"x11-dual-{controller}", "dual", controller=controller, host=PROTOCOL_FIXTURE,
+                   host_dpi=DUAL_DPI, zoom=True, cursor=shape)
     for suite in ("overlay", "drag", "replay"):
         yield Case(f"x11-{suite}", suite)
+
+
+def package_versions(controller, host):
+    return {controller} if host == PROTOCOL_FIXTURE else {controller, host}
 
 
 def rows_for_pair(pair, dpi_pairs, reason):
@@ -104,7 +115,7 @@ def result_error(result, case, *, test_commit, packages):
     if mismatched:
         return f"Result inputs differ from the matrix: {', '.join(mismatched)}"
     if result["status"] == "passed":
-        versions = {case["controller"], case["host"]}
+        versions = package_versions(case["controller"], case["host"])
         expected = {version: packages[version] for version in versions if version in packages}
         if versions != expected.keys() or result.get("packages") != expected:
             return "Peer package manifests differ from the verified run artifacts"

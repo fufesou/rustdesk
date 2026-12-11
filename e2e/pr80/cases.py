@@ -11,7 +11,7 @@ import tomllib
 import traceback
 
 from inputs import peer_input
-from matrix import first_phase
+from matrix import first_phase, package_versions
 
 
 RUNNER_TEMPORARY = Path("/var/tmp")
@@ -109,7 +109,7 @@ def safe_setting(value, allowed):
 
 def inventory(directory, packages, cases):
     peers, errors = {}, {}
-    versions = {version for case in cases for version in (case.controller, case.host)}
+    versions = {version for case in cases for version in package_versions(case.controller, case.host)}
     for version in sorted(versions):
         try:
             peers[version] = unpack(directory, version, packages)
@@ -122,7 +122,8 @@ def describe(case, peers):
     return {**asdict(case), "runner_image": os.environ.get("ImageOS"),
             "runner_image_version": os.environ.get("ImageVersion"), "endpoint_type": "virtual-x11",
             "test_commit": os.environ.get("GITHUB_SHA"),
-            "packages": {version: peers[version][1] for version in {case.controller, case.host} if version in peers}}
+            "packages": {version: peers[version][1] for version in package_versions(case.controller, case.host)
+                         if version in peers}}
 
 
 def setup():
@@ -143,7 +144,8 @@ def run_suite(cases, directory, *, packages, evidence):
     results = []
     for case in cases:
         base = describe(case, peers)
-        reasons = [unavailable[version] for version in sorted({case.controller, case.host}) if version in unavailable]
+        reasons = [unavailable[version] for version in sorted(package_versions(case.controller, case.host))
+                   if version in unavailable]
         if setup_error:
             reasons.append(setup_error)
         if reasons:
