@@ -121,6 +121,8 @@ def root_setting(handle):
         return b""
     status = PROPERTY(handle, owner, name, 0, 16384, False, name, kind, size, count, extra, value)
     try:
+        if status == 0 and kind.value == 0:
+            return b""
         if status != 0 or size.value != 8 or extra.value != 0:
             raise OSError("Cannot read the complete XSETTINGS property")
         return c.string_at(value, count.value)

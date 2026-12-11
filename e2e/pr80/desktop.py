@@ -120,10 +120,11 @@ def marker_error(first, second):
 
 
 class Desktop:
-    def __init__(self, directory, role, dpi, *, source_size=HOST_SIZE):
+    def __init__(self, directory, role, dpi, *, source_size=HOST_SIZE, publish_xsettings=True):
         self.directory = directory / role
         self.role = role
         self.density = dpi // 100
+        self.publish_xsettings = publish_xsettings
         self.size = source_size if role == "host" else VIEWER_SIZE
         self.config = self.directory / "config" / "rustdesk"
         self.log = self.directory / "rustdesk.log"
@@ -159,13 +160,15 @@ class Desktop:
             raise Blocked("Xvfb could not allocate a private display")
         self.display = f":{number}"
         self.env = dict(os.environ, DISPLAY=self.display, GDK_BACKEND="x11", GDK_SCALE=str(self.density))
-        settings = self.directory / "xsettings"
-        settings.write_text(f"Gdk/WindowScalingFactor {self.density}\n")
-        self.tool(["xsettingsd", "-c", settings], "xsettings.log")
+        if self.publish_xsettings:
+            settings = self.directory / "xsettings"
+            settings.write_text(f"Gdk/WindowScalingFactor {self.density}\n")
+            self.tool(["xsettingsd", "-c", settings], "xsettings.log")
         self.tool(["openbox", "--sm-disable"], "openbox.log")
         try:
-            wait_for("XSETTINGS did not apply the requested DPI",
-                     lambda: window_scaling(self.display) == self.density, SETUP_TIMEOUT)
+            if self.publish_xsettings:
+                wait_for("XSETTINGS did not apply the requested DPI",
+                         lambda: window_scaling(self.display) == self.density, SETUP_TIMEOUT)
             wait_for("Openbox did not register the window manager", self.has_window_manager, SETUP_TIMEOUT)
         except AssertionError as error:
             raise Blocked(str(error)) from error
