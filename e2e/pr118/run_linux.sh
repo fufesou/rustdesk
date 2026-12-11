@@ -127,6 +127,12 @@ finish() {
         sudo pkill -u pr118host || true
     fi
     if [[ -f "$test_dir/guest/qemu.pid" ]]; then
+        if [[ "$PR118_BACKEND" == installed-wayland ]]; then
+            if ! timeout 20 bash "$scripts/boot_guest.sh" "$test_dir/guest" diagnostics \
+                > "$test_dir/guest-service.log" 2>&1; then
+                echo 'Could not collect the Wayland service diagnostics' >> "$test_dir/guest-service.log"
+            fi
+        fi
         kill "$(cat "$test_dir/guest/qemu.pid")" || true
     fi
     publish_logs

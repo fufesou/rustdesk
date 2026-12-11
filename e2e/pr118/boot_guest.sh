@@ -3,13 +3,6 @@ set -euo pipefail
 
 state=$1
 package=$2
-mode=$3
-[[ "$mode" == legacy || "$mode" == high-resolution ]]
-case "$PR118_BACKEND" in
-    installed) desktop=x11 ;;
-    installed-wayland) desktop=wayland ;;
-    *) echo "Unknown installed guest backend: $PR118_BACKEND" >&2; exit 1 ;;
-esac
 scripts=$(cd -- "$(dirname -- "$0")" && pwd)
 share="$state/share"
 image=noble-server-cloudimg-amd64.img
@@ -59,6 +52,19 @@ guest() {
         e2e@127.0.0.1 "$@"
 }
 
+diagnose_service() {
+    guest sudo bash -s <<'EOF'
+set -euo pipefail
+systemctl show rustdesk -p ActiveState -p MainPID -p NRestarts
+journalctl --no-pager -u rustdesk -n 60
+shopt -s nullglob
+for path in /{root,home/e2e}/.local/share/logs/{RustDesk,rustdesk}/{server,service}/*.log; do
+    echo "$path"
+    awk 'tolower($0) ~ /error|warn|panic|uinput|wayland|pipewire|portal|--server|--service/' "$path" | tail -60
+done
+EOF
+}
+
 wait_for_ssh() {
     for attempt in {1..90}; do
         if guest true 2>/dev/null; then return; fi
@@ -68,6 +74,19 @@ wait_for_ssh() {
     echo 'The dedicated Linux guest did not start SSH' >&2
     return 1
 }
+
+if [[ "$package" == diagnostics ]]; then
+    diagnose_service
+    exit
+fi
+
+mode=$3
+[[ "$mode" == legacy || "$mode" == high-resolution ]]
+case "$PR118_BACKEND" in
+    installed) desktop=x11 ;;
+    installed-wayland) desktop=wayland ;;
+    *) echo "Unknown installed guest backend: $PR118_BACKEND" >&2; exit 1 ;;
+esac
 
 mkdir -m 700 -p "$state" "$share"
 cp "$package" "$share/rustdesk.deb"
