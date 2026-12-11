@@ -1,6 +1,8 @@
 """Exercise the Windows host's display menu over one authenticated session."""
 
+import ctypes
 import struct
+from ctypes import wintypes
 
 from wire import proto
 
@@ -41,24 +43,55 @@ def display_info(channel, index, size):
 def request_mode(channel, index, size):
     request = proto.DisplayResolution(display=index, resolution=proto.Resolution(width=size[0], height=size[1]))
     channel.send(misc=proto.Misc(change_display_resolution=request))
-    channel.send(misc=proto.Misc(refresh_video_display=index))
+
+
+def fixture_target(point):
+    # Windows can reposition the test window when the desktop bounds change.
+    user = ctypes.WinDLL("user32", use_last_error=True)
+    user.WindowFromPoint.argtypes = (wintypes.POINT,)
+    user.WindowFromPoint.restype = wintypes.HWND
+    window = user.WindowFromPoint(wintypes.POINT(*point))
+    client = wintypes.POINT(*point)
+    for convert in (user.ScreenToClient, user.ClientToScreen):
+        convert.argtypes = (wintypes.HWND, ctypes.POINTER(wintypes.POINT))
+    if not window or not user.ScreenToClient(window, ctypes.byref(client)):
+        raise ctypes.WinError(ctypes.get_last_error())
+
+    def current():
+        screen = wintypes.POINT(client.x, client.y)
+        if not user.ClientToScreen(window, ctypes.byref(screen)):
+            raise ctypes.WinError(ctypes.get_last_error())
+        return screen.x, screen.y
+
+    return current
 
 
 def measure(channel, fixture, *, index, size, expected, directory, cursor):
     from windows_xor_session import (MOVE, VIDEO_MARKER_TOLERANCE, click_offset, decode_frame, key_frame,
                                      locate_marker, observed_cursor, send_click)
 
-    def resized_key(message):
-        frame = key_frame(message, index)
-        return frame is not None and encoded_size(frame) == size
-
-    frame = key_frame(channel.until(f"a Windows key frame at {size}", resized_key), index)
-    image = decode_frame(frame, size)
     display = display_info(channel, index, size)
-    local = (expected[0] - display.x, expected[1] - display.y)
-    marker = locate_marker(image, local)
-    if any(abs(a - b) > VIDEO_MARKER_TOLERANCE for a, b in zip(local, marker)):
-        raise AssertionError(f"Windows video marker {marker} differs from fixture {local}")
+    channel.send(misc=proto.Misc(refresh_video_display=index))
+    marker = None
+
+    def marker_visible(message):
+        nonlocal marker
+        frame = key_frame(message, index)
+        if frame is None or encoded_size(frame) != size:
+            return False
+        point = expected()
+        local = (point[0] - display.x, point[1] - display.y)
+        try:
+            marker = locate_marker(decode_frame(frame, size), local)
+        except AssertionError:
+            marker = None
+        if marker and all(abs(a - b) <= VIDEO_MARKER_TOLERANCE for a, b in zip(local, marker)):
+            return True
+        print(f"Waiting for the Win32 window to repaint at {size}: marker={marker}, target={local}", flush=True)
+        channel.send(misc=proto.Misc(refresh_video_display=index))
+        return False
+
+    frame = key_frame(channel.until(f"a Windows key frame with the fixture at {size}", marker_visible), index)
     target = marker[0] + display.x, marker[1] + display.y
     channel.send(mouse_event=proto.MouseEvent(mask=MOVE, x=target[0], y=target[1]))
     channel.send(misc=proto.Misc(request_cursor_data=cursor["id"]))
@@ -77,13 +110,14 @@ def round_trip(channel, fixture, *, peer, directory, expected, cursor):
     info = display_info(channel, index, original)
     modes = {(res.width, res.height) for res in info.resolutions.resolutions}
     selected = alternate(original, modes)
+    current_target = fixture_target(expected)
     print(f"Windows output {index}: {original} -> {selected} -> {original}", flush=True)
     try:
         request_mode(channel, index, selected)
         changed = measure(channel, fixture, index=index, size=selected, directory=directory,
-                          expected=expected, cursor=cursor)
+                          expected=current_target, cursor=cursor)
     finally:
         request_mode(channel, index, original)
     restored = measure(channel, fixture, index=index, size=original, directory=directory,
-                       expected=expected, cursor=cursor)
+                       expected=current_target, cursor=cursor)
     return {"original": original, "advertised_modes": sorted(modes), "changed": changed, "restored": restored}
