@@ -145,12 +145,19 @@ def check_text(history, expected):
         raise AssertionError(f"{error}. Receiver edits: {history()!r}") from error
 
 
-def abbreviated_pinyin(keyboard, history):
+def pinyin_question(keyboard, history, spelling, *, partial=False):
     before = history()
     prefix = before[-1]
     greeting = prefix + "你好"
     question = greeting + "吗"
-    compose(keyboard, history, "nh", "你好")
+    if partial:
+        compose(keyboard, history, spelling, "你")
+        remaining = keyboard.locate("Cell", "好")
+        if history() != before:
+            raise AssertionError(f"Partially selected {spelling!r} changed the receiver: {history()!r}")
+        keyboard.tap(remaining)
+    else:
+        compose(keyboard, history, spelling, "你好")
     check_text(history, greeting)
     compose(keyboard, history, "ma", "吗")
     check_text(history, question)
@@ -159,8 +166,9 @@ def abbreviated_pinyin(keyboard, history):
     edits = history()[len(before):]
     expected = [greeting, question, question + "\n"]
     if edits not in (expected, [prefix + "你", *expected]):
-        raise AssertionError(f"Unexpected receiver edits during abbreviated Pinyin: {edits!r}")
-    print("PASS: nh committed 你好 once and typing continued to 你好吗")
+        raise AssertionError(f"Unexpected receiver edits during {spelling!r}: {edits!r}")
+    choice = "你 followed by 好" if partial else "你好"
+    print(f"PASS: selecting {choice} for {spelling} committed 你好 once and typing continued to 你好吗")
 
 
 def run(keyboard, history):
@@ -188,7 +196,8 @@ def run(keyboard, history):
     if observed not in (expected, expected[:1] + ["\n你"] + expected[1:]):
         raise AssertionError(f"Unexpected receiver edit during Pinyin input: {observed!r}")
     print("PASS: cancelling Pinyin preserved the remote text; candidate selection and Backspace after reopening worked")
-    abbreviated_pinyin(keyboard, history)
+    pinyin_question(keyboard, history, "nh")
+    pinyin_question(keyboard, history, "nihao", partial=True)
 
 
 if __name__ == "__main__":

@@ -1,6 +1,7 @@
 """Replace a word before punctuation with Gboard after tapping the remote editor."""
 
 import json
+from io import SEEK_END
 import re
 import time
 
@@ -14,6 +15,7 @@ PERIOD_TARGET = EVIDENCE / "period-target.json"
 TAP_OFFSET = EVIDENCE / "tap-offset.txt"
 FINGER_CONTACT_SECONDS = 0.12
 BACKSPACE_TAP_INTERVAL_SECONDS = 0.25
+DELETION_TEXTS = ("go hom.", "go ho.", "go h.", "go .", "go.")
 
 
 def prepare_direct_touch():
@@ -59,6 +61,30 @@ def tap_before_period():
     print("PASS The canvas tap placed the caret before the period with Gboard hidden", flush=True)
 
 
+def continuous_replacement(dismiss_keyboard):
+    prefix = "go now or tomorrow a\n"
+    bounds = keyboard_bounds()
+    key("Return", bounds)
+    for letter in "go home":
+        key(letter, bounds)
+    expect_text(prefix + START_TEXT, "The second sentence kept the original period")
+    dismiss_keyboard()
+    open_keyboard()
+    bounds = keyboard_bounds()
+    with (EVIDENCE / "x11-buffer-changes.jsonl").open() as history:
+        history.seek(0, SEEK_END)
+        for button in ("Backspace",) * len(DELETION_TEXTS) + tuple(" now"):
+            key(button, bounds)
+            time.sleep(BACKSPACE_TAP_INTERVAL_SECONDS)
+        expect_text(prefix + "go now.", "Consecutive Backspaces and continued typing replaced the word")
+        edits = [json.loads(line)["text"] for line in history]
+    expected = [prefix + text for text in DELETION_TEXTS]
+    preserved = all(text.startswith(prefix) and text.endswith(".") for text in edits)
+    if edits[:len(expected)] != expected or not preserved:
+        raise AssertionError(f"Unexpected receiver edits during continuous replacement: {edits!r}")
+    print("PASS All five consecutive deletions reached the editor and preserved the period", flush=True)
+
+
 def replace_word(dismiss_keyboard):
     bounds = keyboard_bounds()
     for letter in START_TEXT:
@@ -69,7 +95,7 @@ def replace_word(dismiss_keyboard):
     open_keyboard()
     expect_text(START_TEXT, "Reopening Gboard preserved the sentence")
     bounds = keyboard_bounds()
-    for press, expected in enumerate(("go hom.", "go ho.", "go h.", "go .", "go."), start=1):
+    for press, expected in enumerate(DELETION_TEXTS, start=1):
         time.sleep(BACKSPACE_TAP_INTERVAL_SECONDS)
         key("Backspace", bounds)
         expect_text(expected, f"Backspace {press} removed one character before the period")
@@ -84,3 +110,4 @@ def replace_word(dismiss_keyboard):
                 "The Gboard candidate corrected the word before the period")
     key("a", bounds)
     expect_text("go now or tomorrow a.", "Typing after the candidate kept the caret before the period")
+    continuous_replacement(dismiss_keyboard)
