@@ -6,9 +6,10 @@ import socket
 import struct
 
 from assertions import check_cursor, click, resize_default
-from desktop import Desktop, case_user, run, wait_for
+from desktop import PORT, Desktop, case_user, run, wait_for
 from fixture import MARKERS, ROOT, WINDOW
-from protocol import Channel, LOOPBACK, PORT, TIMEOUT, login, matches, variant
+from protocol import matches
+from wire import Channel, LOOPBACK, TIMEOUT, login, variant
 from x11 import ATOM, INT, OWNER, PTR, X11, XID, bind, connection, window_scaling
 
 
