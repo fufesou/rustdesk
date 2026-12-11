@@ -1,5 +1,6 @@
 """Verify the browser's native CSS cursor for the candidate Web raster."""
 
+from dataclasses import dataclass
 import json
 import os
 from pathlib import Path
@@ -14,19 +15,35 @@ from x11 import cursor_image
 PAGE = """<!doctype html>
 <meta charset="utf-8">
 <title>PR 80 CSS cursor fixture</title>
-<button id="target" style="position: absolute; left: 100px; top: 100px;
-                           width: 100px; height: 100px">Cursor target</button>
+<style>button { position: absolute; top: 100px; width: 100px; height: 100px; }</style>
+<button id="straight" style="left: 100px">Straight alpha</button>
+<button id="linux-native" style="left: 240px">Linux native</button>
+<button id="linux-shrunk" style="left: 380px">Linux shrunk</button>
 <script defer src="fixture.js"></script>
 """
-POINT = (137, 137)
-SIZE = (3, 1)
-HOTSPOT = (2, 0)
-# XFixes returns premultiplied RGB for the cursor provided by Chromium.
-PIXELS = ((127, 127, 127, 127), (30, 15, 8, 96), (0, 0, 0, 0))
 PIXEL_TOLERANCE = 1
 COMPILE_SECONDS = 120
 BROWSER_STOP_SECONDS = 10
 NO_WINDOWS = 1
+
+
+@dataclass(frozen=True, kw_only=True)
+class CursorCase:
+    point: tuple
+    size: tuple
+    hotspot: tuple
+    pixels: tuple
+
+
+# XFixes returns premultiplied RGB for the cursor provided by Chromium.
+CASES = {
+    "straight": CursorCase(point=(137, 137), size=(3, 1), hotspot=(2, 0),
+                           pixels=((127, 127, 127, 127), (30, 15, 8, 96), (0, 0, 0, 0))),
+    "linux-native": CursorCase(point=(277, 137), size=(2, 2), hotspot=(1, 1),
+                               pixels=((126, 126, 126, 126), (121, 121, 121, 131), (9, 9, 9, 246), (0, 0, 0, 254))),
+    "linux-shrunk": CursorCase(point=(417, 137), size=(1, 1), hotspot=(0, 0),
+                               pixels=((64, 64, 64, 189),)),
+}
 
 
 def check_browser(directory):
@@ -36,32 +53,31 @@ def check_browser(directory):
         f"--user-data-dir={directory / 'chrome'}", "--kiosk", (directory / "index.html").as_uri(),
     ])
     try:
-        return check_cursor()
+        wait_for("Chromium did not open the cursor fixture", lambda: "PR 80 CSS cursor fixture" in window_names())
+        return {name: check_cursor(name, case) for name, case in CASES.items()}
     finally:
         browser.terminate()
         browser.wait(timeout=BROWSER_STOP_SECONDS)
 
 
-def check_cursor():
+def check_cursor(name, case):
     display = os.environ["DISPLAY"]
 
     def read_css_cursor():
-        if "PR 80 CSS cursor fixture" not in window_names():
-            return None
-        run("xdotool", "mousemove", *map(str, POINT))
+        run("xdotool", "mousemove", *map(str, case.point))
         cursor = cursor_image(display)
-        return cursor if cursor.image.size == SIZE else None
+        return cursor if cursor.image.size == case.size and cursor.pointer == case.point else None
 
-    cursor = wait_for(f"Chromium did not install the {SIZE} CSS cursor", read_css_cursor)
+    cursor = wait_for(f"Chromium did not install the {case.size} CSS cursor for {name}", read_css_cursor)
     measured = tuple(cursor.image.getdata())
-    assert cursor.hotspot == HOTSPOT, f"Chromium hotspot {cursor.hotspot}, expected {HOTSPOT}"
-    assert cursor.pointer == POINT, f"X11 pointer {cursor.pointer}, expected {POINT}"
+    assert cursor.hotspot == case.hotspot, f"{name}: Chromium hotspot {cursor.hotspot}, expected {case.hotspot}"
     assert all(abs(value - expected) <= PIXEL_TOLERANCE
-               for sample, pixel in zip(measured, PIXELS) for value, expected in zip(sample, pixel)), measured
+               for sample, pixel in zip(measured, case.pixels) for value, expected in zip(sample, pixel)), (name, measured)
     run("xdotool", "click", "1")
-    x, y = POINT
-    wait_for(f"Chromium did not receive the click at {POINT}", lambda: f"PR 80 click {x},{y}" in window_names())
-    return {"cursor": cursor.evidence(), "pixels": measured, "click": POINT}
+    x, y = case.point
+    wait_for(f"Chromium did not receive the click on {name} at {case.point}",
+             lambda: f"PR 80 click {name} {x},{y}" in window_names())
+    return {"cursor": cursor.evidence(), "pixels": measured, "click": case.point}
 
 
 def window_names():

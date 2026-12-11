@@ -1,22 +1,62 @@
 import 'dart:convert';
 import 'dart:html' as html;
+import 'dart:typed_data';
 
 import 'package:flutter_hbb/web/cursor_image.dart';
 import 'package:image/image.dart' as img;
 
 void main() {
-  const hotX = 2;
-  const hotY = 0;
-  final image = img.Image(width: 6, height: 1, numChannels: 4)
-    ..setPixelRgba(0, 0, 255, 255, 255, 255)
-    ..setPixelRgba(2, 0, 120, 60, 30, 128)
-    ..setPixelRgba(3, 0, 0, 0, 0, 64);
-  final raster =
-      encodeWebCursor(resizeWebCursor(image, 3, 1), hotX: hotX, hotY: hotY);
-  final target = html.document.querySelector('#target')!;
+  final straight = decodeWebCursor(
+      Uint8List.fromList([
+        255,
+        255,
+        255,
+        255,
+        0,
+        0,
+        0,
+        0,
+        120,
+        60,
+        30,
+        128,
+        0,
+        0,
+        0,
+        64,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+      ]),
+      6,
+      1,
+      premultiplied: false);
+  final linux = decodeWebCursor(
+      Uint8List.fromList(
+          [126, 126, 126, 126, 121, 121, 121, 131, 9, 9, 9, 246, 0, 0, 0, 254]),
+      2,
+      2,
+      premultiplied: true);
+  showCursor('straight', resizeWebCursor(straight, 3, 1), hotX: 1.6, hotY: 0);
+  showCursor('linux-native', linux, hotX: 1, hotY: 1);
+  showCursor('linux-shrunk', resizeWebCursor(linux, 1, 1),
+      hotX: 1.6, hotY: 0.6);
+}
+
+void showCursor(String id, img.Image image,
+    {required double hotX, required double hotY}) {
+  final raster = encodeWebCursor(image, hotX: hotX.round(), hotY: hotY.round());
+  final x = webCursorHotspot(hotX, raster.width);
+  final y = webCursorHotspot(hotY, raster.height);
+  final target = html.document.querySelector('#$id')!;
   target.style.cursor =
-      'url("data:image/rgba;base64,${base64Encode(raster.png)}") $hotX $hotY, auto';
+      'url("data:image/rgba;base64,${base64Encode(raster.png)}") $x $y, auto';
   target.onClick.listen((event) {
-    html.document.title = 'PR 80 click ${event.screen.x},${event.screen.y}';
+    html.document.title = 'PR 80 click $id ${event.screen.x},${event.screen.y}';
   });
 }
