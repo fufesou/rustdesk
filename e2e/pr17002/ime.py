@@ -40,6 +40,7 @@ KEY_SPACING = .10
 ACTION_COLUMN = .92
 BOTTOM_ROW = 376
 ACTION_ROWS = {"Backspace": 288, "Return": BOTTOM_ROW}
+BOTTOM_COLUMNS = {" ": .5, ".": .80}
 SUGGESTION_ROW = 34
 SPACE_LONG_PRESS_MS = 650
 
@@ -98,20 +99,24 @@ def listening():
         return connection.connect_ex(("127.0.0.1", PORT)) == 0
 
 
-def configure_phone(setup_keyboard):
-    adb("wait-for-device")
-    adb("install", "--no-incremental", "-g", str(TEMP / "rustdesk.apk"), timeout=APK_INSTALL_TIMEOUT_SECONDS)
+def write_phone_options(filename, options):
     app_data = f"/data/user/0/{APP}"
     config = f"{app_data}/app_flutter"
     uid = int(shell("su", "0", "stat", "-c", "%u", app_data))
-    fixture = TEMP / "RustDesk2.toml"
-    fixture.write_text(f"[options]\n{OFFLINE_OPTIONS}")
-    staged = "/data/local/tmp/pr17002-RustDesk2.toml"
+    fixture = TEMP / filename
+    fixture.write_text(f"[options]\n{options}")
+    staged = f"/data/local/tmp/pr17002-{filename}"
     adb("push", str(fixture), staged)
     shell("su", "0", "mkdir", "-p", config)
-    shell("su", "0", "cp", staged, f"{config}/RustDesk2.toml")
+    shell("su", "0", "cp", staged, f"{config}/{filename}")
     shell("su", "0", "chown", "-R", f"{uid}:{uid}", config)
     shell("su", "0", "restorecon", "-R", config)
+
+
+def configure_phone(setup_keyboard):
+    adb("wait-for-device")
+    adb("install", "--no-incremental", "-g", str(TEMP / "rustdesk.apk"), timeout=APK_INSTALL_TIMEOUT_SECONDS)
+    write_phone_options("RustDesk2.toml", OFFLINE_OPTIONS)
     shell("wm", "size", f"{WIDTH}x{HEIGHT}")
     shell("wm", "density", str(DENSITY))
     shell("settings", "put", "secure", "immersive_mode_confirmations", "confirmed")
@@ -210,6 +215,9 @@ def keyboard_bounds():
 
 def key(letter, bounds=None):
     left, top, right = keyboard_bounds() if bounds is None else bounds
+    if letter in BOTTOM_COLUMNS:
+        tap(left + BOTTOM_COLUMNS[letter] * (right - left), top + BOTTOM_ROW)
+        return
     for row, start, offset in KEY_ROWS:
         if letter in row:
             tap(left + (start + KEY_SPACING * row.index(letter)) * (right - left), top + offset)
