@@ -16,6 +16,9 @@ HOST_SIZE = (960, 640)
 MARKERS = (((276, 242), (240, 241, 24)), ((681, 419), (22, 213, 223)))
 MARKER_HALF_SIZE = 18
 BACKGROUND = (32, 52, 66)
+FRAME_UPDATE_COLOR = (74, 94, 108)
+FRAME_UPDATE_SIDE = 24
+FRAME_UPDATE_SECONDS = 1.0
 CURSOR_COLORS = {"custom32": ((246, 22, 69), (112, 242, 53)),
                  "custom64": ((35, 233, 170), (232, 39, 244))}
 HOTSPOTS = {"custom32": (7, 19), "custom64": (36, 12)}
@@ -105,6 +108,9 @@ class Surface:
         cursor = None
         shape_path = directory / "shape"
         event = Event()
+        self.paint()
+        next_frame = time.monotonic() + FRAME_UPDATE_SECONDS
+        changed = False
         with (directory / "input.jsonl").open("w", buffering=1) as events:
             while True:
                 shape = shape_path.read_text().strip()
@@ -114,7 +120,19 @@ class Surface:
                 while PENDING(self.handle):
                     NEXT(self.handle, c.byref(event))
                     self.handle_event(event.input, events)
+                now = time.monotonic()
+                if now >= next_frame:
+                    changed = not changed
+                    self.update_frame(changed)
+                    next_frame = now + FRAME_UPDATE_SECONDS
                 time.sleep(POLL_SECONDS)
+
+    def update_frame(self, changed):
+        # X11 capture suppresses identical frames. Keep the fixture producing new frames for new viewers.
+        COLOR(self.handle, self.gc, rgb24(FRAME_UPDATE_COLOR if changed else BACKGROUND))
+        origin = tuple(bound - FRAME_UPDATE_SIDE for bound in HOST_SIZE)
+        RECTANGLE(self.handle, self.window, self.gc, *origin, FRAME_UPDATE_SIDE, FRAME_UPDATE_SIDE)
+        FLUSH(self.handle)
 
     def handle_event(self, event, events):
         if event.type == EXPOSE:

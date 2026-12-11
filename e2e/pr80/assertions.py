@@ -48,6 +48,13 @@ class Scene:
     def screen_point(self, host_position):
         return tuple(round(relative + offset) for relative, offset in zip(self.point(host_position), self.box[:2]))
 
+    def video_bounds(self, source_size):
+        origin = self.point((0, 0))
+        end = self.point(source_size)
+        start = tuple(max(0, round(value)) for value in origin)
+        limit = tuple(min(bound, round(value)) for value, bound in zip(end, self.image.size))
+        return (*start, *limit)
+
     def save(self, destination):
         (x1, y1), (x2, y2) = self.points
         self.image.crop((max(0, x1 - SAVE_PADDING), max(0, y1 - SAVE_PADDING),
@@ -116,13 +123,15 @@ def shape_pixels(cursor, shape):
 
 
 def assert_native_shape(viewer, case, snapshot, *, source, shape):
+    viewer.xdo("mousemove", viewer.size[0] - 1, viewer.size[1] - 1)
     viewer.xdo("mousemove", *snapshot.screen_point(MARKERS[0][0]))
     factor = pixel_factor(case, snapshot.ratio, source, viewer.density)
-    mismatch = None
+    mismatch, last = None, None
 
     def visible():
-        nonlocal mismatch
+        nonlocal mismatch, last
         current = cursor_image(viewer.display)
+        last = current
         if not all(shape_pixels(current, shape)):
             return None
         try:
@@ -137,7 +146,7 @@ def assert_native_shape(viewer, case, snapshot, *, source, shape):
     except AssertionError as error:
         if mismatch is not None:
             raise AssertionError(f"{error}; last matching shape: {mismatch}") from error
-        raise
+        raise AssertionError(f"{error}; last native cursor: {last.evidence() if last else None}") from error
 
 
 def validate_raster(actual, source, shape, scale):
@@ -181,13 +190,13 @@ def assert_events(host, start, expected, *, tolerance):
 def click(viewer, host, snapshot, *, target):
     start = len(host.input_events())
     point = snapshot.screen_point(target)
-    before = cursor_image(host.display).pointer
+    tolerance = math.ceil(PIXEL_ERROR / snapshot.ratio)
     viewer.xdo("mousemove", *point)
     wait_for("The viewer pointer did not reach the video marker", lambda: cursor_image(viewer.display).pointer == point)
-    wait_for("Moving to the viewer marker did not move the host pointer",
-             lambda: cursor_image(host.display).pointer != before)
+    wait_for(f"The receiver pointer did not reach the marker {target}",
+             lambda: all(abs(value - expected) <= tolerance for value, expected in
+                         zip(cursor_image(host.display).pointer, target)))
     viewer.xdo("click", 1)
-    tolerance = math.ceil(PIXEL_ERROR / snapshot.ratio)
     try:
         return assert_events(host, start, [("press", target), ("release", target)], tolerance=tolerance)
     except AssertionError as error:

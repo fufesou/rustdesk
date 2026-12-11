@@ -5,12 +5,13 @@ from dataclasses import replace
 import secrets
 import time
 
-from assertions import (MIN_CURSOR_SIDE, Scene, assert_events, assert_native_shape, await_view_style, check_cursor,
-                        click, connect, measured_dpr, registration_keys, resize_default, styled_scene)
-from desktop import Blocked, Desktop, POLL_SECONDS, listening, run, wait_for
+from assertions import (COLOR_ERROR, MIN_CURSOR_SIDE, PIXEL_ERROR, Scene, assert_events, assert_native_shape,
+                        await_view_style, check_cursor, click, connect, measured_dpr, registration_keys, resize_default,
+                        styled_scene)
+from desktop import Blocked, Desktop, POLL_SECONDS, listening, run, video_markers, wait_for
 from fixture import CURSOR_COLORS, HOST_SIZE, MARKERS, make_cursor
 from protocol import REPLAY_DENSITY, REPLAY_IDS, observe, replay_peer
-from x11 import color_bounds, cursor_image
+from x11 import color_bounds, cursor_image, frame
 
 
 SECOND_ADDRESS = "127.0.0.2:21118"
@@ -18,18 +19,20 @@ REPLAY_LARGE = (910, 750)
 REPLAY_SMALL = (585, 635)
 OVERLAY_SOURCE = (2560, 880)
 OVERLAY_SMALL = (620, 620)
-OVERLAY_OVERFLOW = (770, 570)
+OVERLAY_OVERFLOW = (770, 780)
 OVERLAY_FULL = (1150, 780)
 OVERLAY_TARGETS = ((334, 291), (739, 463))
 DRAG_WINDOW = (655, 650)
 DRAG_ORIGINS = ((10, 55), (1130, 55))
 DRAG_WAYPOINT = (480, 330)
 OVERLAY_TOLERANCE = 5
-OVERLAY_COLOR_ERROR = 70
 MAPPING_TOLERANCE = 4
 ABSENCE_SECONDS = 0.65
+REMOTE_INPUT_QUIET_SECONDS = 0.4
 MINIMUM_SCALE_CHANGE = 0.15
-SCROLLBAR_INSET = 6
+SCROLLBAR_INSET = 12
+SCROLLBAR_END_INSET = 40
+SCROLLBAR_COLOR = (158, 158, 158)
 
 
 class GuiRun:
@@ -62,6 +65,7 @@ class GuiRun:
             raise Blocked("The loopback direct access port is already in use")
         self.host.configure(self.password)
         self.host.start_fixture(self.case.cursor)
+        wait_for("The receiver fixture did not paint both markers", lambda: video_markers(frame(self.host.display)))
         self.host.launch(self.binaries[self.case.host], "--server")
         wait_for("The packaged host did not listen on its direct access port", listening)
 
@@ -180,11 +184,7 @@ class GuiRun:
     def overlay_scroll(self, window):
         self.viewer.fit_window(window, OVERLAY_OVERFLOW)
         before = wait_for("Original overflow did not show both markers", lambda: styled_scene(self.viewer, window, "original"))
-        x1, _, x2, y2 = before.box
-        self.viewer.xdo("mousemove", (x1 + x2) // 2, y2 - SCROLLBAR_INSET,
-                        "mousedown", 1, "mousemove", x2 - SCROLLBAR_INSET, y2 - SCROLLBAR_INSET, "mouseup", 1)
-        shifted = wait_for("Dragging the horizontal scrollbar did not move the video markers",
-                           lambda: self.shifted_scene(window, before))
+        shifted = self.drag_scrollbar(window, before)
         self.viewer.xdo("mousemove", self.viewer.size[0] - 1, self.viewer.size[1] - 1)
         stationary = cursor_image(self.viewer.display).pointer
         scrolled = self.overlay_motion(window, True, stationary=stationary)
@@ -194,16 +194,35 @@ class GuiRun:
         return {"original_markers": before.points, "scrolled_markers": shifted.points,
                 "recentred_markers": after.points, "scrolled": scrolled, "recentred": recentred}
 
+    def drag_scrollbar(self, window, before):
+        x1, _, x2, y2 = before.box
+        middle, track_y = (x1 + x2) // 2, y2 - SCROLLBAR_INSET
+        end = x2 - SCROLLBAR_END_INSET
+        self.viewer.xdo("mousemove", "--sync", middle, track_y + SCROLLBAR_INSET // 2)
+        self.viewer.xdo("mousemove", "--sync", middle, track_y)
+        thumb = (middle, track_y, middle + 1, track_y + 1)
+        wait_for("The horizontal scrollbar did not appear on hover",
+                 lambda: frame(self.viewer.display, thumb).getpixel((0, 0)) == SCROLLBAR_COLOR)
+        self.viewer.xdo("mousedown", 1, "mousemove", "--sync", (middle + end) // 2, track_y)
+        try:
+            self.viewer.xdo("mousemove", "--sync", end, track_y)
+            return wait_for("Dragging the horizontal scrollbar did not move the video markers",
+                            lambda: self.shifted_scene(window, before))
+        finally:
+            self.viewer.xdo("mouseup", 1)
+
     def shifted_scene(self, window, before):
         current = styled_scene(self.viewer, window, "original")
         return current if current and abs(current.points[0][0] - before.points[0][0]) > MAPPING_TOLERANCE else None
 
     def overlay_motion(self, window, show, *, stationary):
+        # The host suppresses position echoes to the controller for 300 ms after its input.
+        time.sleep(REMOTE_INPUT_QUIET_SECONDS)
         results = []
         for target in OVERLAY_TARGETS:
             self.host.xdo("mousemove", *target)
             started = time.monotonic()
-            snapshot = wait_for("Viewer overlay did not reach the requested visibility and anchor",
+            snapshot = wait_for(f"Viewer overlay did not match visibility {show}, size and anchor at {target}",
                                 lambda: self.overlay_at(window, show, target))
             if not show:
                 while time.monotonic() - started < ABSENCE_SECONDS:
@@ -221,15 +240,23 @@ class GuiRun:
             return None
         snapshot = Scene(*shot)
         colors = CURSOR_COLORS[self.case.cursor]
-        bounds = [color_bounds(snapshot.image, color, OVERLAY_COLOR_ERROR) for color in colors]
+        video_box = snapshot.video_bounds(self.host.size)
+        video = snapshot.image.crop(video_box)
+        bounds = [color_bounds(video, color, COLOR_ERROR) for color in colors]
         if not show:
             return {"visible": False, "host_target": target} if not any(bounds) else None
         if any(box is None for box in bounds):
             return None
         source = make_cursor(self.case.cursor, self.host.density)
         factor = max(snapshot.ratio, MIN_CURSOR_SIDE / source.image.width)
-        artwork = color_bounds(source.image.convert("RGB"), colors[0], 0)
-        anchor = tuple(value + (hotspot - edge) * factor for value, hotspot, edge in zip(bounds[0], source.hotspot, artwork))
+        source_image = source.image.convert("RGB")
+        artwork = [color_bounds(source_image, color, 0) for color in colors]
+        for expected, actual in zip(artwork, bounds):
+            for lower, upper in ((0, 2), (1, 3)):
+                if abs((expected[upper] - expected[lower]) * factor - (actual[upper] - actual[lower])) > PIXEL_ERROR:
+                    return None
+        anchor = tuple(offset + value + (hotspot - edge) * factor for offset, value, hotspot, edge in
+                       zip(video_box, bounds[0], source.hotspot, artwork[0]))
         projected = snapshot.point(target)
         if any(abs(value - expected) > OVERLAY_TOLERANCE for value, expected in zip(anchor, projected)):
             return None
