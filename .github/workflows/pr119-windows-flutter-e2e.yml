@@ -89,8 +89,12 @@ jobs:
         run: |
           "$VCPKG_ROOT/vcpkg" install --triplet "$VCPKG_DEFAULT_HOST_TRIPLET" --x-install-root="$VCPKG_ROOT/installed"
           (cd flutter && flutter pub get --enforce-lockfile)
-          python ./build.py --portable --flutter --skip-portable-pack --hwcodec --vram
+          features=$(python ./build.py --portable --flutter --skip-portable-pack --hwcodec --vram --print-features)
+          cargo build --locked --release --lib --features "$features"
+          cargo build --locked --release -p dylib_virtual_display
+          (cd flutter && flutter build windows --release)
           mv flutter/build/windows/x64/runner/Release bundle
+          cp target/release/dylib_virtual_display.dll bundle/
           test -f bundle/flutter_windows.dll
           git rev-parse HEAD > source.txt
           sha256sum bundle/rustdesk.exe >> "$GITHUB_STEP_SUMMARY"
