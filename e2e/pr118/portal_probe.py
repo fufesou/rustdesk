@@ -12,11 +12,18 @@ WAIT_SECONDS = 75
 POLL_SECONDS = 0.05
 
 
-def descendants(node):
+def children(node):
     if node is not None:
-        yield node
         for index in range(node.get_child_count()):
-            yield from descendants(node.get_child_at_index(index))
+            child = node.get_child_at_index(index)
+            if child is not None:
+                yield child
+
+
+def descendants(node):
+    yield node
+    for child in children(node):
+        yield from descendants(child)
 
 
 def actions(node):
@@ -27,27 +34,37 @@ def approve(ready):
     import gi
 
     gi.require_version("Atspi", "2.0")
-    from gi.repository import Atspi
+    from gi.repository import Atspi, GLib
 
     deadline = time.monotonic() + WAIT_SECONDS
     reported = False
+    reported_removed = False
     while time.monotonic() < deadline:
-        dialogs = (
-            item for item in descendants(Atspi.get_desktop(0))
-            if item.get_role() in (Atspi.Role.FRAME, Atspi.Role.DIALOG)
-            and item.get_name() == "Remote Desktop"
-        )
-        for dialog in dialogs:
-            if not reported:
-                print("GNOME Remote Desktop dialog is visible", flush=True)
-                reported = True
-            if approve_dialog(Atspi, dialog):
-                message = "Approved the Remote Desktop Share dialog with input enabled"
-                ready.write_text(message + "\n")
-                print(message, flush=True)
-                return
+        try:
+            for dialog in remote_dialogs(Atspi):
+                if not reported:
+                    print("GNOME Remote Desktop dialog is visible", flush=True)
+                    reported = True
+                if approve_dialog(Atspi, dialog):
+                    message = "Approved the Remote Desktop Share dialog with input enabled"
+                    ready.write_text(message + "\n")
+                    print(message, flush=True)
+                    return
+        except GLib.Error as error:
+            if "/org/a11y/atspi/accessible/" not in error.message or "does not exist" not in error.message:
+                raise
+            if not reported_removed:
+                print(f"An AT-SPI object was removed during consent discovery: {error.message.strip()}", flush=True)
+                reported_removed = True
         time.sleep(POLL_SECONDS)
     raise TimeoutError("GNOME did not present an enabled Remote Desktop Share button")
+
+
+def remote_dialogs(atspi):
+    for application in children(atspi.get_desktop(0)):
+        for window in children(application):
+            if window.get_role() in (atspi.Role.FRAME, atspi.Role.DIALOG) and window.get_name() == "Remote Desktop":
+                yield window
 
 
 def approve_dialog(atspi, dialog):
