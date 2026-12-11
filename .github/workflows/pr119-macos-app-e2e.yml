@@ -13,16 +13,18 @@ jobs:
   app:
     if: github.repository == 'fufesou/rustdesk'
     name: macOS app / ${{ matrix.variant }}
-    runs-on: macos-26-intel
+    runs-on: ${{ matrix.image }}
     timeout-minutes: 100
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { variant: pr, source: c6f3654278479ab663d9128764276b042f4ed276, run: '48687588749' }
-          - { variant: baseline, source: 16509d16a2f7c971c04293d6b27d62432e744387, run: '48496950728' }
+          - { variant: pr, source: c6f3654278479ab663d9128764276b042f4ed276, run: '48687588749', image: macos-26-intel, target: x86_64-apple-darwin, triplet: x64-osx }
+          - { variant: baseline, source: 16509d16a2f7c971c04293d6b27d62432e744387, run: '48496950728', image: macos-26-intel, target: x86_64-apple-darwin, triplet: x64-osx }
+          - { variant: pr-arm64, source: c6f3654278479ab663d9128764276b042f4ed276, run: '48687588749', image: macos-26, target: aarch64-apple-darwin, triplet: arm64-osx }
     env:
-      VCPKG_DEFAULT_HOST_TRIPLET: x64-osx
+      VCPKG_DEFAULT_HOST_TRIPLET: ${{ matrix.triplet }}
+      BRIDGE_NAME: ${{ matrix.triplet == 'arm64-osx' && 'bridge-artifact-flutter-3.44' || 'bridge-artifact' }}
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
         with:
@@ -48,7 +50,7 @@ jobs:
           fi
           producer="repos/$GITHUB_REPOSITORY/actions/runs/$BUILD_RUN"
           test "$(gh api "$producer" --jq 'select(.path == ".github/workflows/flutter-ci.yml") | .head_sha')" = "$RD_SOURCE"
-          bridge="$(gh api "$producer/artifacts" --jq '.artifacts[] | select(.expired == false and .name == "bridge-artifact") | [.id, .digest] | @tsv')"
+          bridge="$(gh api "$producer/artifacts" --jq ".artifacts[] | select(.expired == false and .name == \"$BRIDGE_NAME\") | [.id, .digest] | @tsv")"
           test -n "$bridge"
           printf 'source=%s\nworkflow=%s\nrunner=%s %s %s\nbridge_run=%s\nbridge=%s\n' \
             "$RD_SOURCE" "$GITHUB_SHA" "$ImageOS" "$ImageVersion" "$RUNNER_ARCH" "$BUILD_RUN" "$bridge" > "$out/provenance.txt"
@@ -56,7 +58,7 @@ jobs:
         with:
           github-token: ${{ github.token }}
           run-id: ${{ matrix.run }}
-          name: bridge-artifact
+          name: ${{ env.BRIDGE_NAME }}
           path: app
       - name: Verify Xcode and pkg-config are available
         timeout-minutes: 10
@@ -80,11 +82,11 @@ jobs:
       - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
         with:
           channel: stable
-          flutter-version: '3.24.5'
+          flutter-version: ${{ matrix.triplet == 'arm64-osx' && '3.44.9' || '3.24.5' }}
       - uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9 # v1
         with:
           toolchain: '1.81'
-          targets: x86_64-apple-darwin
+          targets: ${{ matrix.target }}
       - uses: lukka/run-vcpkg@b1a0dd252f06b9e25b3c022a9a03bd7a427fb6a2 # v11
         with:
           vcpkgDirectory: ${{ runner.temp }}/pr119-macos-vcpkg
@@ -92,22 +94,41 @@ jobs:
       - id: vcpkg-cache
         uses: ./app/.github/actions/vcpkg-cache-restore
         with:
-          name: x86_64-apple-darwin
+          name: ${{ matrix.target }}
       - name: Build the unsigned RustDesk application
         working-directory: app
         env:
           VCPKG_BINARY_SOURCES: ${{ steps.vcpkg-cache.outputs.binary-sources }}
+          TRIPLET: ${{ matrix.triplet }}
+          HOMEBREW_NO_AUTO_UPDATE: '1'
         run: |
-          "$VCPKG_ROOT/vcpkg" install --triplet x64-osx --x-install-root="$VCPKG_ROOT/installed"
-          sdk=$(dirname "$(dirname "$(command -v flutter)")")
-          git -C "$sdk" apply "$PWD/.github/patches/flutter_3.24.4_dropdown_menu_enableFilter.diff"
+          "$VCPKG_ROOT/vcpkg" install --triplet "$TRIPLET" --x-install-root="$VCPKG_ROOT/installed"
+          args=(--flutter --hwcodec --unix-file-copy-paste)
+          if [[ "$TRIPLET" == arm64-osx ]]; then
+            flutter config --no-enable-swift-package-manager
+            if ! command -v gsed; then
+              brew install gnu-sed
+            fi
+            PATH="$(brew --prefix gnu-sed)/libexec/gnubin:$PATH" bash .github/patches/apply_flutter_3.44_source_patches.sh
+            # Match the arm64 deployment target of the production Flutter build.
+            sed -i '' -E 's/MACOSX_DEPLOYMENT_TARGET=[0-9.]+/MACOSX_DEPLOYMENT_TARGET=12.3/' build.py
+            sed -i '' -E "s/platform :osx, '[^']+'/platform :osx, '12.3'/" flutter/macos/Podfile
+            sed -i '' -E 's/(osx_minimum_system_version = ")[0-9.]+"/\112.3"/' Cargo.toml
+            sed -i '' -E 's/MACOSX_DEPLOYMENT_TARGET = [0-9.]+;/MACOSX_DEPLOYMENT_TARGET = 12.3;/' flutter/macos/Runner.xcodeproj/project.pbxproj
+            export MACOSX_DEPLOYMENT_TARGET=12.3
+            args+=(--screencapturekit)
+          else
+            sdk=$(dirname "$(dirname "$(command -v flutter)")")
+            git -C "$sdk" apply "$PWD/.github/patches/flutter_3.24.4_dropdown_menu_enableFilter.diff"
+          fi
           (cd flutter && flutter pub get --enforce-lockfile)
-          ./build.py --flutter --hwcodec --unix-file-copy-paste
+          ./build.py "${args[@]}"
       - name: Validate main IPC and URL handoff from the same app bundle
         shell: bash
         working-directory: app
         run: |
           binary="$PWD/flutter/build/macos/Build/Products/Release/RustDesk.app/Contents/MacOS/RustDesk"
+          test "$(lipo -archs "$binary")" = "$(uname -m)"
           shasum -a 256 "$binary" >> "$RUNNER_TEMP/pr119-macos-evidence/provenance.txt"
           python3 -u ../e2e/pr119/macos_app.py "$binary" | tee "$RUNNER_TEMP/pr119-macos-evidence/results.txt"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
