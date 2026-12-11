@@ -40,6 +40,7 @@ ASSERTION_FIELDS = {
                "native_registrations_before": int, "native_registrations_after": int},
     "dual": {"cursor": dict, "wire": dict, "input": list},
     "permission": dict.fromkeys(("enabled", "disabled", "restored"), dict),
+    "thin": {"source": dict, "unscaled": dict, "scaled": dict, "video_scale": float, "input": list},
 }
 
 
@@ -73,6 +74,7 @@ def first_phase():
     for suite in ("overlay", "drag", "replay"):
         yield Case(f"x11-{suite}", suite)
     yield Case("x11-keyboard-permission", "permission")
+    yield Case("x11-thin-alpha", "thin-alpha", cursor="thin-alpha")
 
 
 def package_versions(controller, host):
@@ -107,7 +109,8 @@ EXTENSIONS = {
     "all-displays-and-drm": ([4, 6], "Requires mixed-density displays and a physical DRM cursor plane"),
     "overlay-renderers-and-scroll": ([5, 13, 14], "Requires overlay and scrolling evidence on non-X11 peers"),
     "macos-retina-legacy-and-sciter": ([8, 9], "Requires a Retina host, 1.4.9 macOS, x86 Sciter and a test relay"),
-    "thin-alpha-and-predefined": ([10, 11], "Requires GUI fixtures for thin, translucent and predefined cursors"),
+    "thin-alpha-and-predefined": ([10, 11],
+                                "Requires fractional-DPI and light/dark background composition checks"),
     "win32-xor-cursor-session": ([12], "Requires a remote session with a Win32 monochrome cursor and click verification"),
     "web-cache-and-click": ([16], "Requires matching Web builds and browser endpoints"),
     "windows-7-8": ([], "Requires an isolated Windows 7/8 VM and a compatible PR package"),
@@ -247,9 +250,10 @@ def write_report(evidence, output, package_directory):
         except (OSError, ValueError, KeyError) as error:
             package_errors.append(f"Cannot verify the {version} package ({type(error).__name__}): {error}")
     report, errors = acceptance(evidence, test_commit=test_commit, packages=packages)
+    pr_items = {"permission": [15], "thin-alpha": [10, 11]}
     for row in report:
-        if row["suite"] == "permission":
-            row["pr_items"] = [15]
+        if row["suite"] in pr_items:
+            row["pr_items"] = pr_items[row["suite"]]
     errors.extend(package_errors)
     counts = {status: sum(item["status"] == status for item in report)
               for status in ("passed", "failed", "blocked", "missing")}
