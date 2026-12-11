@@ -139,8 +139,8 @@ Future<void> moveToPortalTarget() async {
       sessionId: gFFI.sessionId,
       msg: jsonEncode({
         'type': 'move',
-        'x': '${display.x + display.width ~/ 2}',
-        'y': '${display.y + display.height ~/ 2}',
+        'x': '${(display.x + display.width / 2).round()}',
+        'y': '${(display.y + display.height / 2).round()}',
       }));
 }
 
