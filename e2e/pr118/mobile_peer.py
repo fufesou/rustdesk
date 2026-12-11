@@ -9,7 +9,7 @@ import socket
 import sys
 import time
 
-PORT = 21118
+PORT = 21120
 WAIT_SECONDS = 50
 HEADER_BITS = 2
 HEADER_MASK = (1 << HEADER_BITS) - 1
