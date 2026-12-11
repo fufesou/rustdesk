@@ -9,6 +9,9 @@ on:
       artifact:
         type: string
         required: true
+      scenarios:
+        type: string
+        default: '["Installed","Portable","Terminal"]'
   push:
     branches: [e2e/pr119-desktop-ipc]
     paths: [.github/workflows/pr119-windows-desktop-e2e.yml, e2e/pr119/windows*]
@@ -20,11 +23,11 @@ permissions:
 jobs:
   desktop:
     if: github.repository == 'fufesou/rustdesk'
-    name: Windows Sciter / ${{ matrix.scenario }}
+    name: Windows / ${{ matrix.scenario }}
     strategy:
       fail-fast: false
       matrix:
-        scenario: [Installed, Portable, Terminal]
+        scenario: ${{ fromJSON(inputs.scenarios || '["Installed","Portable","Terminal"]') }}
     runs-on: windows-2022
     timeout-minutes: 85
     steps:

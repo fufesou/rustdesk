@@ -2,7 +2,7 @@ param(
     [ValidateSet('Runner', 'Desktop')] [string] $Mode,
     [string] $CaseRoot,
     [string] $Bundle,
-    [ValidateSet('Installed', 'Portable', 'Terminal')] [string] $Scenario
+    [ValidateSet('Installed', 'InstalledFlutter', 'Portable', 'Terminal')] [string] $Scenario
 )
 $ErrorActionPreference = 'Stop'
 $installed = Join-Path $env:ProgramFiles 'RustDesk\rustdesk.exe'
@@ -46,7 +46,7 @@ function Get-AppProcess([string] $Argument, [int] $Session) {
         Select-Object -First 1
 }
 
-# Sciter draws Accept as a solid #2C8CFF button on the left, with the outlined Dismiss button on the right.
+# On both frontends the left Accept button uses the accent color and the right button is outlined.
 function Find-AcceptPoint($Window, [int] $OwnerPid) {
     $box = $Window.Current.BoundingRectangle
     if ($box.Width -lt 100 -or $box.Height -lt 100) { return }
@@ -54,13 +54,19 @@ function Find-AcceptPoint($Window, [int] $OwnerPid) {
     $height = [int]$box.Height
     $bitmap = [Drawing.Bitmap]::new($width, $height)
     $graphics = [Drawing.Graphics]::FromImage($bitmap)
+    $accent = if ($Scenario -eq 'InstalledFlutter') {
+        [Drawing.Color]::FromArgb(0, 113, 255)
+    } else {
+        [Drawing.Color]::FromArgb(44, 140, 255)
+    }
     try {
         $graphics.CopyFromScreen([int]$box.Left, [int]$box.Top, 0, 0, $bitmap.Size)
         $rows = @(for ($y = $height - 2; $y -gt $height / 2; $y -= 2) {
             $left = $bitmap.GetPixel([int]($width * 0.14), $y)
             $middle = $bitmap.GetPixel([int]($width * 0.40), $y)
             $right = $bitmap.GetPixel([int]($width * 0.73), $y)
-            if ((Test-ButtonColor $left) -and (Test-ButtonColor $middle) -and !(Test-ButtonColor $right)) { $y }
+            if ((Test-ButtonColor $left $accent) -and (Test-ButtonColor $middle $accent) -and
+                !(Test-ButtonColor $right $accent)) { $y }
         })
         if ($rows.Count -lt 4) { return }
         $x = [int]($box.Left + $width * 0.25)
@@ -73,8 +79,9 @@ function Find-AcceptPoint($Window, [int] $OwnerPid) {
     }
 }
 
-function Test-ButtonColor([Drawing.Color] $Color) {
-    [Math]::Abs([int]$Color.R - 44) -le 12 -and [Math]::Abs([int]$Color.G - 140) -le 12 -and $Color.B -ge 245
+function Test-ButtonColor([Drawing.Color] $Color, [Drawing.Color] $Accent) {
+    [Math]::Abs([int]$Color.R - $Accent.R) -le 12 -and
+        [Math]::Abs([int]$Color.G - $Accent.G) -le 12 -and $Color.B -ge 245
 }
 
 function Approve-Connection {
@@ -137,10 +144,23 @@ function Invoke-Desktop {
     }
     Wait-For 'controller waiting for manual approval' { Test-Path -LiteralPath (Join-Path $state 'pending') } | Out-Null
     Approve-Connection
-    if ($Scenario -eq 'Installed') {
+    if ($Scenario -in @('Installed', 'InstalledFlutter')) {
         Wait-For 'approved controller to request a fresh copy' { Test-Path -LiteralPath (Join-Path $state 'copy') } | Out-Null
         Set-Clipboard -Value ([IO.File]::ReadAllText((Join-Path $state 'copy')))
     }
+    if ($Scenario -eq 'InstalledFlutter') {
+        Receive-ControllerClipboard
+    }
+}
+
+function Receive-ControllerClipboard {
+    $expectedPath = Join-Path $state 'copy-to-host'
+    Wait-For 'approved controller to send fresh clipboard text' { Test-Path -LiteralPath $expectedPath } | Out-Null
+    $expected = [IO.File]::ReadAllText($expectedPath)
+    Wait-For 'the signed-in desktop to receive the exact controller clipboard text' {
+        (Get-Clipboard -Raw) -ceq $expected
+    } | Out-Null
+    [IO.File]::WriteAllText((Join-Path $state 'copy-to-host-ok'), 'ok')
 }
 
 function Start-StandardDesktop {
@@ -224,6 +244,13 @@ function Install-Host([string] $TestId) {
         throw 'The installed RustDesk service is not running as LocalSystem'
     }
     if ((Get-FileHash $installer).Hash -ne (Get-FileHash $installed).Hash) { throw 'Installed binary differs from the PR build' }
+    if ($Scenario -eq 'InstalledFlutter') {
+        $engine = 'flutter_windows.dll'
+        if ((Get-FileHash (Join-Path $Bundle $engine)).Hash -ne
+            (Get-FileHash (Join-Path (Split-Path $installed) $engine)).Hash) {
+            throw 'Installed Flutter engine differs from the PR build'
+        }
+    }
 }
 
 function Invoke-Runner {

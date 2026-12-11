@@ -56,21 +56,34 @@ def approve(session, pending):
 
 def verify_clipboard(session, state):
     marker = "rd119-" + uuid.uuid4().hex
-    marker_file = state / "copy.tmp"
-    marker_file.write_text(marker, encoding="ascii")
-    marker_file.replace(state / "copy")
+    publish_marker(state / "copy", marker)
     session.wait_for("exact host clipboard text", lambda msg: receive_text(msg, marker.encode("ascii")))
     print("PASS: the controller received the exact new text copied on the signed-in desktop", flush=True)
 
 
-def wait_for_helper(state):
+def publish_marker(path, marker):
+    marker_file = path.with_suffix(".tmp")
+    marker_file.write_text(marker, encoding="ascii")
+    marker_file.replace(path)
+
+
+def verify_host_clipboard(session, state):
+    marker = "rd119-controller-" + uuid.uuid4().hex
+    publish_marker(state / "copy-to-host", marker)
+    clipboard = proto.Clipboard(format=proto.Text, content=marker.encode("ascii"))
+    session.send(proto.Message(multi_clipboards=proto.MultiClipboards(clipboards=[clipboard])))
+    wait_for_desktop_signal(state, "copy-to-host-ok", "the exact controller clipboard text")
+    print("PASS: the signed-in desktop received the exact new text sent by the controller", flush=True)
+
+
+def wait_for_desktop_signal(state, filename, label):
     deadline = time.monotonic() + 20
-    while not (state / "helper-ok").is_file():
+    while not (state / filename).is_file():
         error = state / "desktop-error"
         if error.is_file():
             raise RuntimeError(error.read_text(encoding="utf-8"))
         if time.monotonic() > deadline:
-            raise TimeoutError("The signed-in user did not see the installed host's terminal helper")
+            raise TimeoutError(f"The signed-in desktop did not observe {label}")
         time.sleep(0.1)
 
 
@@ -92,7 +105,7 @@ def verify_terminal(session, state):
     reply = session.wait_for("terminal opened", lambda msg: msg.terminal_response.HasField("opened"))
     if not reply.terminal_response.opened.success:
         raise AssertionError(reply.terminal_response.opened.message)
-    wait_for_helper(state)
+    wait_for_desktop_signal(state, "helper-ok", "the installed host's terminal helper")
     marker = f"ipc-ok-{uuid.uuid4().hex}".encode("ascii")
     session.send(proto.Message(terminal_action=proto.TerminalAction(
         data=proto.TerminalData(data=b"echo " + marker + b"\r"),
@@ -123,8 +136,10 @@ def main():
         else:
             approve(session, state / "pending")
             print("PASS: approval in the standard user's real CM activated the loopback desktop session", flush=True)
-            if scenario == "Installed":
+            if scenario in {"Installed", "InstalledFlutter"}:
                 verify_clipboard(session, state)
+            if scenario == "InstalledFlutter":
+                verify_host_clipboard(session, state)
         session.disconnect()
 
 
