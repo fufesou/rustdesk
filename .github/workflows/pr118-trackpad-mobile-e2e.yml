@@ -22,10 +22,6 @@ defaults:
   run:
     shell: bash
 
-concurrency:
-  group: pr118-mobile-trackpad-e2e
-  cancel-in-progress: false
-
 env:
   FLUTTER_SUPPRESS_ANALYTICS: 'true'
   FLUTTER_VERSION: '3.24.5'
@@ -34,6 +30,9 @@ jobs:
   android:
     name: Android API ${{ matrix.api }} native scroll packets
     if: github.repository == 'fufesou/rustdesk'
+    concurrency:
+      group: pr118-trackpad-android-${{ matrix.api }}
+      cancel-in-progress: false
     runs-on: ubuntu-24.04
     timeout-minutes: 125
     strategy:
@@ -134,6 +133,9 @@ jobs:
   ios-simulator:
     name: iOS Simulator native scroll packets
     if: github.repository == 'fufesou/rustdesk'
+    concurrency:
+      group: pr118-trackpad-ios
+      cancel-in-progress: false
     runs-on: macos-26
     timeout-minutes: 160
     env:
