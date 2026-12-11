@@ -17,11 +17,18 @@ PEERS = (("pr", "pr"), ("master", "master"), ("pr", "master"),
          ("master", "pr"), ("pr", "1.4.9"), ("1.4.9", "pr"))
 PROTOCOL_FIXTURE = "protocol-fixture"
 DUAL_DPI = 200
+OVERLAY_LIVE_STAGES = (
+    ("hidden", False, False),
+    ("shown-zoom-off", True, False),
+    ("shown-zoom-on", True, True),
+    ("shown-zoom-off-again", True, False),
+    ("hidden-again", False, False),
+)
 ASSERTION_FIELDS = {
     "cold": {"first": dict},
     "compat": {"first": dict, "changed": dict, "reconnected": dict},
     "zoom": dict.fromkeys(("off-large", "off-small", "on-small", "on-large", "off-again"), dict),
-    "overlay": {"states": list, "overflow": dict},
+    "overlay": {"states": list, "overflow": dict, "live": dict},
     "drag": {"input": list, "destination_cursor": dict, "view_scales": list},
     "replay": {"initial": dict, "switched": dict, "replayed": dict, "sent": list,
                "native_registrations_before": int, "native_registrations_after": int},
@@ -131,6 +138,12 @@ def assertion_error(suite, assertions):
                if type(assertions.get(field)) is not kind or not assertions[field]]
     if missing:
         return f"Missing or invalid assertion evidence: {', '.join(missing)}"
+    if suite == "overlay":
+        live = assertions["live"]
+        missing_stages = [name for name, _, _ in OVERLAY_LIVE_STAGES
+                          if not isinstance(live.get(name), list) or not live[name]]
+        if missing_stages:
+            return f"Missing live overlay stages: {', '.join(missing_stages)}"
     return None
 
 

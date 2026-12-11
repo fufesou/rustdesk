@@ -45,6 +45,15 @@ class AcceptanceTest(unittest.TestCase):
         evidence.pop("off-again")
         self.assertIn("off-again", self.result(**case, assertions=evidence).get("reason", ""))
 
+    def test_overlay_requires_every_live_stage(self):
+        case = next(asdict(case) for case in first_phase() if case.suite == "overlay")
+        live = dict.fromkeys(("hidden", "shown-zoom-off", "shown-zoom-on", "shown-zoom-off-again", "hidden-again"),
+                             [self.cursor, self.cursor])
+        evidence = {"states": [self.cursor], "overflow": self.cursor, "live": live}
+        self.assertEqual(self.result(**case, assertions=evidence)["status"], "passed")
+        live.pop("hidden-again")
+        self.assertIn("hidden-again", self.result(**case, assertions=evidence).get("reason", ""))
+
     def test_passing_result_with_wrong_metadata_is_rejected(self):
         for changes, reason in (
             ({"test_commit": "stale-commit"}, "different test commit"),

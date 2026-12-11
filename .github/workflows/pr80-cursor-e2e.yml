@@ -110,7 +110,7 @@ jobs:
           sudo apt-get install -y -qq xvfb xdotool wmctrl openbox xsettingsd dbus-x11 x11-utils x11-xserver-utils \
             libxcursor1 libxfixes3 libayatana-appindicator3-1 libegl1 libgl1-mesa-dri ffmpeg \
             protobuf-compiler python3-protobuf python3-pil python3-zstandard
-          if [[ "$PR80_SUITE" == zoom ]]; then
+          if [[ "$PR80_SUITE" == zoom || "$PR80_SUITE" == overlay ]]; then
             sudo apt-get install -y -qq tesseract-ocr tesseract-ocr-eng
           fi
           shopt -s nullglob
@@ -183,6 +183,12 @@ jobs:
       - name: Run Flutter tests
         if: matrix.check == 'flutter'
         run: bash e2e/pr80/linux-build.sh flutter-tests
+      - name: Check Web cursor model in Chromium
+        if: matrix.check == 'flutter'
+        working-directory: app/flutter
+        env:
+          CHROME_EXECUTABLE: /usr/bin/google-chrome
+        run: flutter test --no-pub --platform chrome --timeout 60s test/web_cursor_model_test.dart
       - name: Check Web cursor pixels and hotspot in Chromium
         if: matrix.check == 'flutter'
         run: |

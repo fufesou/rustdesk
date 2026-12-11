@@ -13,7 +13,7 @@ from fixture import CURSOR_COLORS, HOST_SIZE, MARKERS, make_cursor
 from protocol import REPLAY_DENSITY, REPLAY_IDS, observe, replay_peer
 from variants import dual_image
 from x11 import color_bounds, cursor_image, frame
-from zoom import zoom_resize
+from zoom import live_overlay, zoom_resize
 
 
 SECOND_ADDRESS = "127.0.0.2:21118"
@@ -154,7 +154,7 @@ class GuiRun:
                 results.append(self.overlay_state(window, case, show=show, name=name))
         with self.overlay_session(replace(self.case, view="original"), "overflow", show=True) as window:
             overflow = self.overlay_scroll(window)
-        return {"states": results, "overflow": overflow}
+        return {"states": results, "overflow": overflow, "live": live_overlay(self, size=OVERLAY_FULL)}
 
     @contextmanager
     def overlay_session(self, case, name, *, show):
