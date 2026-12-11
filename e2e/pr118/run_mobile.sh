@@ -36,6 +36,35 @@ android() {
     start_observer
     adb shell am start -W -n com.carriez.flutter_hbb/.MainActivity
     wait "$observer"
+    android_guest
+}
+
+android_guest() {
+    local guest="$state/guest"
+    local packages=("$RUNNER_TEMP"/pr118-mobile-host/*.deb)
+    [[ ${#packages[@]} == 1 && -f "${packages[0]}" ]]
+    (umask 077; jq -ej .PR118_PASSWORD "$state/config.json" > "$state/guest-password")
+    trap finish_android_guest EXIT
+    PR118_BACKEND=installed PR118_GUEST_PASSWORD_FILE="$state/guest-password" \
+        bash "$scripts/boot_guest.sh" "$guest" "${packages[0]}" high-resolution \
+        > "$state/guest.log" 2>&1
+    adb shell am force-stop com.carriez.flutter_hbb
+    adb install -r "$state/rustdesk-guest.apk"
+    adb shell am start -W -n com.carriez.flutter_hbb/.MainActivity
+    python3 "$scripts/wheel_probe.py" verify-mobile "$guest/share" \
+        | tee "$PR118_EVIDENCE/android-linux-wheel.txt"
+}
+
+finish_android_guest() {
+    if [[ -f "$state/guest/qemu.pid" ]]; then
+        kill "$(cat "$state/guest/qemu.pid")"
+    fi
+    for log in "$state/guest.log" "$state/guest/share/guest-wheel.log"; do
+        if [[ -f "$log" ]]; then
+            sed -E 's/\b[[:digit:]]{6,}\b/<number>/g; s/\b[[:xdigit:]]{32,}\b/<redacted>/g' "$log" \
+                > "$PR118_EVIDENCE/android-$(basename "$log")"
+        fi
+    done
 }
 
 ios() {

@@ -7,7 +7,11 @@ on:
       - e2e/pr118/builds.json
       - e2e/pr118/inputs.py
       - e2e/pr118/mobile_*
+      - e2e/pr118/boot_guest.sh
+      - e2e/pr118/guest_desktop.sh
+      - e2e/pr118/portable.py
       - e2e/pr118/run_mobile.sh
+      - e2e/pr118/wheel_probe.py
       - .github/workflows/pr118-trackpad-mobile-e2e.yml
 
 permissions:
@@ -68,6 +72,7 @@ jobs:
             "$SOURCE" "$ImageOS" "$ImageVersion" "$RUNNER_ARCH" > "$PR118_EVIDENCE/environment.txt"
           python3 e2e/pr118/inputs.py pr bridge app
           python3 e2e/pr118/inputs.py pr android "$RUNNER_TEMP/pr118-android-lib"
+          python3 e2e/pr118/inputs.py pr deb "$RUNNER_TEMP/pr118-mobile-host"
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: '3.12'
@@ -102,8 +107,14 @@ jobs:
           flutter build apk --release --target-platform android-x64 --split-per-abi \
             --target lib/pr118_mobile.dart --dart-define-from-file="$RUNNER_TEMP/pr118-mobile/config.json"
           cp build/app/outputs/flutter-apk/app-x86_64-release.apk "$RUNNER_TEMP/pr118-mobile/rustdesk.apk"
+          flutter build apk --release --target-platform android-x64 --split-per-abi \
+            --target lib/pr118_mobile.dart --dart-define-from-file="$RUNNER_TEMP/pr118-mobile/config.json" \
+            --dart-define=PR118_RECEIVER=installed-wheel
+          cp build/app/outputs/flutter-apk/app-x86_64-release.apk "$RUNNER_TEMP/pr118-mobile/rustdesk-guest.apk"
       - name: Enable emulator acceleration
         run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq cloud-image-utils qemu-system-x86 qemu-utils
           sudo chmod a+rw /dev/kvm
           test -c /dev/kvm && test -w /dev/kvm
       - uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
