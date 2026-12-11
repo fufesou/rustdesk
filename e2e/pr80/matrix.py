@@ -17,6 +17,8 @@ PEERS = (("pr", "pr"), ("master", "master"), ("pr", "master"),
          ("master", "pr"), ("pr", "1.4.9"), ("1.4.9", "pr"))
 PROTOCOL_FIXTURE = "protocol-fixture"
 DUAL_DPI = 200
+OVERLAY_TARGETS = ((334, 291), (739, 463))
+OVERLAY_TOLERANCE = 5
 OVERLAY_LIVE_STAGES = (
     ("hidden", False, False),
     ("shown-zoom-off", True, False),
@@ -140,11 +142,35 @@ def assertion_error(suite, assertions):
         return f"Missing or invalid assertion evidence: {', '.join(missing)}"
     if suite == "overlay":
         live = assertions["live"]
-        missing_stages = [name for name, _, _ in OVERLAY_LIVE_STAGES
-                          if not isinstance(live.get(name), list) or not live[name]]
-        if missing_stages:
-            return f"Missing live overlay stages: {', '.join(missing_stages)}"
+        invalid = [name for name, visible, _ in OVERLAY_LIVE_STAGES
+                   if not valid_overlay_stage(live.get(name), visible=visible)]
+        if invalid:
+            return f"Missing or invalid live overlay measurements: {', '.join(invalid)}"
     return None
+
+
+def valid_overlay_stage(measurements, *, visible):
+    return (isinstance(measurements, list) and len(measurements) == len(OVERLAY_TARGETS)
+            and all(valid_overlay_measurement(proof, target=target, visible=visible)
+                    for proof, target in zip(measurements, OVERLAY_TARGETS)))
+
+
+def valid_overlay_measurement(proof, *, target, visible):
+    if not isinstance(proof, dict) or proof.get("visible") is not visible:
+        return False
+    if proof.get("host_target") != list(target):
+        return False
+    if not visible:
+        return True
+    expected, measured = proof.get("expected_hotspot"), proof.get("measured_hotspot")
+    return (finite_point(expected) and finite_point(measured)
+            and all(value - OVERLAY_TOLERANCE <= actual <= value + OVERLAY_TOLERANCE
+                    for value, actual in zip(expected, measured)))
+
+
+def finite_point(point):
+    return (isinstance(point, list) and len(point) == 2
+            and all(type(value) in (int, float) and abs(value) < float("inf") for value in point))
 
 
 def acceptance(directory, *, test_commit, packages):

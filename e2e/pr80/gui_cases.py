@@ -10,6 +10,7 @@ from assertions import (COLOR_ERROR, MIN_CURSOR_SIDE, PIXEL_ERROR, Scene, assert
                         styled_scene)
 from desktop import Blocked, Desktop, POLL_SECONDS, listening, run, video_markers, wait_for
 from fixture import CURSOR_COLORS, HOST_SIZE, MARKERS, make_cursor
+from matrix import OVERLAY_TARGETS, OVERLAY_TOLERANCE
 from protocol import REPLAY_DENSITY, REPLAY_IDS, observe, replay_peer
 from variants import dual_image
 from x11 import color_bounds, cursor_image, frame
@@ -23,11 +24,9 @@ OVERLAY_SOURCE = (2560, 880)
 OVERLAY_SMALL = (620, 620)
 OVERLAY_OVERFLOW = (770, 780)
 OVERLAY_FULL = (1150, 780)
-OVERLAY_TARGETS = ((334, 291), (739, 463))
 DRAG_WINDOW = (655, 650)
 DRAG_ORIGINS = ((10, 55), (1130, 55))
 DRAG_WAYPOINT = (480, 330)
-OVERLAY_TOLERANCE = 5
 MAPPING_TOLERANCE = 4
 ABSENCE_SECONDS = 0.65
 REMOTE_INPUT_QUIET_SECONDS = 0.4

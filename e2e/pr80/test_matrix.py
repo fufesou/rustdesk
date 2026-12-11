@@ -47,10 +47,22 @@ class AcceptanceTest(unittest.TestCase):
 
     def test_overlay_requires_every_live_stage(self):
         case = next(asdict(case) for case in first_phase() if case.suite == "overlay")
-        live = dict.fromkeys(("hidden", "shown-zoom-off", "shown-zoom-on", "shown-zoom-off-again", "hidden-again"),
-                             [self.cursor, self.cursor])
+        targets = ([334, 291], [739, 463])
+        hidden = [{"visible": False, "host_target": target} for target in targets]
+        shown = [{"visible": True, "host_target": target,
+                  "expected_hotspot": target, "measured_hotspot": target} for target in targets]
+        live = {"hidden": hidden, "shown-zoom-off": shown, "shown-zoom-on": shown,
+                "shown-zoom-off-again": shown, "hidden-again": hidden}
         evidence = {"states": [self.cursor], "overflow": self.cursor, "live": live}
         self.assertEqual(self.result(**case, assertions=evidence)["status"], "passed")
+        for measurements in ([None], [None, None], shown[:1], [shown[0], shown[0]], hidden,
+                             [shown[0], {**shown[1], "measured_hotspot": [800, 500]}],
+                             [shown[0], {**shown[1], "measured_hotspot": [float("nan"), 463]}]):
+            with self.subTest(measurements=measurements):
+                invalid = {**evidence, "live": {**live, "shown-zoom-on": measurements}}
+                result = self.result(**case, assertions=invalid)
+                self.assertEqual(result["status"], "failed")
+                self.assertIn("shown-zoom-on", result["reason"])
         live.pop("hidden-again")
         self.assertIn("hidden-again", self.result(**case, assertions=evidence).get("reason", ""))
 
