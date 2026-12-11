@@ -12,6 +12,16 @@ MARKER = "pr119wayland"
 EVENT_TIMEOUT = 8
 
 
+class WaylandSession(Session):
+    def wait_for(self, description, predicate):
+        try:
+            message = super().wait_for(description, predicate)
+        except (ConnectionError, TimeoutError, OSError) as error:
+            raise RuntimeError(f"Unable to receive {description}: {type(error).__name__}") from None
+        print(f"Received {description}", flush=True)
+        return message
+
+
 def move(session, x, y, mask=MOUSE_MOVE):
     session.send(proto.Message(mouse_event=proto.MouseEvent(mask=mask, x=x, y=y)))
 
@@ -51,7 +61,7 @@ def main():
     guest = Path(sys.argv[1])
     os.environ["RD_E2E_PASSWORD"] = (guest / "password").read_text().strip()
     with socket.create_connection((HOST, PORT), timeout=15) as sock:
-        session = Session(sock)
+        session = WaylandSession(sock)
         display = session.login()
         print("PASS: the loopback controller authenticated to the guest", flush=True)
         verify_input(session, display, guest)
