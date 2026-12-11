@@ -87,6 +87,17 @@ jobs:
             libunwind-dev libva-dev libvdpau-dev libxcb-randr0-dev libxcb-shape0-dev \
             libxcb-xfixes0-dev libxdo-dev libxfixes-dev nasm xauth xvfb
 
+      - name: Install NASM 2 for the macOS vcpkg build
+        if: runner.os == 'macOS'
+        run: |
+          cd "$RUNNER_TEMP"
+          curl --fail --silent --show-error --location --retry 2 \
+            https://www.nasm.us/pub/nasm/releasebuilds/2.16.03/macosx/nasm-2.16.03-macosx.zip \
+            -o nasm-2.16.03-macosx.zip
+          printf '%s  %s\n' '0d29bcd8a5fc617333f4549c7c1f93d1866a4a0915c40359e0a8585bb1a5aa75' nasm-2.16.03-macosx.zip | shasum -a 256 -c -
+          unzip -q nasm-2.16.03-macosx.zip
+          printf '%s\n' "$RUNNER_TEMP/nasm-2.16.03" >> "$GITHUB_PATH"
+
       - name: Set up Windows LLVM
         if: runner.os == 'Windows'
         uses: KyleMayes/install-llvm-action@ebc0426251bc40c7cd31162802432c68818ab8f0 # v2.0.9
