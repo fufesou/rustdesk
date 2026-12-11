@@ -56,6 +56,27 @@ class Keyboard:
 
         return wait_for(f"Native keyboard {kind} {label!r} did not appear", probe)
 
+    def reopen(self):
+        self.tap(self.locate("Button", "Hide keyboard"))
+
+        def closed_toolbar():
+            root = ET.fromstring(self.request("/source"))
+            if any(node.get("visible") == "true" for node in root.iter("XCUIElementTypeKeyboard")):
+                return None
+            app = next(root.iter("XCUIElementTypeApplication"))
+            bottom = float(app.get("y")) + float(app.get("height"))
+            for container in root.iter("XCUIElementTypeOther"):
+                if float(container.get("y")) + float(container.get("height")) != bottom:
+                    continue
+                buttons = container.findall("XCUIElementTypeButton[@visible='true']")
+                # The default RustDesk toolbar starts with Disconnect, Display settings and Keyboard.
+                if len(buttons) >= 3 and all(button.get("y") == container.get("y") for button in buttons):
+                    return sorted(buttons, key=lambda button: float(button.get("x")))[2].attrib
+            return None
+
+        self.tap(wait_for("The iPad keyboard did not close onto the RustDesk toolbar", closed_toolbar))
+        self.locate("Key", "delete")
+
     def tap(self, node):
         x = float(node["x"]) + float(node["width"]) / 2
         y = float(node["y"]) + float(node["height"]) / 2
@@ -120,14 +141,20 @@ def run(keyboard, history):
     check_text(history, "\n你")
     compose(keyboard, history, "hao", "好")
     check_text(history, "\n你好")
+    keyboard.reopen()
+    check_text(history, "\n你好")
+    keyboard.tap(keyboard.locate("Key", "delete"))
+    check_text(history, "\n你")
+    compose(keyboard, history, "hao", "好")
+    check_text(history, "\n你好")
     keyboard.tap(keyboard.locate("Button", "Return"))
     check_text(history, "\n你好\n")
     # A receiver can insert the two selected characters together or one at a time.
-    expected = ["\n", "\n你好", "\n你", "\n你好", "\n你好\n"]
+    expected = ["\n", "\n你好", "\n你", "\n你好", "\n你", "\n你好", "\n你好\n"]
     observed = history()
     if observed not in (expected, expected[:1] + ["\n你"] + expected[1:]):
         raise AssertionError(f"Unexpected receiver edit during Pinyin input: {observed!r}")
-    print("PASS: native Pinyin held nihao, committed 你好 once, deleted 好, and continued with hao → 好")
+    print("PASS: native Pinyin kept preedit local, deleted one character before and after reopening, and resumed typing")
 
 
 if __name__ == "__main__":
