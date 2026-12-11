@@ -118,7 +118,11 @@ def peer_input(directory, version):
         raise ValueError(f"Package identity for {version} does not match the pinned input")
     if sha256(deb) != manifest["sha256"]:
         raise ValueError(f"Package digest mismatch for {version}")
-    for name, digest in manifest["bridge"].items():
+    bridge = manifest.get("bridge")
+    expected = set() if version == "1.4.9" else set(BRIDGE_FILES)
+    if not isinstance(bridge, dict) or bridge.keys() != expected:
+        raise ValueError(f"Bridge manifest for {version} does not list the expected files")
+    for name, digest in bridge.items():
         if sha256(folder / "bridge" / name) != digest:
             raise ValueError(f"Bridge digest mismatch for {version}: {name}")
     return deb, manifest

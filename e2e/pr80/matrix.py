@@ -90,7 +90,8 @@ def result_error(result, case, *, test_commit, packages):
         return "Invalid result status"
     if result.get("test_commit") != test_commit:
         return "Result was produced by a different test commit"
-    mismatched = [field for field, value in case.items() if result.get(field) != value]
+    mismatched = [field for field, value in case.items()
+                  if type(result.get(field)) is not type(value) or result[field] != value]
     if mismatched:
         return f"Result inputs differ from the matrix: {', '.join(mismatched)}"
     if result["status"] == "passed":

@@ -6,7 +6,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from inputs import SOURCES
+from inputs import BRIDGE_FILES, SOURCES, peer_input, sha256
 from matrix import acceptance, first_phase
 
 
@@ -32,6 +32,7 @@ class AcceptanceTest(unittest.TestCase):
         for changes, reason in (
             ({"test_commit": "stale-commit"}, "different test commit"),
             ({"controller_dpi": 200}, "controller_dpi"),
+            ({"zoom": 0}, "zoom"),
             ({"packages": {}}, "package manifests"),
             ({"packages": {"pr": {"source": "stale-source", "sha256": "verified-digest"}}}, "package manifests"),
             ({"packages": {"pr": {"source": SOURCES["pr"], "sha256": "wrong-digest"}}}, "package manifests"),
@@ -40,6 +41,30 @@ class AcceptanceTest(unittest.TestCase):
                 result = self.result(**changes)
                 self.assertEqual(result["status"], "failed")
                 self.assertIn(reason, result["reason"])
+
+
+class PackageManifestTest(unittest.TestCase):
+    def test_bridge_manifest_must_cover_every_bridge_file(self):
+        with TemporaryDirectory() as directory:
+            packages = Path(directory)
+            peer = packages / "peer-pr"
+            (peer / "bridge").mkdir(parents=True)
+            deb = peer / "rustdesk.deb"
+            deb.write_bytes(b"application")
+            bridge = {}
+            for name in BRIDGE_FILES:
+                path = peer / "bridge" / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(name)
+                bridge[name] = sha256(path)
+            manifest = {"source": SOURCES["pr"], "deb": deb.name, "sha256": sha256(deb), "bridge": bridge}
+            manifest_file = peer / "manifest.json"
+            manifest_file.write_text(json.dumps(manifest))
+            self.assertEqual(peer_input(packages, "pr"), (deb, manifest))
+            bridge.pop(BRIDGE_FILES[0])
+            manifest_file.write_text(json.dumps(manifest))
+            with self.assertRaisesRegex(ValueError, "Bridge manifest"):
+                peer_input(packages, "pr")
 
 
 if __name__ == "__main__":
