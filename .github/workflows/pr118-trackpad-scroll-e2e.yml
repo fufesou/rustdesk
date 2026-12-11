@@ -10,7 +10,7 @@ permissions:
 
 concurrency:
   group: pr118-trackpad-scroll-e2e
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 defaults:
   run:

@@ -11,6 +11,7 @@ import time
 
 WHEEL_NAME = "RustDesk High Resolution Scroll "
 BUS_VIRTUAL = 0x06
+UNITS_PER_DETENT = 120
 READY_SECONDS = 45
 POLL_SECONDS = 0.1
 AXES = ("REL_WHEEL", "REL_HWHEEL", "REL_WHEEL_HI_RES", "REL_HWHEEL_HI_RES")
@@ -78,6 +79,24 @@ def verify(directory):
         if not samples or min(samples) >= 0 or max(samples) <= 0:
             raise RuntimeError(f"Expected both wheel directions on {axis}; got {samples}")
         print(f"{axis}: {len(samples)} events, range {min(samples)} to {max(samples)}")
+    for detent_axis, precise_axis in zip(AXES[:2], AXES[2:]):
+        expected = detents(values[precise_axis])
+        if values[detent_axis] != expected:
+            raise RuntimeError(f"Unexpected {detent_axis} companion detents: expected {expected}, got {values[detent_axis]}")
+    print(f"Both axes emit a companion detent per {UNITS_PER_DETENT} accumulated units")
+
+
+def detents(samples):
+    remainder = 0
+    steps = []
+    for delta in samples:
+        remainder += delta
+        amount = abs(remainder) // UNITS_PER_DETENT
+        if amount:
+            signed = amount if remainder > 0 else -amount
+            steps.append(signed)
+            remainder -= signed * UNITS_PER_DETENT
+    return steps
 
 
 if __name__ == "__main__":

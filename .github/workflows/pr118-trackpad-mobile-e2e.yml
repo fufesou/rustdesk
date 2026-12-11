@@ -3,7 +3,12 @@ name: PR 118 mobile trackpad native send
 on:
   push:
     branches: [e2e/pr118-trackpad-scroll]
-    paths: [e2e/pr118/**, .github/workflows/pr118-trackpad-mobile-e2e.yml]
+    paths:
+      - e2e/pr118/builds.json
+      - e2e/pr118/inputs.py
+      - e2e/pr118/mobile_*
+      - e2e/pr118/run_mobile.sh
+      - .github/workflows/pr118-trackpad-mobile-e2e.yml
 
 permissions:
   actions: read
@@ -15,7 +20,7 @@ defaults:
 
 concurrency:
   group: pr118-mobile-trackpad-e2e
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 env:
   FLUTTER_SUPPRESS_ANALYTICS: 'true'
