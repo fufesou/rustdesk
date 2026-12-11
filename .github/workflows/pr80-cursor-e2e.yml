@@ -86,7 +86,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [cold-100-100, cold-100-200, cold-200-100, cold-200-200, compat, overlay, drag, replay, zoom, dual, permission, thin-alpha, xsettings]
+        suite: [cold-100-100, cold-100-200, cold-200-100, cold-200-200, compat, overlay, drag, replay, zoom, dual, permission, permission-hidpi, thin-alpha, xsettings]
     env:
       PR80_SUITE: ${{ matrix.suite }}
     steps:
@@ -110,7 +110,7 @@ jobs:
           sudo apt-get install -y -qq xvfb xdotool wmctrl openbox xsettingsd dbus-x11 x11-utils x11-xserver-utils \
             libxcursor1 libxfixes3 libayatana-appindicator3-1 libegl1 libgl1-mesa-dri ffmpeg \
             protobuf-compiler python3-protobuf python3-pil python3-zstandard
-          if [[ "$PR80_SUITE" == zoom || "$PR80_SUITE" == overlay || "$PR80_SUITE" == permission || "$PR80_SUITE" == thin-alpha ]]; then
+          if [[ "$PR80_SUITE" == zoom || "$PR80_SUITE" == overlay || "$PR80_SUITE" == permission* || "$PR80_SUITE" == thin-alpha ]]; then
             sudo apt-get install -y -qq tesseract-ocr tesseract-ocr-eng
           fi
           shopt -s nullglob
