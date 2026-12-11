@@ -26,7 +26,7 @@ EOF
 
 install_wayland() {
     sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq \
-        gdm3 gnome-session gnome-shell xdg-desktop-portal-gnome pipewire wireplumber
+        gdm3 gnome-session gnome-shell xdg-desktop-portal-gnome pipewire wireplumber x11-utils
     sudo tee /etc/gdm3/custom.conf >/dev/null <<'EOF'
 [daemon]
 WaylandEnable=true
@@ -61,6 +61,13 @@ select_display() {
     for socket in "${sockets[@]}"; do
         if [[ -S "$socket" ]]; then
             export WAYLAND_DISPLAY="${socket##*/}" GDK_BACKEND=wayland
+            # Starting Xwayland during login changes the display seen by the service.
+            local desktop_env x_display x_auth
+            desktop_env=$(systemctl --user show-environment)
+            x_display=$(sed -n 's/^DISPLAY=//p' <<< "$desktop_env")
+            x_auth=$(sed -n 's/^XAUTHORITY=//p' <<< "$desktop_env")
+            [[ -n "$x_display" && -f "$x_auth" ]] || return 1
+            DISPLAY="$x_display" XAUTHORITY="$x_auth" xdpyinfo >/dev/null || return 1
             return
         fi
     done

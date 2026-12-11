@@ -38,7 +38,12 @@ EOF
 }
 
 start_guest() {
-    qemu-system-x86_64 -enable-kvm -cpu host -smp 4 -m 4096 -display none -vga virtio \
+    local -a video=(-vga virtio)
+    if [[ "${PR118_CHECKS:-}" == scrollbar ]]; then
+        # The headless Flutter engine has a 2400 × 1800 physical viewport.
+        video=(-device virtio-vga,xres=3840,yres=2160)
+    fi
+    qemu-system-x86_64 -enable-kvm -cpu host -smp 4 -m 4096 -display none "${video[@]}" \
         -drive "if=virtio,format=qcow2,file=$state/guest.qcow2" \
         -drive "if=virtio,format=raw,file=$state/seed.img,readonly=on" \
         -nic "user,model=virtio-net-pci,hostfwd=tcp:127.0.0.1:$ssh_port-:22,hostfwd=tcp:127.0.0.1:$forward_port-:$direct_port" \
@@ -57,6 +62,7 @@ diagnose_service() {
 set -euo pipefail
 systemctl show rustdesk -p ActiveState -p MainPID -p NRestarts
 journalctl --no-pager -u rustdesk -n 60
+journalctl --no-pager -n 35 _COMM=xdg-desktop-por
 shopt -s nullglob
 for path in /{root,home/e2e}/.local/share/logs/{RustDesk,rustdesk}/{server,service}/*.log; do
     echo "$path"
