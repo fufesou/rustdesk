@@ -39,6 +39,7 @@ ASSERTION_FIELDS = {
     "replay": {"initial": dict, "switched": dict, "replayed": dict, "sent": list,
                "native_registrations_before": int, "native_registrations_after": int},
     "dual": {"cursor": dict, "wire": dict, "input": list},
+    "permission": dict.fromkeys(("enabled", "disabled", "restored"), dict),
 }
 
 
@@ -71,6 +72,7 @@ def first_phase():
                    host_dpi=DUAL_DPI, zoom=True, cursor=shape)
     for suite in ("overlay", "drag", "replay"):
         yield Case(f"x11-{suite}", suite)
+    yield Case("x11-keyboard-permission", "permission")
 
 
 def package_versions(controller, host):
@@ -107,7 +109,6 @@ EXTENSIONS = {
     "macos-retina-legacy-and-sciter": ([8, 9], "Requires a Retina host, 1.4.9 macOS, x86 Sciter and a test relay"),
     "thin-alpha-and-predefined": ([10, 11], "Requires GUI fixtures for thin, translucent and predefined cursors"),
     "win32-xor-cursor-session": ([12], "Requires a remote session with a Win32 monochrome cursor and click verification"),
-    "keyboard-permission": ([15], "Requires an in-session keyboard and mouse permission toggle"),
     "web-cache-and-click": ([16], "Requires matching Web builds and browser endpoints"),
     "windows-7-8": ([], "Requires an isolated Windows 7/8 VM and a compatible PR package"),
     "mobile-cursor-session": ([], "Requires a matching Android APK and emulator session"),
@@ -165,6 +166,10 @@ def assertion_error(suite, assertions):
         invalid = invalid_overlay_stages(assertions)
         if invalid:
             return f"Missing or invalid overlay measurements: {', '.join(invalid)}"
+    if suite == "permission":
+        denied = assertions["disabled"].get("receiver_input_events")
+        if type(denied) is not int or denied != 0:
+            return "Missing evidence that the receiver rejected the click while permission was disabled"
     return None
 
 
@@ -242,6 +247,9 @@ def write_report(evidence, output, package_directory):
         except (OSError, ValueError, KeyError) as error:
             package_errors.append(f"Cannot verify the {version} package ({type(error).__name__}): {error}")
     report, errors = acceptance(evidence, test_commit=test_commit, packages=packages)
+    for row in report:
+        if row["suite"] == "permission":
+            row["pr_items"] = [15]
     errors.extend(package_errors)
     counts = {status: sum(item["status"] == status for item in report)
               for status in ("passed", "failed", "blocked", "missing")}

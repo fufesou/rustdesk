@@ -105,6 +105,17 @@ class AcceptanceTest(unittest.TestCase):
                 self.assertEqual(result["status"], "failed")
                 self.assertIn(reason, result["reason"])
 
+    def test_permission_requires_evidence_that_the_disabled_click_was_rejected(self):
+        case = next(asdict(case) for case in first_phase() if case.suite == "permission")
+        evidence = {"enabled": self.cursor, "disabled": {"receiver_input_events": 0}, "restored": self.cursor}
+        self.assertEqual(self.result(**case, assertions=evidence)["status"], "passed")
+        for events in (None, 1, False):
+            with self.subTest(events=events):
+                evidence["disabled"] = {"receiver_input_events": events}
+                result = self.result(**case, assertions=evidence)
+                self.assertEqual(result["status"], "failed")
+                self.assertIn("rejected the click", result["reason"])
+
 
 class ExtendedCoverageTest(unittest.TestCase):
     def test_win32_native_evidence_does_not_complete_the_remote_session(self):
