@@ -63,7 +63,12 @@ if ! verify_devices 2>&1 | tee "$out/input.txt"; then
 fi
 
 printf 'Phase: delivering authenticated remote input\n'
-if ! timeout 55s python3 "$scripts/wayland_controller.py" "$guest_share" 2>&1 | tee "$out/remote-input.txt"; then
+if ! guest 'export XDG_RUNTIME_DIR="/run/user/$(id -u)"
+    systemctl --user start pipewire.service wireplumber.service &&
+        systemctl --user is-active pipewire.service wireplumber.service'; then
+    printf 'FAIL: the Wayland desktop media services did not start\n' | tee "$out/remote-input.txt"
+    status=1
+elif ! timeout 55s python3 "$scripts/wayland_controller.py" "$guest_share" 2>&1 | tee "$out/remote-input.txt"; then
     printf 'FAIL: authenticated remote input was not delivered\n'
     status=1
 fi
