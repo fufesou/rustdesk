@@ -9,6 +9,8 @@ on:
       - e2e/pr118/mobile_*
       - e2e/pr118/boot_guest.sh
       - e2e/pr118/guest_desktop.sh
+      - e2e/pr118/headless_gnome.sh
+      - e2e/pr118/portal_probe.py
       - e2e/pr118/portable.py
       - e2e/pr118/run_mobile.sh
       - e2e/pr118/wheel_probe.py
@@ -28,20 +30,25 @@ env:
 
 jobs:
   android:
-    name: Android API ${{ matrix.api }} native scroll packets
+    name: Android API ${{ matrix.api }} → ${{ matrix.backend }}
     if: github.repository == 'fufesou/rustdesk'
     concurrency:
-      group: pr118-trackpad-android-${{ matrix.api }}
+      group: pr118-trackpad-android-${{ matrix.api }}-${{ matrix.backend }}
       cancel-in-progress: false
-    runs-on: ubuntu-24.04
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 125
     strategy:
       fail-fast: false
       matrix:
-        api: [29, 34]
+        include:
+          - { api: 29, backend: installed, runner: ubuntu-24.04 }
+          - { api: 34, backend: installed, runner: ubuntu-24.04 }
+          - { api: 29, backend: gnome-portal, runner: ubuntu-26.04 }
+          - { api: 34, backend: gnome-portal, runner: ubuntu-26.04 }
     env:
       PR118_PLATFORM: Android
       PR118_API: ${{ matrix.api }}
+      PR118_MOBILE_BACKEND: ${{ matrix.backend }}
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
         with:
@@ -104,12 +111,15 @@ jobs:
           cp "$RUNNER_TEMP/pr118-android-lib/liblibrustdesk.so" "$jni/librustdesk.so"
           cp "$NDK/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/x86_64-linux-android/libc++_shared.so" "$jni/"
           flutter build apk --release --target-platform android-x64 --split-per-abi \
-            --target lib/pr118_mobile.dart --dart-define-from-file="$RUNNER_TEMP/pr118-mobile/config.json"
+            --target lib/pr118_mobile.dart --dart-define-from-file="$RUNNER_TEMP/pr118-mobile/config.json" \
+            --dart-define="PR118_MOBILE_BACKEND=$PR118_MOBILE_BACKEND"
           cp build/app/outputs/flutter-apk/app-x86_64-release.apk "$RUNNER_TEMP/pr118-mobile/rustdesk.apk"
       - name: Enable emulator acceleration
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq cloud-image-utils qemu-system-x86 qemu-utils
+          if [[ "$PR118_MOBILE_BACKEND" == installed ]]; then
+            sudo apt-get install -y -qq cloud-image-utils qemu-system-x86 qemu-utils
+          fi
           sudo chmod a+rw /dev/kvm
           test -c /dev/kvm && test -w /dev/kvm
       - uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
@@ -125,7 +135,7 @@ jobs:
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         if: always()
         with:
-          name: android-api${{ matrix.api }}-native-scroll
+          name: android-api${{ matrix.api }}-${{ matrix.backend }}
           path: ${{ runner.temp }}/pr118-evidence
           if-no-files-found: error
           retention-days: 7

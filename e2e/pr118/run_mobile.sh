@@ -33,12 +33,76 @@ android() {
     adb install "$state/rustdesk.apk"
     adb shell getprop ro.build.version.sdk > "$PR118_EVIDENCE/android-api.txt"
     test "$(cat "$PR118_EVIDENCE/android-api.txt")" = "$PR118_API"
-    prepare_android_guest
+    case "$PR118_MOBILE_BACKEND" in
+        installed) prepare_android_guest ;;
+        gnome-portal) prepare_android_portal ;;
+        *) echo "Unsupported Android target: $PR118_MOBILE_BACKEND" >&2; return 1 ;;
+    esac
     start_observer
     adb shell am start -W -n com.carriez.flutter_hbb/.MainActivity
     wait "$observer"
-    python3 "$scripts/wheel_probe.py" verify-mobile "$state/guest/share" \
-        | tee "$PR118_EVIDENCE/android-linux-wheel.txt"
+    if [[ "$PR118_MOBILE_BACKEND" == gnome-portal ]]; then
+        verify_android_portal | tee "$PR118_EVIDENCE/android-portal-events.txt"
+    else
+        python3 "$scripts/wheel_probe.py" verify-mobile "$state/guest/share" \
+            | tee "$PR118_EVIDENCE/android-linux-wheel.txt"
+    fi
+}
+
+prepare_android_portal() {
+    local packages=("$RUNNER_TEMP"/pr118-mobile-host/*.deb)
+    [[ ${#packages[@]} == 1 && -f "${packages[0]}" ]]
+    portal_dir=$(mktemp -d /tmp/pr118-android-portal.XXXXXX)
+    chmod 755 "$portal_dir"
+    dpkg-deb -x "${packages[0]}" "$portal_dir/package"
+    sudo apt-get -y -qq satisfy "$(dpkg-deb -f "${packages[0]}" Depends)"
+    sudo apt-get install -y -qq dbus-x11 gir1.2-gtk-3.0 python3-gi libayatana-appindicator3-1 \
+        libegl1 libgl1-mesa-dri gnome-shell xdg-desktop-portal-gnome pipewire wireplumber at-spi2-core gir1.2-atspi-2.0
+    local host="$portal_dir/host"
+    sudo useradd --system --no-create-home --home-dir "$host" pr118host
+    trap finish_android_guest EXIT
+    sudo install -d -m 755 -o pr118host "$host"
+    sudo install -d -m 700 -o pr118host "$host/runtime"
+    install -m 644 "$scripts/headless_gnome.sh" "$scripts/portable.py" "$scripts/portal_probe.py" "$portal_dir/"
+    jq -ej .PR118_PASSWORD "$state/config.json" | sudo -u pr118host bash -c 'umask 077; cat > "$1"' _ "$host/password"
+    local lib="$portal_dir/package/usr/share/rustdesk/lib"
+    sudo -u pr118host env -i PATH=/usr/bin:/bin HOME="$host" \
+        XDG_CONFIG_HOME="$host/config" XDG_RUNTIME_DIR="$host/runtime" LD_LIBRARY_PATH="$lib" \
+        dbus-run-session -- bash "$portal_dir/headless_gnome.sh" "$portal_dir/package" "$host" \
+        > "$portal_dir/host.log" 2>&1 &
+    local portal_pid=$!
+    for attempt in {1..35}; do
+        if [[ -s "$host/position" ]]; then return; fi
+        kill -0 "$portal_pid"
+        sleep 1
+    done
+    echo 'The Android native GNOME target did not start' >&2
+    return 1
+}
+
+verify_android_portal() {
+    python3 - "$portal_dir/host/portal-axis.jsonl" <<'PY'
+import json
+from pathlib import Path
+import sys
+import time
+
+log = Path(sys.argv[1])
+finish = {"x": 0, "y": 0, "finish": True}
+expected = [{"x": -2, "y": 3, "finish": False}, finish,
+            {"x": 2, "y": -3, "finish": False}, finish]
+deadline = time.monotonic() + 50
+while time.monotonic() < deadline:
+    events = [json.loads(line) for line in log.read_text().splitlines()]
+    if len(events) >= len(expected):
+        if events != expected:
+            raise AssertionError(f"Unexpected Android portal events: {events}")
+        print(f"Native GNOME portal received {events}")
+        break
+    time.sleep(0.1)
+else:
+    raise TimeoutError(f"Missing Android portal events: {events}")
+PY
 }
 
 prepare_android_guest() {
@@ -61,7 +125,10 @@ finish_android_guest() {
     if [[ -f "$state/guest/qemu.pid" ]]; then
         kill "$(cat "$state/guest/qemu.pid")"
     fi
-    for log in "$state/guest.log" "$state/guest/share/guest-wheel.log"; do
+    if [[ -n "${portal_dir:-}" ]]; then
+        sudo pkill -u pr118host || true
+    fi
+    for log in "$state/guest.log" "$state/guest/share/guest-wheel.log" "${portal_dir:-/dev/null}/host.log"; do
         if [[ -f "$log" ]]; then
             sed -E 's/\b[[:digit:]]{6,}\b/<number>/g; s/\b[[:xdigit:]]{32,}\b/<redacted>/g' "$log" \
                 > "$PR118_EVIDENCE/android-$(basename "$log")"

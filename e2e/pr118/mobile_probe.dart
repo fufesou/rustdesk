@@ -9,20 +9,24 @@ import 'package:flutter_hbb/models/platform_model.dart';
 import 'package:uuid/uuid.dart';
 
 const address = String.fromEnvironment('PR118_ADDRESS');
-const guestAddress = '10.0.2.2:21119';
+const backend = String.fromEnvironment('PR118_MOBILE_BACKEND');
+const portal = backend == 'gnome-portal';
+const guestAddress = portal ? '10.0.2.2:21118' : '10.0.2.2:21119';
 const password = String.fromEnvironment('PR118_PASSWORD');
 const loginTimeout = Duration(seconds: 15);
 const wheelTimeout = Duration(seconds: 20);
-const highResolution = 'supports_high_resolution_scroll';
+const guestCapability =
+    portal ? 'supports_smooth_scroll' : 'supports_high_resolution_scroll';
 const motion = (2, -3);
 const guestMotion = (241, -361);
+const portalMotion = (240, -360);
 const scrollTypes = ['trackpad_high_resolution', 'trackpad_smooth'];
 
 bool advertisesWheel(Map<String, dynamic> event) {
   final encoded = event['platform_additions'] as String?;
   if (encoded == null || encoded.isEmpty) return false;
   final additions = jsonDecode(encoded) as Map<String, dynamic>;
-  return additions[highResolution] == true;
+  return additions[guestCapability] == true;
 }
 
 Future<UuidValue> openSession(String endpoint, {required bool guest}) async {
@@ -76,12 +80,17 @@ Future<UuidValue> openSession(String endpoint, {required bool guest}) async {
 
 Future<void> sendScroll(UuidValue session, String reverse, bool guest) async {
   await bind.sessionSetReverseMouseWheel(sessionId: session, value: reverse);
-  final (x, y) = guest ? guestMotion : motion;
-  final types = guest ? [scrollTypes.first] : scrollTypes;
+  final (x, y) = guest ? (portal ? portalMotion : guestMotion) : motion;
+  final types =
+      guest ? [portal ? scrollTypes.last : scrollTypes.first] : scrollTypes;
   for (final type in types) {
     await bind.sessionSendMouse(
         sessionId: session,
         msg: jsonEncode({'type': type, 'x': '$x', 'y': '$y'}));
+  }
+  if (guest && portal) {
+    await bind.sessionSendMouse(
+        sessionId: session, msg: '{"type":"trackpad_smooth","x":"0","y":"0"}');
   }
 }
 
