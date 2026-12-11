@@ -23,6 +23,9 @@ CURSOR_COLORS = {"custom32": ((246, 22, 69), (112, 242, 53)),
                  "custom64": ((35, 233, 170), (232, 39, 244))}
 HOTSPOTS = {"custom32": (7, 19), "custom64": (36, 12)}
 CURSOR_SIZES = {"custom32": 32, "custom64": 64}
+THIN_ALPHA_CURSOR = "thin-alpha"
+THIN_ALPHA_WIDTH = 64
+THIN_ALPHA_COLORS = ((24, 60, 16, 128), (96, 24, 48, 192))
 POLL_SECONDS = 0.025
 SURFACE_FILE = "surface"
 MOTION, BUTTON_PRESS, BUTTON_RELEASE, EXPOSE = 6, 4, 5, 12
@@ -65,6 +68,11 @@ NEXT = bind(X11, "XNextEvent", INT, PTR, c.POINTER(Event))
 
 
 def make_cursor(name, density):
+    if name == THIN_ALPHA_CURSOR:
+        width = THIN_ALPHA_WIDTH * density
+        image = Image.new("RGBA", (width, density), THIN_ALPHA_COLORS[0])
+        image.paste(THIN_ALPHA_COLORS[1], (width // 2, 0, width, density))
+        return Cursor(image, (width - 1, 0), (0, 0))
     side = CURSOR_SIZES[name] * density
     colors = CURSOR_COLORS[name]
     image = Image.new("RGBA", (side, side))

@@ -14,6 +14,7 @@ from matrix import OVERLAY_STATES, OVERLAY_TARGETS, OVERLAY_TOLERANCE
 from overlay_scroll import OVERLAY_FULL, scrolling_overlay
 from permission import keyboard_permission
 from protocol import REPLAY_DENSITY, REPLAY_IDS, observe, replay_peer
+from thin_cursor import thin_alpha_cursor
 from variants import dual_image
 from x11 import color_bounds, cursor_image, frame
 from zoom import live_overlay, zoom_resize
@@ -51,6 +52,8 @@ class GuiRun:
                 return self.replay() if self.case.suite == "replay" else dual_image(self)
             if self.case.suite == "permission":
                 return keyboard_permission(self)
+            if self.case.suite == "thin-alpha":
+                return thin_alpha_cursor(self)
             self.host = self.desktop("host", self.case.host_dpi, "receiver")
             self.start_host()
             if self.case.suite == "drag":
