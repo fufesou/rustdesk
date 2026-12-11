@@ -74,7 +74,8 @@ def focus_gboard_languages():
 def enable_korean():
     # The unused launcher can show an ANR dialog over Settings on a cold boot.
     shell("am", "force-stop", PIXEL_LAUNCHER)
-    shell("am", "start", "-W", "-n", GBOARD_SETTINGS)
+    # Open the settings root even when the previous run left its Languages page on the stack.
+    shell("am", "start", "-W", "--activity-clear-task", "-n", GBOARD_SETTINGS)
     wait_for("Gboard Settings did not show the Languages row", lambda: gboard_bounds("Languages"))
     # The list can move on startup. Activate the focused row by name.
     wait_for("Gboard did not focus its Languages row", focus_gboard_languages)
@@ -83,6 +84,8 @@ def enable_korean():
         "Gboard did not open the focused Languages row",
         lambda: gboard_bounds("Add keyboard"),
     )
+    if gboard_bounds("Korean, 2-Bulsik"):
+        return
     tap_center(add_keyboard)
     tap_gboard_label("Search for a language")
     wait_for("Gboard language search did not take focus", gboard_search_is_focused)
@@ -109,9 +112,8 @@ def find_german_layout():
     return None
 
 
-def prepare_keyboard():
-    enable_korean()
-    shell("am", "start", "-W", "-a", "android.settings.HARD_KEYBOARD_SETTINGS")
+def enable_german_hardware():
+    shell("am", "start", "-W", "--activity-clear-task", "-a", "android.settings.HARD_KEYBOARD_SETTINGS")
     tap_android_setting(HARDWARE_KEYBOARD)
     tap_android_setting("Multilingual typing")
     wait_for(
