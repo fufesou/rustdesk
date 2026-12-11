@@ -51,13 +51,21 @@ def check_browser(directory):
         "google-chrome", "--no-first-run", "--no-default-browser-check",
         "--disable-background-networking", "--force-device-scale-factor=1",
         f"--user-data-dir={directory / 'chrome'}", "--kiosk", (directory / "index.html").as_uri(),
-    ])
+    ], start_new_session=True)
     try:
         wait_for("Chromium did not open the cursor fixture", lambda: "PR 80 CSS cursor fixture" in window_names())
         return {name: check_cursor(name, case) for name, case in CASES.items()}
     finally:
         browser.terminate()
         browser.wait(timeout=BROWSER_STOP_SECONDS)
+        wait_for("Chromium workers are still using the test profile",
+                 lambda: not browser_workers_active(browser.pid), timeout=BROWSER_STOP_SECONDS)
+
+
+def browser_workers_active(process_group):
+    table = run("ps", "-e", "-o", "pgid=,stat=", capture_output=True, text=True).stdout
+    return any(group == str(process_group) and not state.startswith("Z")
+               for group, state in (line.split() for line in table.splitlines()))
 
 
 def check_cursor(name, case):
