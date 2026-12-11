@@ -8,7 +8,6 @@ GBOARD_PACKAGE = GBOARD.split("/")[0]
 GBOARD_SETTINGS = f"{GBOARD_PACKAGE}/com.google.android.apps.inputmethod.latin.preference.SettingsActivity"
 ANDROID_SETTINGS = "com.android.settings"
 EDITABLE_LABEL_CLASSES = {"android.widget.EditText", "android.widget.AutoCompleteTextView"}
-PIXEL_LAUNCHER = "com.google.android.apps.nexuslauncher"
 HARDWARE_KEYBOARD = "AT Translated Set 2 keyboard"
 LAYOUT_SCROLL_START = HEIGHT * 13 // 16
 LAYOUT_SCROLL_END = HEIGHT // 4
@@ -72,8 +71,6 @@ def focus_gboard_languages():
 
 
 def enable_korean():
-    # The unused launcher can show an ANR dialog over Settings on a cold boot.
-    shell("am", "force-stop", PIXEL_LAUNCHER)
     # Open the settings root even when the previous run left its Languages page on the stack.
     shell("am", "start", "-W", "--activity-clear-task", "-n", GBOARD_SETTINGS)
     wait_for("Gboard Settings did not show the Languages row", lambda: gboard_bounds("Languages"))
@@ -113,7 +110,6 @@ def find_german_layout():
 
 
 def enable_german_hardware():
-    shell("am", "force-stop", PIXEL_LAUNCHER)
     shell("am", "start", "-W", "--activity-clear-task", "-a", "android.settings.HARD_KEYBOARD_SETTINGS")
     tap_android_setting(HARDWARE_KEYBOARD)
     tap_android_setting("Multilingual typing")

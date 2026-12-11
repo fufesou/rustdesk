@@ -127,6 +127,7 @@ def configure_phone(setup_keyboard):
     shell("input", "keyevent", "KEYCODE_WAKEUP")
     shell("wm", "dismiss-keyguard")
     if setup_keyboard is not None:
+        shell("am", "force-stop", "com.google.android.apps.nexuslauncher")  # Its cold-boot ANR can cover the test UI.
         setup_keyboard()
     shell("am", "start", "-W", "-a", "android.intent.action.MAIN", "-n", f"{APP}/.MainActivity")
 
