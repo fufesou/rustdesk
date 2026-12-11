@@ -146,7 +146,7 @@ class Desktop:
             (self.directory / folder).mkdir(mode=0o700)
         reader, writer = os.pipe()
         try:
-            xvfb = start(self.resources, ["Xvfb", "-displayfd", str(writer), "-ac", "-nolisten", "tcp",
+            xvfb = start(self.resources, ["Xvfb", "-displayfd", str(writer), "-ac", "-noreset", "-nolisten", "tcp",
                                          "-screen", "0", f"{self.size[0]}x{self.size[1]}x24"],
                          self.directory / "xvfb.log", pass_fds=(writer,))
         finally:
@@ -164,12 +164,15 @@ class Desktop:
         self.tool(["xsettingsd", "-c", settings], "xsettings.log")
         self.tool(["openbox", "--sm-disable"], "openbox.log")
         try:
-            wait_for("XSETTINGS did not apply the requested DPI", self.has_dpi, SETUP_TIMEOUT)
+            wait_for("XSETTINGS did not apply the requested DPI",
+                     lambda: window_scaling(self.display) == self.density, SETUP_TIMEOUT)
+            wait_for("Openbox did not register the window manager", self.has_window_manager, SETUP_TIMEOUT)
         except AssertionError as error:
             raise Blocked(str(error)) from error
 
-    def has_dpi(self):
-        return window_scaling(self.display) == self.density
+    def has_window_manager(self):
+        prop = run("xprop", "-root", "_NET_SUPPORTING_WM_CHECK", env=self.env, capture_output=True, text=True)
+        return "window id # 0x" in prop.stdout
 
     def tool(self, args, log):
         return start(self.resources, args, self.directory / log, env=self.env)
@@ -264,8 +267,8 @@ class Desktop:
         return re.findall(r"0x[0-9a-f]+", root.stdout)
 
     def remote_windows(self):
-        windows = run("wmctrl", "-l", env=self.env, capture_output=True, text=True)
-        return [hex(int(line.split(maxsplit=1)[0], 16)) for line in windows.stdout.splitlines()
+        listing = run("wmctrl", "-l", env=self.env, capture_output=True, text=True).stdout if self.windows() else ""
+        return [hex(int(line.split(maxsplit=1)[0], 16)) for line in listing.splitlines()
                 if line.endswith(REMOTE_WINDOW_TITLE)]
 
     def fit_window(self, window, size, origin=(BORDER, BORDER)):

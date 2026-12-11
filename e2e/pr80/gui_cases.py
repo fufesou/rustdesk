@@ -7,7 +7,7 @@ import time
 
 from assertions import (MIN_CURSOR_SIDE, Scene, assert_events, assert_native_shape, await_view_style, check_cursor,
                         click, connect, measured_dpr, registration_keys, resize_default, styled_scene)
-from desktop import Blocked, Desktop, POLL_SECONDS, listening, wait_for
+from desktop import Blocked, Desktop, POLL_SECONDS, listening, run, wait_for
 from fixture import CURSOR_COLORS, HOST_SIZE, MARKERS, make_cursor
 from protocol import REPLAY_DENSITY, REPLAY_IDS, observe, replay_peer
 from x11 import color_bounds, cursor_image
@@ -98,7 +98,7 @@ class GuiRun:
         if self.case.suite != "compat":
             return {"first": first}
         second = self.exercise_shape(window, "custom64", "changed")
-        self.viewer.xdo("windowactivate", "--sync", window, "key", "alt+F4")
+        run("wmctrl", "-ic", window, env=self.viewer.env)
         wait_for("Controller window did not close for the reconnect", lambda: window not in self.viewer.windows())
         self.host.shape("custom32")
         self.host.source_cursor("custom32")
