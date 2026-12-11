@@ -262,6 +262,11 @@ Future<void> checkNativeInertia(
 }
 
 Future<void> checkTarget(ScrollTarget target, String backend) async {
+  if (backend == 'installed-wayland') {
+    await target.checkInstalledWayland(
+        Directory(setting('GUEST_DIR')), setting('CHECKS') == 'kernel');
+    return;
+  }
   if (portalBackends.contains(backend) && setting('MODE') == 'legacy') {
     await checkPortalSteps(target, backend);
     if (legacyPortalBackends.contains(backend)) return;

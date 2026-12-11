@@ -88,6 +88,30 @@ class ScrollTarget {
     }
   }
 
+  Future<void> checkInstalledWayland(
+      Directory guest, bool highResolution) async {
+    if (highResolution) {
+      final wheel = File('${guest.path}/wheel.json');
+      final deadline = time.elapsed + capabilityWait;
+      while (!wheel.existsSync() && time.elapsed < deadline) {
+        await Future<void>.delayed(capabilityPoll);
+      }
+      expect(wheel.existsSync(), isTrue, reason: 'The evdev wheel is ready');
+    }
+    for (final (axis, unit) in [(0, Offset(1, 0)), (1, Offset(0, 1))]) {
+      for (final direction in [-1, 1]) {
+        final step = unit * direction.toDouble();
+        final pixels = await motion(axis, () {
+          listener.onPointerSignal!(PointerScrollEvent(scrollDelta: step));
+        });
+        // The ordinary wheel's GTK offset is zero in both GNOME 46 guests.
+        print('Installed Wayland ordinary wheel axis $axis, '
+            'direction $direction: GTK moved $pixels px');
+        if (highResolution) await gesture(step * detentGesturePoints);
+      }
+    }
+  }
+
   Future<void> checkPortal(Directory host,
       {bool Function()? cutTransport}) async {
     expect(File('${host.path}/portal-approved').existsSync(), isTrue);
