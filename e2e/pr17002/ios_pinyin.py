@@ -111,7 +111,7 @@ def receiver(directory):
             editor.wait(timeout=TIMEOUT)
 
 
-def compose(keyboard, history, spelling, candidate):
+def pending_candidate(keyboard, history, spelling, *, candidate):
     before = history()
     for letter in spelling:
         key = keyboard.locate("Key", letter)
@@ -121,7 +121,21 @@ def compose(keyboard, history, spelling, candidate):
     cell = keyboard.locate("Cell", candidate)
     if history() != before:
         raise AssertionError(f"Receiver changed before selecting {candidate!r}: {history()!r}")
-    keyboard.tap(cell)
+    return cell
+
+
+def compose(keyboard, history, spelling, candidate):
+    keyboard.tap(pending_candidate(keyboard, history, spelling, candidate=candidate))
+
+
+def cancel_pinyin(keyboard, history):
+    before = history()
+    spelling = "ni"
+    pending_candidate(keyboard, history, spelling, candidate="你")
+    for _ in spelling:
+        keyboard.tap(keyboard.locate("Key", "delete"))
+        if history() != before:
+            raise AssertionError(f"Deleting unconfirmed Pinyin changed the receiver: {history()!r}")
 
 
 def check_text(history, expected):
@@ -139,6 +153,7 @@ def run(keyboard, history):
     check_text(history, "\n你好")
     keyboard.tap(keyboard.locate("Key", "delete"))
     check_text(history, "\n你")
+    cancel_pinyin(keyboard, history)
     compose(keyboard, history, "hao", "好")
     check_text(history, "\n你好")
     keyboard.reopen()
@@ -154,7 +169,7 @@ def run(keyboard, history):
     observed = history()
     if observed not in (expected, expected[:1] + ["\n你"] + expected[1:]):
         raise AssertionError(f"Unexpected receiver edit during Pinyin input: {observed!r}")
-    print("PASS: native Pinyin kept preedit local, deleted one character before and after reopening, and resumed typing")
+    print("PASS: cancelling Pinyin preserved the remote text; candidate selection and Backspace after reopening worked")
 
 
 if __name__ == "__main__":
