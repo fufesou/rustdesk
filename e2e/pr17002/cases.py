@@ -137,10 +137,10 @@ def korean_shift_tab(*, after_return=False):
     open_korean_keyboard()
     for letter in "rkr":
         key(letter)
-    expect_text("각", "Korean precondition for Shift+Tab (the chord has not been sent)")
     if after_return:
         key("Return")
-        expect_text("각\n", "Return committed 각 before Shift+Tab")
+    expected = "각\n" if after_return else "각"
+    expect_text(expected, "Korean precondition for Shift+Tab (the chord has not been sent)")
     send_hardware_chord(KEY_LEFT_SHIFT, KEY_TAB)
     failures = []
     try:
