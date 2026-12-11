@@ -110,16 +110,24 @@ if ! verify_devices 2>&1 | tee "$out/input.txt"; then
     status=1
 fi
 
-printf 'Phase: delivering authenticated remote input\n'
-wait_for_desktop_server | tee "$out/session.txt"
-desktop_processes | tee "$out/processes-before-login.txt"
+printf 'Phase: preparing Wayland capture before waiting for the desktop listener\n'
 if ! guest 'export XDG_RUNTIME_DIR="/run/user/$(id -u)"
     gst-inspect-1.0 pipewiresrc >/dev/null &&
         systemctl --user start pipewire.service wireplumber.service &&
-        systemctl --user is-active pipewire.service wireplumber.service'; then
-    printf 'FAIL: the Wayland capture plugin or media services are unavailable\n' | tee "$out/remote-input.txt"
-    status=1
-elif ! timeout 55s python3 "$scripts/wayland_controller.py" "$guest_share" 2>&1 | tee "$out/remote-input.txt"; then
+        systemctl --user start xdg-desktop-portal-gnome.service xdg-desktop-portal.service &&
+        systemctl --user is-active --quiet pipewire.service &&
+        systemctl --user is-active --quiet wireplumber.service &&
+        busctl --user get-property org.freedesktop.portal.Desktop /org/freedesktop/portal/desktop \
+            org.freedesktop.portal.ScreenCast version'; then
+    printf 'FAIL: the Wayland capture plugin, media services, or screen-cast portal are unavailable\n' |
+        tee "$out/remote-input.txt"
+    exit 1
+fi
+
+printf 'Phase: delivering authenticated remote input\n'
+wait_for_desktop_server | tee "$out/session.txt"
+desktop_processes | tee "$out/processes-before-login.txt"
+if ! timeout 55s python3 "$scripts/wayland_controller.py" "$guest_share" 2>&1 | tee "$out/remote-input.txt"; then
     printf 'FAIL: authenticated remote input was not delivered\n'
     status=1
 fi

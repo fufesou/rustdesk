@@ -17,6 +17,8 @@ class WaylandSession(Session):
         message = super().receive(deadline)
         if message.misc.HasField("close_reason"):
             raise RuntimeError("The host sent an explicit close before login completed")
+        if message.HasField("message_box") and message.message_box.title == "Wayland":
+            print("The host requested selection of the shared Wayland screen", flush=True)
         return message
 
     def wait_for(self, description, predicate):
