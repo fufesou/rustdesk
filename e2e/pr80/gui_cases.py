@@ -14,9 +14,9 @@ from late_xsettings import late_xsettings
 from matrix import OVERLAY_STATES, OVERLAY_TARGETS, OVERLAY_TOLERANCE
 from overlay_scroll import OVERLAY_FULL, scrolling_overlay
 from permission import keyboard_permission
-from protocol import REPLAY_DENSITY, REPLAY_IDS, observe, replay_peer
+from protocol import DUAL_CURSOR_ID, REPLAY_DENSITY, REPLAY_IDS, observe, replay_peer
 from thin_cursor import thin_alpha_cursor
-from variants import dual_image
+from variants import OUTER_SHAPE, PHYSICAL_SHAPE, dual_image, dual_sources, protocol_click
 from x11 import color_bounds, cursor_image, frame
 from zoom import live_overlay, zoom_resize
 
@@ -49,8 +49,8 @@ class GuiRun:
             if self.case.suite == "overlay":
                 return self.overlay()
             self.viewer = self.desktop("viewer", self.case.controller_dpi, "controller")
-            if self.case.suite in {"replay", "dual"}:
-                return self.replay() if self.case.suite == "replay" else dual_image(self)
+            if self.case.suite.startswith("replay") or self.case.suite == "dual":
+                return dual_image(self) if self.case.suite == "dual" else self.replay()
             if self.case.suite in ("permission", "permission-hidpi"):
                 return keyboard_permission(self)
             if self.case.suite == "thin-alpha":
@@ -235,21 +235,37 @@ class GuiRun:
                 "video_scale": snapshot.scales, "visible_bounds": bounds}
 
     def replay(self):
-        case = replace(self.case, zoom=True, host_dpi=200)
-        with replay_peer(self.password) as peer:
+        case = replace(self.case, zoom=True)
+        dual = case.suite == "replay-dual"
+        initial_shape, switched_shape = (PHYSICAL_SHAPE, OUTER_SHAPE) if dual else (OUTER_SHAPE, PHYSICAL_SHAPE)
+        cursor_id = DUAL_CURSOR_ID if dual else REPLAY_IDS[initial_shape]
+        with replay_peer(self.password, capture_mouse=dual) as peer:
             window = self.start_viewer(case)
             self.viewer.fit_window(window, REPLAY_LARGE)
             await_view_style(self.viewer, window, "adaptive")
-            initial = self.replay_shape(peer, case, window, shape="custom32")
-            switched = self.replay_shape(peer, case, window, shape="custom64")
+            if dual:
+                outer, source = dual_sources()
+                peer.show_variants(outer=outer, physical=source)
+            else:
+                source = make_cursor(initial_shape, REPLAY_DENSITY)
+                peer.show(initial_shape)
+            _, initial = self.measure_replay(window, case, shape=initial_shape, source=source, cursor_id=cursor_id)
+            peer.show(switched_shape)
+            _, switched = self.measure_replay(window, case, shape=switched_shape,
+                                             source=make_cursor(switched_shape, REPLAY_DENSITY),
+                                             cursor_id=REPLAY_IDS[switched_shape])
             self.viewer.fit_window(window, REPLAY_SMALL)
             wait_for("Window resize did not require a different cursor raster",
                      lambda: self.replay_scene(window, initial["video_scale"][0]))
-            old_keys = set(registration_keys(self.viewer, REPLAY_IDS["custom32"]))
-            replayed = self.replay_shape(peer, case, window, shape="custom32", data=False)
-            keys = registration_keys(self.viewer, REPLAY_IDS["custom32"])
+            old_keys = set(registration_keys(self.viewer, cursor_id))
+            peer.show_id(cursor_id)
+            scene, replayed = self.measure_replay(window, case, shape=initial_shape, source=source,
+                                                  cursor_id=cursor_id, label="replayed")
+            keys = registration_keys(self.viewer, cursor_id)
             if not set(keys) - old_keys or initial["native"]["size"] == replayed["native"]["size"]:
                 raise AssertionError("CursorId(A) did not register a new native raster of A")
+            if dual:
+                replayed["input"] = protocol_click(self.viewer, peer, scene)
             return {"initial": initial, "switched": switched, "replayed": replayed, "sent": peer.writes,
                     "native_registrations_before": len(old_keys), "native_registrations_after": len(set(keys))}
 
@@ -257,11 +273,9 @@ class GuiRun:
         current = styled_scene(self.viewer, window, "adaptive")
         return current if current and abs(current.ratio - previous_scale) >= MINIMUM_SCALE_CHANGE else None
 
-    def replay_shape(self, peer, case, window, *, shape, data=True):
-        peer.show(shape, data)
-        source = make_cursor(shape, REPLAY_DENSITY)
-        directory = self.evidence / (shape if data else "replayed")
+    def measure_replay(self, window, case, *, shape, source, cursor_id, label=None):
+        directory = self.evidence / (label or shape)
         directory.mkdir()
-        _, evidence = check_cursor(self.viewer, case, window, source=source, shape=shape, evidence=directory)
-        evidence["controller_dpr"] = measured_dpr(self.viewer, REPLAY_IDS[shape])
-        return evidence
+        scene, evidence = check_cursor(self.viewer, case, window, source=source, shape=shape, evidence=directory)
+        evidence["controller_dpr"] = measured_dpr(self.viewer, cursor_id)
+        return scene, evidence

@@ -199,23 +199,24 @@ class Replay:
             raise self.channel
         return self.channel
 
-    def show(self, name, pixels_on_wire):
-        channel = self.connection()
+    def show(self, name):
         cursor_id = REPLAY_IDS[name]
-        if pixels_on_wire:
-            source = make_cursor(name, REPLAY_DENSITY)
-            data = cursor_data(cursor_id, source, REPLAY_DENSITY)
-            channel.send(cursor_data=data)
-            self.writes.append({"message": "CursorData", "id": cursor_id, **variant(data)})
-        else:
-            channel.send(cursor_id=cursor_id)
-            self.writes.append({"message": "CursorId", "id": cursor_id})
+        source = make_cursor(name, REPLAY_DENSITY)
+        data = cursor_data(cursor_id, source, REPLAY_DENSITY)
+        self.connection().send(cursor_data=data)
+        self.writes.append({"message": "CursorData", "id": cursor_id, **variant(data)})
+
+    def show_id(self, cursor_id):
+        self.connection().send(cursor_id=cursor_id)
+        self.writes.append({"message": "CursorId", "id": cursor_id})
 
     def show_variants(self, *, outer, physical):
         data = cursor_data(DUAL_CURSOR_ID, outer, 0)
         data.high_resolution.CopyFrom(cursor_data(DUAL_CURSOR_ID, physical, REPLAY_DENSITY))
         self.connection().send(cursor_data=data)
-        return {"id": data.id, "outer": variant(data), "high_resolution": variant(data.high_resolution)}
+        measurement = {"id": data.id, "outer": variant(data), "high_resolution": variant(data.high_resolution)}
+        self.writes.append({"message": "CursorData", **measurement})
+        return measurement
 
 
 def socket_ready(sock, timeout):

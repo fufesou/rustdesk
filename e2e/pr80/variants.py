@@ -19,11 +19,16 @@ LEFT_DOWN = LEFT | 1
 LEFT_UP = LEFT | 2
 
 
-def dual_image(run):
-    viewer, case = run.viewer, run.case
+def dual_sources():
     outer = make_cursor(OUTER_SHAPE, BASE_DENSITY)
     physical = replace(make_cursor(PHYSICAL_SHAPE, BASE_DENSITY),
                        hotspot=tuple(coordinate * REPLAY_DENSITY for coordinate in outer.hotspot))
+    return outer, physical
+
+
+def dual_image(run):
+    viewer, case = run.viewer, run.case
+    outer, physical = dual_sources()
     modern = case.controller == "pr"
     shape, source = (PHYSICAL_SHAPE, physical) if modern else (OUTER_SHAPE, outer)
     with replay_peer(run.password, capture_mouse=True) as peer:
