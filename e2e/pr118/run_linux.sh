@@ -35,12 +35,21 @@ start_portable() {
     install -m 644 "$scripts/portable.py" "$test_dir/portable.py"
     local -a command=(xvfb-run -a -s '-screen 0 1280x800x24 -nolisten tcp' \
         /usr/bin/python3 "$test_dir/portable.py" "$bundle" "$host_home/password" "$host_home/position")
-    if [[ "$PR118_BACKEND" == gnome-portal ]]; then
-        sudo apt-get install -y -qq gnome-shell xdg-desktop-portal-gnome pipewire wireplumber at-spi2-core gir1.2-atspi-2.0 socat
-        install -m 644 "$scripts/headless_gnome.sh" "$scripts/portal_probe.py" "$test_dir/"
-        export PR118_PORTAL_DIR="$host_home"
-        command=(bash "$test_dir/headless_gnome.sh" "$bundle" "$host_home")
-    fi
+    case "$PR118_BACKEND" in
+        gnome-portal)
+            sudo apt-get install -y -qq gnome-shell xdg-desktop-portal-gnome pipewire wireplumber at-spi2-core gir1.2-atspi-2.0 socat
+            install -m 644 "$scripts/headless_gnome.sh" "$scripts/portal_probe.py" "$test_dir/"
+            export PR118_PORTAL_DIR="$host_home"
+            command=(bash "$test_dir/headless_gnome.sh" "$bundle" "$host_home")
+            ;;
+        kde-portal)
+            sudo apt-get install -y -qq kwin-wayland xdg-desktop-portal-kde qtwayland5 pipewire wireplumber
+            install -m 755 /usr/bin/kwin_wayland "$test_dir/kwin_wayland"
+            install -m 644 "$scripts/headless_kde.sh" "$scripts/portal_probe.py" "$test_dir/"
+            export PR118_PORTAL_DIR="$host_home"
+            command=(bash "$test_dir/headless_kde.sh" "$bundle" "$host_home")
+            ;;
+    esac
     export PR118_PASSWORD_FILE="$PR118_HOME/password" PR118_TARGET="$host_home/position"
     (umask 077; python3 -c 'import secrets; print(secrets.token_hex(16))' > "$PR118_PASSWORD_FILE")
     sudo install -m 600 -o pr118host "$PR118_PASSWORD_FILE" "$host_home/password"
@@ -112,7 +121,7 @@ finish() {
     if [[ -n "${PR118_PORTAL_PROXY_PID:-}" ]]; then
         kill "$PR118_PORTAL_PROXY_PID" 2>/dev/null || true
     fi
-    if [[ "$PR118_BACKEND" == portable || "$PR118_BACKEND" == gnome-portal ]] && id pr118host >/dev/null 2>&1; then
+    if [[ -n "${host_home:-}" ]] && id pr118host >/dev/null 2>&1; then
         sudo pkill -u pr118host || true
     fi
     if [[ -f "$test_dir/guest/qemu.pid" ]]; then
@@ -125,7 +134,7 @@ trap finish EXIT
 install_runtime
 prepare_controller
 case "$PR118_BACKEND" in
-    portable|gnome-portal) start_portable ;;
+    portable|gnome-portal|kde-portal) start_portable ;;
     installed|installed-wayland) start_installed ;;
     *) echo "Unknown Linux backend: $PR118_BACKEND" >&2; exit 1 ;;
 esac

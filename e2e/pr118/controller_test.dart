@@ -19,6 +19,7 @@ const smooth = 'supports_smooth_scroll';
 const targetLoginTimeout = Duration(seconds: 15);
 const testTimeout = Duration(seconds: 55);
 const closeTimeout = Duration(seconds: 5);
+const portalBackends = {'gnome-portal', 'kde-portal'};
 
 class NativeController extends RustdeskImpl {
   final smoothMotion = <(int, int)>[];
@@ -118,7 +119,7 @@ class RemoteSession {
     final mode = setting('MODE');
     expect(peer.platform, 'Linux');
     expect(peer.isWayland,
-        backend == 'gnome-portal' || backend == 'installed-wayland');
+        portalBackends.contains(backend) || backend == 'installed-wayland');
     if (mode == 'high-resolution') {
       final timer = Stopwatch()..start();
       while (peer.platformAdditions[highResolution] != true &&
@@ -126,9 +127,14 @@ class RemoteSession {
         await Future<void>.delayed(capabilityPoll);
       }
     }
-    expect(peer.platformAdditions[highResolution] ?? false,
-        mode == 'high-resolution');
-    expect(peer.platformAdditions[smooth] ?? false, mode == 'smooth');
+    if (backend == 'kde-portal') {
+      expect(peer.platformAdditions[highResolution], false);
+      expect(peer.platformAdditions[smooth], false);
+    } else {
+      expect(peer.platformAdditions[highResolution] ?? false,
+          mode == 'high-resolution');
+      expect(peer.platformAdditions[smooth] ?? false, mode == 'smooth');
+    }
     print('Peer ${peer.version}: $mode, direct $backend');
   }
 }
@@ -161,13 +167,36 @@ Future<void> checkPortalGesture(
   }
 }
 
+Future<void> checkKdeSteps(ScrollTarget target) async {
+  final events = File('${setting('PORTAL_DIR')}/portal-axis.jsonl');
+  for (final (axis, delta) in [
+    (0, const Offset(0, detentGesturePoints)),
+    (1, const Offset(detentGesturePoints, 0)),
+  ]) {
+    for (final direction in [-1, 1]) {
+      final before = events.readAsLinesSync().length;
+      await target.gesture(delta * direction.toDouble());
+      final steps = events.readAsLinesSync().skip(before).map(jsonDecode);
+      final label = 'KDE portal axis $axis for gesture direction $direction';
+      expect(steps, isNotEmpty, reason: label);
+      expect(steps.every((event) {
+        final count = event['steps'];
+        return event['axis'] == axis &&
+            count is int &&
+            count.sign == -direction;
+      }), isTrue, reason: label);
+      print('$label: ${steps.length} discrete updates');
+    }
+  }
+}
+
 void main() {
   testWidgets('RustDesk direct scroll to the native desktop target',
       (tester) async {
     isTest = true;
     final library = DynamicLibrary.open(setting('LIBRARY'));
-    final usePortal = setting('BACKEND') == 'gnome-portal';
-    final native = usePortal && setting('MODE') == 'smooth'
+    final backend = setting('BACKEND');
+    final native = backend == 'gnome-portal' && setting('MODE') == 'smooth'
         ? NativeController(library)
         : null;
     platformFFI.setBindingForTesting(native ?? RustdeskImpl(library));
@@ -187,7 +216,7 @@ void main() {
       try {
         await session.checkPeer();
         final target = ScrollTarget(listener, File(setting('TARGET')));
-        if (usePortal) await moveToPortalTarget();
+        if (portalBackends.contains(backend)) await moveToPortalTarget();
         if (native != null) {
           await checkPortalGesture(target, native, interrupted);
           if (interrupted) return;
@@ -195,7 +224,9 @@ void main() {
         if (setting('CHECKS') == 'regressions') {
           await target.checkRelease(Directory(setting('GUEST_DIR')));
         }
-        if (usePortal && native == null) {
+        if (backend == 'kde-portal') {
+          await checkKdeSteps(target);
+        } else if (backend == 'gnome-portal' && native == null) {
           await target.checkDiscretePortal(Directory(setting('PORTAL_DIR')));
         } else {
           await target.checkDirections();
