@@ -1,0 +1,91 @@
+name: PR 119 Windows desktop IPC
+
+on:
+  push:
+    branches: [e2e/pr119-desktop-ipc]
+    paths: [.github/workflows/pr119-windows-desktop-e2e.yml, e2e/pr119/windows*]
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  desktop:
+    if: github.repository == 'fufesou/rustdesk'
+    name: Windows Sciter / ${{ matrix.scenario }}
+    strategy:
+      fail-fast: false
+      matrix:
+        scenario: [Installed, Portable]
+    runs-on: windows-2022
+    timeout-minutes: 85
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          ref: 3a89c194a3af3b68bb579932c29b2f260c3103b8
+          path: controller-source
+          sparse-checkout: e2e/pr116
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - name: Prepare the standard desktop and loopback controller dependencies
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          & 'C:\msys64\usr\bin\bash.exe' -lc 'pacman -Sy --noconfirm --needed mingw-w64-ucrt-x86_64-freerdp'
+          if ($LASTEXITCODE) { throw 'Could not install the local RDP client' }
+          python -m pip install --disable-pip-version-check --only-binary=:all: grpcio-tools==1.76.0 imageio-ffmpeg==0.6.0 zstandard==0.25.0
+          if ($LASTEXITCODE) { throw 'Could not prepare the controller' }
+          $stub = Join-Path $env:RUNNER_TEMP 'rd119-proto'
+          New-Item -ItemType Directory -Path $stub | Out-Null
+          python -m grpc_tools.protoc -Ilibs/base/protos "--python_out=$stub" libs/base/protos/message.proto
+          if ($LASTEXITCODE) { throw 'Could not generate the controller messages' }
+          "PYTHONPATH=$stub;$(Resolve-Path controller-source/e2e/pr116)" >> $env:GITHUB_ENV
+      - name: Verify the Windows build artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $run = gh api "repos/$env:GITHUB_REPOSITORY/actions/runs/48687763131" | ConvertFrom-Json
+          if ($LASTEXITCODE -or $run.path -ne '.github/workflows/pr119-installed-build.yml' -or $run.conclusion -ne 'success') {
+            throw 'The Windows build producer did not succeed'
+          }
+          $artifact = gh api "repos/$env:GITHUB_REPOSITORY/actions/artifacts/16474553513" | ConvertFrom-Json
+          if ($LASTEXITCODE -or $artifact.expired -or $artifact.workflow_run.id -ne $run.id -or
+              $artifact.digest -ne 'sha256:93426216f7f90cfb2097bee6b2d2dcc3bf3b38ecec3139808a51081bd93caa53') {
+            throw 'Unexpected or expired Windows build artifact'
+          }
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          github-token: ${{ github.token }}
+          run-id: 48687763131
+          name: installed-cm-test-build
+          path: ${{ runner.temp }}/rd119-package
+      - name: Verify the interactive desktop
+        env:
+          RD_SCENARIO: ${{ matrix.scenario }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $package = Join-Path $env:RUNNER_TEMP 'rd119-package'
+          $bundle = Join-Path $package 'bundle'
+          $source = (Get-Content -Raw (Join-Path $package 'source.txt')).Trim()
+          if ($source -ne 'c6f3654278479ab663d9128764276b042f4ed276') { throw 'Unexpected build source' }
+          $hash = (Get-FileHash (Join-Path $bundle 'rustdesk.exe')).Hash
+          $case = Join-Path $env:ProgramData "rd119-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
+          $evidence = Join-Path $env:RUNNER_TEMP 'desk-evidence.txt'
+          @("Source: $source", "Workflow: $env:GITHUB_SHA", "Image: $env:ImageOS $env:ImageVersion",
+            "Scenario: $env:RD_SCENARIO", "rustdesk.exe SHA-256: $hash") | Set-Content -LiteralPath $evidence
+          & ./e2e/pr119/windows_desktop.ps1 -Mode Runner -CaseRoot $case -Bundle $bundle -Scenario $env:RD_SCENARIO |
+            Tee-Object -FilePath $evidence -Append
+          Get-Content -LiteralPath $evidence >> $env:GITHUB_STEP_SUMMARY
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always()
+        with:
+          name: windows-${{ matrix.scenario }}-evidence
+          path: ${{ runner.temp }}/desk-evidence.txt
+          retention-days: 7
+          if-no-files-found: ignore
