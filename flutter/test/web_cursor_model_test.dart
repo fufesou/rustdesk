@@ -66,9 +66,10 @@ void main() {
 
   Future<Map<String, dynamic>> display(double scale) async {
     final model = session.cursorModel;
-    final cursor = web.buildCursorOfCache(model, scale, model.cache);
+    final cursor = web.buildCursorOfCache(model, scale, model.cache)
+        as web.FlutterCustomMemoryImageCursor;
     final previous = cssCursors.length;
-    await cursor.createSession(0).activate();
+    await web.CursorManager.instance.setSystemCursor(cursor.key);
     expect(cssCursors, hasLength(previous + 1));
     return cssCursors.last;
   }
