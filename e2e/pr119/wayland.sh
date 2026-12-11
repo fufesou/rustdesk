@@ -56,34 +56,20 @@ wait_for_desktop_server() {
         exit 1'
 }
 
-trace_desktop_server_exit() {
-    guest 'set -e
-        listener=$(sudo ss -Hlpt "( sport = :21118 )" |
-            sed -nE "s/.*\"rustdesk\",pid=([0-9]+).*/\1/p" | head -n 1)
-        test -n "$listener"
-        sudo timeout 60s strace -q -f -p "$listener" -e trace=exit_group -o /run/pr119-server-exit \
-            </dev/null >/dev/null 2>&1 &
-        for attempt in {1..20}; do
-            if awk '\''/^TracerPid:/ {exit !$2}'\'' "/proc/$listener/status"; then exit 0; fi
-            sleep 0.1
-        done
-        printf "Could not observe termination of the test server\n" >&2
-        exit 1'
-}
-
 finish() {
     local status=$?
     if [[ -f "$state/guest/qemu.pid" ]]; then
         if (( status != 0 )); then
             desktop_processes 2>/dev/null | tee "$out/processes-after-login.txt" || true
-            guest 'sudo sed -nE "s/.*killed by (SIG[A-Z0-9]+).*/Traced process terminated by \1/p;
-                s/.*exit_group\(([1-9][0-9]*)\).*/Traced process called exit with status \1/p" /run/pr119-server-exit' 2>/dev/null |
-                sort -u | tee "$out/server-exit.txt" || true
             guest 'export XDG_RUNTIME_DIR="/run/user/$(id -u)"
                 for unit in xdg-desktop-portal xdg-desktop-portal-gnome pipewire wireplumber; do
                     printf "%s: " "$unit"
                     systemctl --user is-active "$unit" || true
                 done' 2>/dev/null | tee "$out/desktop-services.txt" || true
+            guest 'sudo journalctl -k -b -o cat --since "1 minute ago" --no-pager |
+                sed -nE "s/^([[:alnum:]_.-]+)\[[0-9]+\]: (segfault|trap).*/Faulting process: \1/p;
+                    s/.*segfault at .* in ([[:alnum:]_.-]+)(\[[^]]*\])?.*/Faulting module: \1/p"' 2>/dev/null |
+                sort -u | tee "$out/desktop-fault.txt" || true
             guest 'sudo journalctl -u rustdesk -b --no-pager -n 150;
                 sudo journalctl -k -b --no-pager;
                 sudo bash -c "tail -n 80 /root/.local/share/logs/RustDesk/{,*/}*.log" 2>/dev/null;
@@ -98,7 +84,7 @@ trap finish EXIT
 
 printf 'Phase: starting the dedicated Wayland guest\n'
 # The capture pipeline needs the GStreamer source in addition to the PipeWire daemon.
-sed -i '/gdm3 gnome-session gnome-shell/ s/$/ gstreamer1.0-tools strace/' \
+sed -i '/gdm3 gnome-session gnome-shell/ s/$/ gstreamer1.0-tools/' \
     "$state/scripts/guest_desktop.sh"
 PR118_BACKEND=installed-wayland bash "$state/scripts/boot_guest.sh" "$state/guest" "$package" legacy
 
@@ -132,9 +118,6 @@ if ! guest 'export XDG_RUNTIME_DIR="/run/user/$(id -u)"
         systemctl --user start pipewire.service wireplumber.service &&
         systemctl --user is-active pipewire.service wireplumber.service'; then
     printf 'FAIL: the Wayland capture plugin or media services are unavailable\n' | tee "$out/remote-input.txt"
-    status=1
-elif ! trace_desktop_server_exit; then
-    printf 'FAIL: the fixture could not attach its exit monitor\n' | tee "$out/remote-input.txt"
     status=1
 elif ! timeout 55s python3 "$scripts/wayland_controller.py" "$guest_share" 2>&1 | tee "$out/remote-input.txt"; then
     printf 'FAIL: authenticated remote input was not delivered\n'
