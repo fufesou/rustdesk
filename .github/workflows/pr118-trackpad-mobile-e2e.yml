@@ -285,8 +285,13 @@ jobs:
           ln -s "$RUNNER_TEMP/pr118-ios-archive/liblibrustdesk-ios-sim.a" "$destination/liblibrustdesk.a"
           cd app/flutter
           flutter pub get --enforce-lockfile
-          flutter build ios --simulator --debug --no-codesign --target lib/pr118_mobile.dart \
+          # Flutter uses a generic simulator destination, but the Rust archive is ARM64 only.
+          build_settings="$RUNNER_TEMP/pr118-simulator.xcconfig"
+          printf 'ARCHS[sdk=iphonesimulator*] = arm64\n' > "$build_settings"
+          XCODE_XCCONFIG_FILE="$build_settings" flutter build ios --simulator --debug --no-codesign \
+            --target lib/pr118_mobile.dart \
             --dart-define-from-file="$RUNNER_TEMP/pr118-mobile/config.json"
+          xcrun lipo -verify_arch arm64 build/ios/iphonesimulator/Runner.app/Runner
       - name: Launch the simulator app and check actual wire events
         run: bash e2e/pr118/run_mobile.sh ios
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
