@@ -202,6 +202,31 @@ Future<void> checkPortalSteps(ScrollTarget target, String backend) async {
   }
 }
 
+Future<void> checkPortalWheel(ScrollTarget target) async {
+  final events = File('${setting('PORTAL_DIR')}/portal-axis.jsonl');
+  for (final (axis, unit) in [
+    (0, const Offset(0, 1)),
+    (1, const Offset(1, 0))
+  ]) {
+    for (final direction in [-1, 1]) {
+      final before = events.readAsLinesSync().length;
+      final pixels = await target.motion(1 - axis, () {
+        target.listener.onPointerSignal!(
+            PointerScrollEvent(scrollDelta: unit * direction.toDouble()));
+      });
+      final steps = events.readAsLinesSync().skip(before).map(jsonDecode);
+      final label = 'Ordinary wheel portal axis $axis, direction $direction';
+      expect(
+          steps,
+          [
+            {'axis': axis, 'steps': direction}
+          ],
+          reason: label);
+      print('$label: one discrete step, GTK moved $pixels px');
+    }
+  }
+}
+
 Future<void> checkNativeInertia(
     ScrollTarget target, NativeController native) async {
   final before = target.position()[1];
@@ -234,13 +259,11 @@ Future<void> checkNativeInertia(
 }
 
 Future<void> checkTarget(ScrollTarget target, String backend) async {
-  if (setting('CHECKS') == 'ordinary-wheel') {
-    return target.checkDirections(wheelOnly: true);
-  }
   if (portalBackends.contains(backend) && setting('MODE') == 'legacy') {
     await checkPortalSteps(target, backend);
     if (backend == 'kde-portal') return;
     await target.checkDiscreteFlick(Directory(setting('PORTAL_DIR')));
+    await checkPortalWheel(target);
     return;
   }
   await target.checkDirections();

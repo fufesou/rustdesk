@@ -68,7 +68,7 @@ class ScrollTarget {
     return position()[axis] - before;
   }
 
-  Future<void> checkDirections({bool wheelOnly = false}) async {
+  Future<void> checkDirections() async {
     for (final (axis, step) in [(0, Offset(1, 0)), (1, Offset(0, 1))]) {
       final down = await motion(axis, () {
         listener.onPointerSignal!(PointerScrollEvent(scrollDelta: step));
@@ -78,7 +78,6 @@ class ScrollTarget {
       });
       expect(down, greaterThan(0), reason: 'ordinary wheel axis $axis');
       expect(up, lessThan(0), reason: 'reverse wheel axis $axis');
-      if (wheelOnly) continue;
       final delta = step * detentGesturePoints;
       final positive = await gestureMotion(axis, delta);
       final negative = await gestureMotion(axis, -delta);
