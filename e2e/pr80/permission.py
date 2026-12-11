@@ -103,7 +103,6 @@ def blocked_click(session, scene, manager):
     viewer = session.viewer
     viewer.xdo("mousemove", "--sync", *scene.screen_point(MARKERS[0][0]))
     disabled = wait_for("The controller did not show the forbidden cursor", lambda: forbidden_cursor(viewer))
-    host.xdo("mousemove", "--sync", *MARKERS[1][0])
     host.source_cursor(session.case.cursor)
     start = len(host.input_events())
     viewer.xdo("click", 1)
