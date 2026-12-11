@@ -1,10 +1,11 @@
-name: PR 80 Windows cursor PE checks
+name: PR 80 Windows cursor checks
 
 on:
   push:
     branches: [e2e/pr80-cursor]
     paths:
       - .github/workflows/pr80-cursor-windows.yml
+      - e2e/pr80/windows_cursor_test.rs
 
 permissions:
   actions: read
@@ -32,6 +33,12 @@ jobs:
           $sha = gh api "repos/$env:GITHUB_REPOSITORY/actions/runs/$env:PR80_BRIDGE_RUN" --jq .head_sha
           if ($LASTEXITCODE -ne 0 -or $sha -ne $env:PR80_SOURCE) { throw 'Bridge run does not match the candidate' }
           if ((git rev-parse HEAD) -ne $env:PR80_SOURCE) { throw 'Checkout does not match the candidate' }
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          ref: ${{ github.sha }}
+          path: pr80-tests
+          persist-credentials: false
+          sparse-checkout: e2e/pr80
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
         with:
           github-token: ${{ github.token }}
@@ -112,6 +119,31 @@ jobs:
             runner_image_version = $env:ImageVersion
             files = $files
           } | ConvertTo-Json -Depth 4 | Set-Content (Join-Path $report 'manifest.json')
+      - name: Verify Win32 monochrome XOR capture, outline and hotspot
+        run: |
+          $report = Join-Path $env:RUNNER_TEMP 'pr80-windows-pe'
+          Copy-Item pr80-tests/e2e/pr80/windows_cursor_test.rs src/platform/windows/pr80_cursor_test.rs
+          Add-Content src/platform/windows.rs "`n#[cfg(test)]`n#[path = `"windows/pr80_cursor_test.rs`"]`nmod pr80_cursor_test;"
+          $features = python .\build.py --print-features --portable --flutter --skip-portable-pack --hwcodec --vram
+          if ($LASTEXITCODE -ne 0 -or !$features) { throw 'Could not resolve candidate build features' }
+          $messages = cargo test --lib --release --locked --features $features --no-run --message-format=json
+          if ($LASTEXITCODE -ne 0) { throw 'Could not compile the Win32 cursor regression' }
+          $tests = @($messages | Where-Object { $_.StartsWith('{') } | ForEach-Object { ConvertFrom-Json -InputObject $_ } |
+            Where-Object { $_.reason -eq 'compiler-artifact' -and $_.target.name -eq 'librustdesk' -and $_.profile.test -and $_.executable })
+          if ($tests.Count -ne 1) { throw "Expected one RustDesk test executable, found $($tests.Count)" }
+          $testName = 'platform::windows::pr80_cursor_test::xor_cursor_outline_keeps_bitmap_and_hotspot_aligned'
+          $testLog = Join-Path $report 'xor-cursor.txt'
+          $testError = Join-Path $report 'xor-cursor.stderr.txt'
+          $test = Start-Process -FilePath $tests[0].executable -ArgumentList $testName, '--exact', '--nocapture' `
+            -PassThru -RedirectStandardOutput $testLog -RedirectStandardError $testError
+          if (!$test.WaitForExit(60000)) {
+            $test.Kill()
+            throw 'The Win32 cursor regression exceeded 60 seconds'
+          }
+          Get-Content $testLog, $testError
+          if ($test.ExitCode -ne 0 -or (Get-Content $testLog -Raw) -notmatch '1 passed; 0 failed') {
+            throw 'The Win32 cursor regression failed or did not run'
+          }
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         if: always()
         with:
