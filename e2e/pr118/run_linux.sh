@@ -129,7 +129,7 @@ case "$PR118_BACKEND" in
     installed|installed-wayland) start_installed ;;
     *) echo "Unknown Linux backend: $PR118_BACKEND" >&2; exit 1 ;;
 esac
-if [[ "$PR118_BACKEND" == gnome-portal ]]; then
+if [[ "$PR118_BACKEND" == gnome-portal && "$PR118_MODE" == smooth ]]; then
     run_portal
 else
     run_controller
