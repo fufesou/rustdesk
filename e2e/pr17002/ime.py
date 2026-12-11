@@ -60,12 +60,22 @@ def shell(*args):
     return adb("shell", *args)
 
 
+class UiDumpError(RuntimeError):
+    pass
+
+
 def wait_for(description, probe, seconds=WAIT_SECONDS):
     deadline = time.monotonic() + seconds
+    last_dump_error = None
     while time.monotonic() < deadline:
-        if value := probe():
-            return value
+        try:
+            if value := probe():
+                return value
+        except UiDumpError as error:
+            last_dump_error = error
         time.sleep(POLL_SECONDS)
+    if last_dump_error is not None:
+        raise AssertionError(f"{description}. Last UI dump failure: {last_dump_error}") from last_dump_error
     raise AssertionError(description)
 
 
@@ -117,8 +127,17 @@ def configure_phone(setup_keyboard):
 
 
 def screen():
-    shell("uiautomator", "dump", UI_DUMP)
-    return ET.fromstring(adb("exec-out", "cat", UI_DUMP))
+    # uiautomator can exit successfully without writing a hierarchy when the UI is busy.
+    report = shell(f": > {UI_DUMP} && uiautomator dump {UI_DUMP}")
+    if not report.endswith(f"dumped to: {UI_DUMP}"):
+        raise UiDumpError(f"uiautomator did not finish the dump: {report!r}")
+    try:
+        root = ET.fromstring(adb("exec-out", "cat", UI_DUMP))
+    except ET.ParseError as error:
+        raise UiDumpError(f"Invalid UI hierarchy XML: {error}") from error
+    if root.tag != "hierarchy":
+        raise UiDumpError(f"Unexpected UI hierarchy root: {root.tag!r}")
+    return root
 
 
 def ready_to_connect():
