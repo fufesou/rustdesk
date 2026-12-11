@@ -61,7 +61,7 @@ jobs:
           retention-days: 7
 
   linux-scroll:
-    name: Linux ${{ matrix.backend }} / ${{ matrix.controller }} → ${{ matrix.host }} (${{ matrix.runner || 'ubuntu-24.04' }})
+    name: Linux ${{ matrix.backend }} / ${{ matrix.controller }} → ${{ matrix.host }} (${{ matrix.view || matrix.runner || 'ubuntu-24.04' }})
     if: github.repository == 'fufesou/rustdesk'
     runs-on: ${{ matrix.runner || 'ubuntu-24.04' }}
     timeout-minutes: 130
@@ -74,6 +74,8 @@ jobs:
           - { backend: installed, controller: MASTER, host: MASTER, mode: legacy, checks: compatibility }
           - { backend: installed, controller: PR, host: MASTER, mode: legacy, checks: compatibility }
           - { backend: installed, controller: MASTER, host: PR, mode: high-resolution, checks: compatibility }
+          - { backend: installed, controller: MASTER, host: PR, mode: high-resolution, checks: scrollbar, view: original }
+          - { backend: installed, controller: MASTER, host: PR, mode: high-resolution, checks: scrollbar, view: custom }
           - { backend: installed, controller: PR, host: RELEASE, mode: legacy, checks: compatibility }
           - { backend: installed, controller: RELEASE, host: PR, mode: high-resolution, checks: compatibility }
           - { backend: installed-wayland, controller: PR, host: PR, mode: high-resolution, checks: kernel }
@@ -137,6 +139,7 @@ jobs:
           git -C "$sdk" apply "$GITHUB_WORKSPACE/app/.github/patches/flutter_3.24.4_dropdown_menu_enableFilter.diff"
           cp e2e/pr118/controller_test.dart app/flutter/test/pr118_controller_test.dart
           cp e2e/pr118/scroll_target.dart app/flutter/test/scroll_target.dart
+          cp e2e/pr118/scrollbar_test.dart app/flutter/test/pr118_scrollbar_test.dart
           cd app/flutter
           flutter pub get --enforce-lockfile
       - name: Check the backend and deliver gestures
@@ -144,11 +147,12 @@ jobs:
           PR118_BACKEND: ${{ matrix.backend }}
           PR118_MODE: ${{ matrix.mode }}
           PR118_CHECKS: ${{ matrix.checks }}
+          PR118_VIEW: ${{ matrix.view }}
         run: bash e2e/pr118/run_linux.sh
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         if: always()
         with:
-          name: linux-${{ matrix.backend }}-${{ matrix.controller }}-${{ matrix.host }}-${{ matrix.runner || 'ubuntu-24.04' }}
+          name: linux-${{ matrix.backend }}-${{ matrix.controller }}-${{ matrix.host }}-${{ matrix.view || matrix.runner || 'ubuntu-24.04' }}
           path: ${{ runner.temp }}/pr118-evidence
           if-no-files-found: error
           retention-days: 7

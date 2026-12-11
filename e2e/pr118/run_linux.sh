@@ -79,13 +79,15 @@ start_installed() {
 }
 
 run_controller() {
+    local test_file=pr118_controller_test.dart
+    if [[ "$PR118_CHECKS" == scrollbar ]]; then test_file=pr118_scrollbar_test.dart; fi
     cd "$GITHUB_WORKSPACE/app/flutter"
     PUB_CACHE="${PUB_CACHE:-$HOME/.pub-cache}" HOME="$PR118_HOME" \
         NO_PROXY=127.0.0.1,localhost no_proxy=127.0.0.1,localhost \
         XDG_CONFIG_HOME="$PR118_HOME/config" XDG_RUNTIME_DIR="$PR118_HOME/runtime" \
         XDG_SESSION_TYPE=x11 LD_LIBRARY_PATH="$(dirname "$PR118_LIBRARY")" \
         dbus-run-session -- xvfb-run -a -s '-screen 0 1280x800x24 -nolisten tcp' \
-        flutter --no-version-check test --no-pub --reporter expanded test/pr118_controller_test.dart \
+        flutter --no-version-check test --no-pub --reporter expanded "test/$test_file" \
         > "$test_dir/controller-${PR118_PHASE:-input}.log" 2>&1
 }
 
