@@ -29,7 +29,7 @@ PR_TESTS = {
         "ipc::ipc_auth::tests::windows_main_peer_requires_the_expected_account",
         "ipc::ipc_windows::tests::windows_cm_accepts_the_expected_user_and_session",
         "ipc::ipc_windows::tests::windows_ipc_rejects_untrusted_server_before_sending",
-        "ipc::ipc_windows::e2e_pipe_tests::cm_rejects_untrusted_permissions_before_sending",
+        "ipc::ipc_windows::e2e_pipe_tests::cm_verifies_server_before_sending",
         "server::terminal_helper::tests::terminal_pipes_verify_the_client_process",
     ],
 }
@@ -119,6 +119,23 @@ def register_unix_fixture():
         )
 
 
+def register_windows_fixture():
+    path = Path("src/ipc/windows.rs")
+    with path.open("a", encoding="utf-8") as source:
+        source.write(
+            '\n#[cfg(test)]\n#[path = "../../../e2e/pr119/windows_pipe_tests.rs"]\n'
+            'mod e2e_pipe_tests;\n'
+        )
+    insert_once(
+        path,
+        "fn server_pid(pipe: HANDLE) -> ResultType<u32> {\n",
+        "    #[cfg(test)]\n"
+        "    if let Some(pid) = e2e_pipe_tests::simulated_server_pid() {\n"
+        "        return Ok(pid);\n"
+        "    }\n",
+    )
+
+
 def main():
     out = Path(os.environ["RUNNER_TEMP"]) / "pr119-evidence"
     frontend = os.environ["RD_FRONTEND"]
@@ -126,11 +143,7 @@ def main():
     if pr and sys.platform in {"linux", "darwin"}:
         register_unix_fixture()
     if pr and sys.platform == "win32":
-        with Path("src/ipc/windows.rs").open("a", encoding="utf-8") as source:
-            source.write(
-                '\n#[cfg(test)]\n#[path = "../../../e2e/pr119/windows_pipe_tests.rs"]\n'
-                'mod e2e_pipe_tests;\n'
-            )
+        register_windows_fixture()
     executable = build_test_binary(frontend, out.parent / "pr119-cargo.jsonl")
     with executable.open("rb") as artifact:
         digest = hashlib.file_digest(artifact, "sha256").hexdigest()
