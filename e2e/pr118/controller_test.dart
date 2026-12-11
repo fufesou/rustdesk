@@ -22,7 +22,8 @@ const portalLoginTimeout = Duration(seconds: 30);
 const testTimeout = Duration(seconds: 55);
 const closeTimeout = Duration(seconds: 5);
 const inertiaSample = Duration(milliseconds: 200);
-const portalBackends = {'gnome-portal', 'kde-portal'};
+const legacyPortalBackends = {'kde-portal', 'cosmic-portal'};
+const portalBackends = {'gnome-portal', ...legacyPortalBackends};
 // The portable RustDesk window covers the center of the GTK target.
 const portalTarget = Offset(0.1, 0.8);
 
@@ -139,7 +140,7 @@ class RemoteSession {
         await Future<void>.delayed(capabilityPoll);
       }
     }
-    if (backend == 'kde-portal') {
+    if (legacyPortalBackends.contains(backend)) {
       expect(peer.platformAdditions[highResolution], false);
       expect(peer.platformAdditions[smooth], false);
     } else {
@@ -261,7 +262,7 @@ Future<void> checkNativeInertia(
 Future<void> checkTarget(ScrollTarget target, String backend) async {
   if (portalBackends.contains(backend) && setting('MODE') == 'legacy') {
     await checkPortalSteps(target, backend);
-    if (backend == 'kde-portal') return;
+    if (legacyPortalBackends.contains(backend)) return;
     await target.checkDiscreteFlick(Directory(setting('PORTAL_DIR')));
     await checkPortalWheel(target);
     return;

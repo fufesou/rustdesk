@@ -42,6 +42,9 @@ start_guest() {
     if [[ "${PR118_CHECKS:-}" == scrollbar ]]; then
         # The headless Flutter engine has a 2400 × 1800 physical viewport.
         video=(-device virtio-vga,xres=3840,yres=2160)
+    elif [[ "$PR118_BACKEND" == cosmic-portal ]]; then
+        video=(-device virtio-vga,xres=3840,yres=2160 -device qemu-xhci -device usb-tablet
+            -qmp "unix:$state/monitor.sock,server=on,wait=off")
     fi
     qemu-system-x86_64 -enable-kvm -cpu host -smp 4 -m 4096 -display none "${video[@]}" \
         -drive "if=virtio,format=qcow2,file=$state/guest.qcow2" \
@@ -91,12 +94,16 @@ mode=$3
 case "$PR118_BACKEND" in
     installed) desktop=x11 ;;
     installed-wayland) desktop=wayland ;;
+    cosmic-portal) desktop=cosmic ;;
     *) echo "Unknown installed guest backend: $PR118_BACKEND" >&2; exit 1 ;;
 esac
 
 mkdir -m 700 -p "$state" "$share"
 cp "$package" "$share/rustdesk.deb"
 cp "$scripts/guest_desktop.sh" "$scripts/portable.py" "$scripts/wheel_probe.py" "$share/"
+if [[ "$desktop" == cosmic ]]; then
+    cp "$scripts/cosmic_guest.sh" "$scripts/portal_probe.py" "$share/"
+fi
 if [[ -n "${PR118_GUEST_PASSWORD_FILE:-}" ]]; then
     install -m 600 "$PR118_GUEST_PASSWORD_FILE" "$share/password"
 else
@@ -108,4 +115,8 @@ start_guest
 wait_for_ssh
 guest 'sudo cloud-init status --wait'
 guest 'sudo mkdir -p /mnt/pr118 && sudo mount -t 9p -o trans=virtio,version=9p2000.L pr118 /mnt/pr118'
-guest "bash /mnt/pr118/guest_desktop.sh $mode $desktop"
+if [[ "$desktop" == cosmic ]]; then
+    guest 'bash /mnt/pr118/cosmic_guest.sh'
+else
+    guest "bash /mnt/pr118/guest_desktop.sh $mode $desktop"
+fi
