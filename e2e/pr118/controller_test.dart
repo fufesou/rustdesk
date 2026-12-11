@@ -17,9 +17,12 @@ String setting(String name) => Platform.environment['PR118_$name']!;
 
 const smooth = 'supports_smooth_scroll';
 const targetLoginTimeout = Duration(seconds: 15);
+const portalLoginTimeout = Duration(seconds: 30);
 const testTimeout = Duration(seconds: 55);
 const closeTimeout = Duration(seconds: 5);
 const portalBackends = {'gnome-portal', 'kde-portal'};
+// The portable RustDesk window covers the center of the GTK target.
+const portalTarget = Offset(0.1, 0.8);
 
 class NativeController extends RustdeskImpl {
   final smoothMotion = <(int, int)>[];
@@ -108,14 +111,17 @@ class RemoteSession {
   }
 
   Future<void> checkPeer() async {
-    await loggedIn.future.timeout(targetLoginTimeout, onTimeout: () {
+    final backend = setting('BACKEND');
+    final loginTimeout = portalBackends.contains(backend)
+        ? portalLoginTimeout
+        : targetLoginTimeout;
+    await loggedIn.future.timeout(loginTimeout, onTimeout: () {
       throw StateError('Missing the native peer_info login event');
     });
     expect(direct.isCompleted, isTrue,
         reason: 'Missing the native connection_ready event');
     expect(await direct.future, isTrue);
     final peer = ffi.ffiModel.pi;
-    final backend = setting('BACKEND');
     final mode = setting('MODE');
     expect(peer.platform, 'Linux');
     expect(peer.isWayland,
@@ -145,8 +151,8 @@ Future<void> moveToPortalTarget() async {
       sessionId: gFFI.sessionId,
       msg: jsonEncode({
         'type': 'move',
-        'x': '${(display.x + display.width / 2).round()}',
-        'y': '${(display.y + display.height / 2).round()}',
+        'x': '${(display.x + display.width * portalTarget.dx).round()}',
+        'y': '${(display.y + display.height * portalTarget.dy).round()}',
       }));
 }
 

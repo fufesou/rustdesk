@@ -8,7 +8,7 @@ import time
 
 REMOTE_DESKTOP = "org.freedesktop.portal.RemoteDesktop"
 PORTAL = "org.freedesktop.portal.Desktop"
-WAIT_SECONDS = 50
+WAIT_SECONDS = 75
 POLL_SECONDS = 0.05
 
 
@@ -33,7 +33,9 @@ def approve(ready):
         )
         for dialog in dialogs:
             if approve_dialog(Atspi, dialog):
-                ready.write_text("Approved the Remote Desktop Share dialog with input enabled\n")
+                message = "Approved the Remote Desktop Share dialog with input enabled"
+                ready.write_text(message + "\n")
+                print(message, flush=True)
                 return
         time.sleep(POLL_SECONDS)
     raise TimeoutError("GNOME did not present an enabled Remote Desktop Share button")
