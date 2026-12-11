@@ -148,8 +148,15 @@ ios() {
     xcrun simctl bootstatus "$device" -b
     xcrun simctl install "$device" "$GITHUB_WORKSPACE/app/flutter/build/ios/iphonesimulator/Runner.app"
     start_observer
-    xcrun simctl launch "$device" com.carriez.flutterHbb
-    wait "$observer"
+    xcrun simctl launch --console "$device" com.carriez.flutterHbb > "$state/ios-console.log" 2>&1 &
+    local result=0
+    wait "$observer" || result=$?
+    sed -E -n '/PR118 |[Ee]rror:|ERROR:|[Ee]xception|[Ff]ailed |Could not |dyld|initializing FFI/{
+        s/[[:xdigit:]]{16,}/<redacted>/g
+        s/[[:digit:]]{6,}/<number>/g
+        p
+    }' "$state/ios-console.log" > "$PR118_EVIDENCE/ios-console.log"
+    return "$result"
 }
 
 case "$1" in
