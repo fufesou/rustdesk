@@ -1,6 +1,8 @@
 """Check a packaged Windows host over authenticated loopback remote desktop."""
 
 from contextlib import ExitStack, contextmanager
+import ctypes
+from ctypes import wintypes
 from hashlib import sha256
 import json
 import os
@@ -148,13 +150,13 @@ def observed_cursor(channel):
 
 def recorded_clicks(path):
     if not path.is_file():
-        return None
+        return []
     clicks = []
     for row in path.read_text().splitlines(keepends=True):
         if row.endswith("\n"):
             name, x, y = row.strip().split(",")
             clicks.append({"event": name, "x": int(x), "y": int(y)})
-    return clicks if clicks and clicks[-1]["event"] == "release" else None
+    return clicks
 
 
 def click_offset(clicks, target):
@@ -171,6 +173,35 @@ def click_offset(clicks, target):
     return offset
 
 
+def pointer_state(fixture, target):
+    user = ctypes.WinDLL("user32", use_last_error=True)
+    point = wintypes.POINT()
+    if not user.GetCursorPos(ctypes.byref(point)):
+        raise ctypes.WinError(ctypes.get_last_error())
+    user.WindowFromPoint.argtypes = (wintypes.POINT,)
+    user.WindowFromPoint.restype = wintypes.HWND
+    user.GetWindowThreadProcessId.argtypes = (wintypes.HWND, ctypes.POINTER(wintypes.DWORD))
+    process_id = wintypes.DWORD()
+    handle = user.WindowFromPoint(wintypes.POINT(*target))
+    user.GetWindowThreadProcessId(handle, ctypes.byref(process_id))
+    return {"pointer": [point.x, point.y], "fixture_at_target": process_id.value == fixture.pid}
+
+
+def send_click(channel, fixture, *, target, path):
+    channel.send(mouse_event=proto.MouseEvent(mask=PRESS, x=target[0], y=target[1]))
+    try:
+        wait_for(fixture, "The Win32 fixture did not receive the remote press", lambda: recorded_clicks(path) or None)
+    except TimeoutError as error:
+        raise AssertionError(f"{error}; {pointer_state(fixture, target)}; input: {recorded_clicks(path)}") from error
+    finally:
+        channel.send(mouse_event=proto.MouseEvent(mask=RELEASE, x=target[0], y=target[1]))
+    try:
+        return wait_for(fixture, "The Win32 fixture did not receive the remote release",
+                        lambda: (clicks if len(clicks := recorded_clicks(path)) >= 2 else None))
+    except TimeoutError as error:
+        raise AssertionError(f"{error}; {pointer_state(fixture, target)}; input: {recorded_clicks(path)}") from error
+
+
 def observe_session(channel, fixture, *, password, directory):
     peer = login(channel, password, codec=proto.SupportedDecoding.VP8)
     print("Authenticated on the Windows direct session", flush=True)
@@ -180,10 +211,7 @@ def observe_session(channel, fixture, *, password, directory):
     channel.send(mouse_event=proto.MouseEvent(mask=MOVE, x=target[0], y=target[1]))
     cursor = observed_cursor(channel)
     print(f"Verified the cursor bitmap and hotspot {cursor['hotspot']}", flush=True)
-    for event in (PRESS, RELEASE):
-        channel.send(mouse_event=proto.MouseEvent(mask=event, x=target[0], y=target[1]))
-    clicks = wait_for(fixture, "The Win32 fixture did not receive the remote click",
-                      lambda: recorded_clicks(directory / "clicks.txt"))
+    clicks = send_click(channel, fixture, target=target, path=directory / "clicks.txt")
     offset = click_offset(clicks, target)
     print(f"Win32 received the press and release with a pixel offset of {offset}", flush=True)
     channel.send(misc=proto.Misc(close_reason="XOR click verified"))
