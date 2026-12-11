@@ -10,6 +10,7 @@ from assertions import (COLOR_ERROR, MIN_CURSOR_SIDE, PIXEL_ERROR, Scene, assert
                         styled_scene)
 from desktop import Blocked, Desktop, POLL_SECONDS, listening, run, video_markers, wait_for
 from fixture import CURSOR_COLORS, HOST_SIZE, MARKERS, make_cursor
+from late_xsettings import late_xsettings
 from matrix import OVERLAY_STATES, OVERLAY_TARGETS, OVERLAY_TOLERANCE
 from overlay_scroll import OVERLAY_FULL, scrolling_overlay
 from permission import keyboard_permission
@@ -54,6 +55,8 @@ class GuiRun:
                 return keyboard_permission(self)
             if self.case.suite == "thin-alpha":
                 return thin_alpha_cursor(self)
+            if self.case.suite == "xsettings":
+                return late_xsettings(self)
             self.host = self.desktop("host", self.case.host_dpi, "receiver")
             self.start_host()
             if self.case.suite == "drag":

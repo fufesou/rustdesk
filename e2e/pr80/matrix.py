@@ -42,6 +42,7 @@ ASSERTION_FIELDS = {
     "dual": {"cursor": dict, "wire": dict, "input": list},
     "permission": dict.fromkeys(("enabled", "disabled", "restored"), dict),
     "thin": {"source": dict, "unscaled": dict, "scaled": dict, "video_scale": float, "input": list},
+    "xsettings": dict.fromkeys(("unpublished", "published", "settings"), dict),
 }
 
 
@@ -79,6 +80,7 @@ def first_phase():
         yield Case(f"x11-{suite}", suite)
     yield Case("x11-keyboard-permission", "permission")
     yield Case("x11-thin-alpha", "thin-alpha", cursor="thin-alpha")
+    yield Case("x11-xsettings-late-publication", "xsettings", host_dpi=200)
 
 
 def package_versions(controller, host):

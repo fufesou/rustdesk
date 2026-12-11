@@ -86,7 +86,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [cold-100-100, cold-100-200, cold-200-100, cold-200-200, compat, overlay, drag, replay, zoom, dual, permission, thin-alpha]
+        suite: [cold-100-100, cold-100-200, cold-200-100, cold-200-200, compat, overlay, drag, replay, zoom, dual, permission, thin-alpha, xsettings]
     env:
       PR80_SUITE: ${{ matrix.suite }}
     steps:
@@ -119,7 +119,7 @@ jobs:
           done
           mkdir -p "$RUNNER_TEMP/pr80-proto"
           protoc -I libs/base/protos --python_out="$RUNNER_TEMP/pr80-proto" libs/base/protos/message.proto
-      - name: Check the hidden overlay observation window
+      - name: Check desktop test assertions
         if: matrix.suite == 'overlay'
         env:
           PYTHONPATH: ${{ runner.temp }}/pr80-proto
