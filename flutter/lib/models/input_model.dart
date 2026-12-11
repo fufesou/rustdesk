@@ -1618,8 +1618,7 @@ class InputModel {
   }
 
   void onWindowBlur() {
-    _interruptFling(finishScroll: true);
-    _trackpadLastDelta = Offset.zero;
+    _interruptEnhancedTrackpadScroll();
     _relativeMouse.onWindowBlur();
   }
 
@@ -1681,8 +1680,7 @@ class InputModel {
       _lastScale = e.scale;
 
       if (scale != 0) {
-        _finishTrackpadScroll();
-        _trackpadLastDelta = Offset.zero;
+        _interruptEnhancedTrackpadScroll();
         bind.sessionSendPointer(
             sessionId: sessionId,
             msg: json.encode(
@@ -1782,6 +1780,13 @@ class InputModel {
     _fling = false;
     if (shouldFinishScroll) {
       _finishTrackpadScroll();
+    }
+  }
+
+  void _interruptEnhancedTrackpadScroll() {
+    if (_trackpadScrollAccumulator.mode != LinuxTrackpadScrollMode.legacy) {
+      _interruptFling(finishScroll: true);
+      _trackpadLastDelta = Offset.zero;
     }
   }
 
