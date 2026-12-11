@@ -20,6 +20,22 @@ const targetLoginTimeout = Duration(seconds: 15);
 const testTimeout = Duration(seconds: 55);
 const closeTimeout = Duration(seconds: 5);
 
+class NativeController extends RustdeskImpl {
+  final smoothMotion = <(int, int)>[];
+
+  NativeController(DynamicLibrary library) : super.raw(RustdeskPlatform(library));
+
+  @override
+  Future<void> sessionSendMouse(
+      {required SessionID sessionId, required String msg, dynamic hint}) {
+    final event = jsonDecode(msg) as Map<String, dynamic>;
+    if (event['type'] == 'trackpad_smooth') {
+      smoothMotion.add((int.parse(event['x']), int.parse(event['y'])));
+    }
+    return super.sessionSendMouse(sessionId: sessionId, msg: msg, hint: hint);
+  }
+}
+
 class RemoteSession {
   final FFI ffi;
   final String address;
@@ -88,6 +104,57 @@ class RemoteSession {
     // The bridge's receive port can outlive the native session-close request.
     unawaited(subscription.cancel());
   }
+
+  Future<void> checkPeer() async {
+    await loggedIn.future.timeout(targetLoginTimeout, onTimeout: () {
+      throw StateError('Missing the native peer_info login event');
+    });
+    expect(direct.isCompleted, isTrue,
+        reason: 'Missing the native connection_ready event');
+    expect(await direct.future, isTrue);
+    final peer = ffi.ffiModel.pi;
+    final backend = setting('BACKEND');
+    final mode = setting('MODE');
+    expect(peer.platform, 'Linux');
+    expect(peer.isWayland,
+        backend == 'gnome-portal' || backend == 'installed-wayland');
+    if (mode == 'high-resolution') {
+      final timer = Stopwatch()..start();
+      while (peer.platformAdditions[highResolution] != true &&
+          timer.elapsed < capabilityWait) {
+        await Future<void>.delayed(capabilityPoll);
+      }
+    }
+    expect(peer.platformAdditions[highResolution] ?? false,
+        mode == 'high-resolution');
+    expect(peer.platformAdditions[smooth] ?? false, mode == 'smooth');
+    print('Peer ${peer.version}: $mode, direct $backend');
+  }
+}
+
+Future<void> checkPortalGesture(
+    ScrollTarget target, NativeController native, bool interrupted) async {
+  final display = gFFI.ffiModel.pi.displays.single;
+  await bind.sessionSendMouse(
+      sessionId: gFFI.sessionId,
+      msg: jsonEncode({
+        'type': 'move',
+        'x': '${display.x + display.width ~/ 2}',
+        'y': '${display.y + display.height ~/ 2}',
+      }));
+  await target.checkPortal(
+    Directory(setting('PORTAL_DIR')),
+    cutTransport: interrupted
+        ? () => Process.killPid(int.parse(setting('PORTAL_PROXY_PID')))
+        : null,
+  );
+  expect(native.smoothMotion, hasLength(interrupted ? 1 : 2));
+  expect(native.smoothMotion.first, isNot((0, 0)));
+  if (interrupted) {
+    print('Controller sent one nonzero scroll before transport loss');
+  } else {
+    expect(native.smoothMotion.last, (0, 0));
+  }
 }
 
 void main() {
@@ -95,7 +162,9 @@ void main() {
       (tester) async {
     isTest = true;
     final library = DynamicLibrary.open(setting('LIBRARY'));
-    platformFFI.setBindingForTesting(RustdeskImpl(library));
+    final native =
+        setting('BACKEND') == 'gnome-portal' ? NativeController(library) : null;
+    platformFFI.setBindingForTesting(native ?? RustdeskImpl(library));
     await initGlobalFFI();
     await tester.pumpWidget(RawPointerMouseRegion(
         inputModel: gFFI.inputModel, child: const SizedBox.expand()));
@@ -105,34 +174,17 @@ void main() {
             matching: find.byType(Listener))
         .first);
     await tester.runAsync(() async {
+      final interrupted = Platform.environment['PR118_PHASE'] == 'interrupted';
       final session = RemoteSession(gFFI, setting('ADDRESS'));
       await bind.mainInit(appDir: setting('HOME'), customClientConfig: '');
       session.start(File(setting('PASSWORD_FILE')).readAsStringSync().trim());
       try {
-        await session.loggedIn.future.timeout(targetLoginTimeout,
-            onTimeout: () {
-          throw StateError('Missing the native peer_info login event');
-        });
-        expect(session.direct.isCompleted, isTrue,
-            reason: 'Missing the native connection_ready event');
-        expect(await session.direct.future, isTrue);
-        final peer = gFFI.ffiModel.pi;
-        expect(peer.platform, 'Linux');
-        expect(peer.isWayland, setting('BACKEND') == 'installed-wayland');
-        final highResolutionExpected = setting('MODE') == 'high-resolution';
-        if (highResolutionExpected) {
-          final timer = Stopwatch()..start();
-          while (peer.platformAdditions[highResolution] != true &&
-              timer.elapsed < capabilityWait) {
-            await Future<void>.delayed(capabilityPoll);
-          }
-        }
-        expect(peer.platformAdditions[highResolution] ?? false,
-            highResolutionExpected);
-        expect(peer.platformAdditions[smooth] ?? false, isFalse);
-        print(
-            'Peer ${peer.version}: ${setting('MODE')}, direct ${setting('BACKEND')}');
+        await session.checkPeer();
         final target = ScrollTarget(listener, File(setting('TARGET')));
+        if (native != null) {
+          await checkPortalGesture(target, native, interrupted);
+          if (interrupted) return;
+        }
         if (setting('CHECKS') == 'regressions') {
           await target.checkRelease(Directory(setting('GUEST_DIR')));
         }
@@ -143,7 +195,7 @@ void main() {
               gFFI, Directory(setting('GUEST_DIR')));
         }
       } finally {
-        gFFI.inputModel.waitLastFlingDone();
+        if (!interrupted) gFFI.inputModel.waitLastFlingDone();
         await session.close();
       }
     });

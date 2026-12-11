@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/gestures.dart';
@@ -17,6 +18,7 @@ const fineDrag = Offset(0, 3);
 const flickDrag = Offset(0, 32);
 const verticalHighResolution = 'REL_WHEEL_HI_RES ';
 const wheelUnitsPerDetent = 120;
+const portalDrag = Offset(0, 0.75);
 const wheelDown = PointerScrollEvent(scrollDelta: Offset(0, 1));
 const slowTrackpad = 50;
 const fastTrackpad = 150;
@@ -84,6 +86,42 @@ class ScrollTarget {
           [down, up, positive, negative].map((v) => v.toStringAsFixed(2));
       print('Axis $axis wheel and trackpad: ${values.join(", ")}');
     }
+  }
+
+  Future<void> checkPortal(Directory host,
+      {bool Function()? cutTransport}) async {
+    expect(File('${host.path}/portal-approved').existsSync(), isTrue);
+    final events = File('${host.path}/portal-axis.jsonl');
+    final before = events.readAsLinesSync().length;
+    List<dynamic> calls() =>
+        events.readAsLinesSync().skip(before).map(jsonDecode).toList();
+    final movement = {'x': 0, 'y': -portalDrag.dy, 'finish': false};
+    listener.onPointerPanZoomStart!(
+        PointerPanZoomStartEvent(timeStamp: time.elapsed));
+    await Future<void>.delayed(tick);
+    listener.onPointerPanZoomUpdate!(PointerPanZoomUpdateEvent(
+      timeStamp: time.elapsed,
+      pan: portalDrag,
+      panDelta: portalDrag,
+    ));
+    if (cutTransport == null) {
+      await Future<void>.delayed(tick);
+      listener.onPointerPanZoomEnd!(
+          PointerPanZoomEndEvent(timeStamp: time.elapsed));
+    } else {
+      final deadline = time.elapsed + capabilityWait;
+      while (calls().isEmpty && time.elapsed < deadline) {
+        await Future<void>.delayed(capabilityPoll);
+      }
+      expect(calls(), [movement]);
+      expect(cutTransport(), isTrue, reason: 'closed the active TCP transport');
+    }
+    await Future<void>.delayed(held);
+    expect(calls(), [
+      movement,
+      {'x': 0, 'y': 0, 'finish': true},
+    ]);
+    print('GNOME portal received fractional movement and one finish');
   }
 
   List<int> verticalWheel(File wheel) => wheel
