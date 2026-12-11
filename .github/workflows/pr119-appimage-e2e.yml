@@ -47,8 +47,8 @@ jobs:
             "$RD_SOURCE" "$GITHUB_SHA" "$ImageOS" "$ImageVersion" "$RD_DEB_ARTIFACT" "$digest" > "$out/provenance.txt"
           sudo apt-get update -qq
           sudo apt-get install -y -qq libarchive-tools libfuse2 dbus-x11 xvfb xauth
-          sudo pip3 install 'setuptools_scm<10' \
-            git+https://github.com/rustdesk-org/appimage-builder.git@4ea36c95c6f3e29ff3c35807c1651ba353302f21
+          sudo pip3 install 'setuptools_scm<10'
+          sudo pip3 install git+https://github.com/rustdesk-org/appimage-builder.git@4ea36c95c6f3e29ff3c35807c1651ba353302f21
           cd app/appimage
           ./build-apprun.sh x86_64
           sudo appimage-builder --skip-tests --recipe AppImageBuilder-x86_64.yml
