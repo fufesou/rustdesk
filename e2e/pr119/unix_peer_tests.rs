@@ -27,8 +27,12 @@ impl PrivateAddress {
     fn bind() -> ResultType<(Self, std::os::unix::net::UnixListener)> {
         let path = parity_tokio_ipc::dummy_endpoint();
         let listener = std::os::unix::net::UnixListener::bind(&path)?;
+        Ok((Self::register(path), listener))
+    }
+
+    fn register(path: String) -> Self {
         ADDRESS.with(|address| address.replace(Some(path.clone())));
-        Ok((Self(path), listener))
+        Self(path)
     }
 }
 
@@ -117,6 +121,75 @@ async fn uinput_rejects_non_root_before_sending() -> ResultType<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn main_ipc_reports_an_active_terminal() -> ResultType<()> {
+    use crate::{
+        ipc,
+        server::{ConnInner, E2eTerminalService as _},
+        terminal_service,
+    };
+
+    let path = parity_tokio_ipc::dummy_endpoint();
+    let incoming = parity_tokio_ipc::Endpoint::new(path.clone()).incoming()?;
+    let _address = PrivateAddress::register(path.clone());
+    let listener = tokio::spawn(ipc::start_with_listener("", incoming));
+    let initial_count = query_terminal_count(path.clone()).await?;
+    assert_eq!(initial_count, 0);
+
+    let id = terminal_service::generate_service_id();
+    let service = terminal_service::new(id.clone(), false, None);
+    service.on_subscribe(ConnInner::new(1, None, None));
+    let result = check_active_terminal(id, path).await;
+    service.join();
+    listener.abort();
+    result
+}
+
+#[cfg(target_os = "linux")]
+async fn check_active_terminal(id: String, path: String) -> ResultType<()> {
+    use base::message_proto::{CloseTerminal, OpenTerminal, TerminalAction};
+
+    const TERMINAL_ID: i32 = 1;
+    const ROWS: u32 = 24;
+    const COLUMNS: u32 = 80;
+    let mut terminal = crate::terminal_service::TerminalServiceProxy::new(id, None, None);
+    let mut action = TerminalAction::new();
+    action.set_open(OpenTerminal {
+        terminal_id: TERMINAL_ID,
+        rows: ROWS,
+        cols: COLUMNS,
+        ..Default::default()
+    });
+    let reply = terminal
+        .handle_action(&action)?
+        .expect("The terminal open action returned no reply");
+    assert!(
+        reply.opened().success && reply.opened().pid > 0,
+        "{reply:?}"
+    );
+
+    let count = query_terminal_count(path).await;
+    action.set_close(CloseTerminal {
+        terminal_id: TERMINAL_ID,
+        ..Default::default()
+    });
+    terminal.handle_action(&action)?;
+    assert_eq!(count?, 1);
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+async fn query_terminal_count(path: String) -> ResultType<usize> {
+    tokio::task::spawn_blocking(move || {
+        ADDRESS.with(|value| value.replace(Some(path)));
+        let count = crate::ipc::get_terminal_session_count();
+        ADDRESS.with(|value| value.replace(None));
+        count
+    })
+    .await?
 }
 
 #[cfg(target_os = "macos")]

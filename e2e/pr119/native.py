@@ -16,6 +16,7 @@ PR_TESTS = {
     "linux": [
         "ipc::unix_credentials::e2e_peer_tests::main_rejects_wrong_uid_before_sending",
         "ipc::unix_credentials::e2e_peer_tests::uinput_rejects_non_root_before_sending",
+        "ipc::unix_credentials::e2e_peer_tests::main_ipc_reports_an_active_terminal",
         "ipc::unix_credentials::tests::main_and_uinput_accept_unlinked_executable",
         "ipc::unix_credentials::tests::scoped_server_uids",
         "ipc::unix_credentials::tests::service_sync_requires_main_listener_owner",
@@ -107,7 +108,13 @@ def register_unix_fixture():
         "    #[cfg(test)]\n"
         "    let path = private.as_deref().unwrap_or(path);\n",
     )
-    if sys.platform == "darwin":
+    if sys.platform == "linux":
+        insert_once(
+            Path("src/server.rs"),
+            "mod service;\n",
+            "#[cfg(test)]\npub(crate) use service::Service as E2eTerminalService;\n",
+        )
+    elif sys.platform == "darwin":
         insert_once(
             Path("src/ipc/auth.rs"),
             "        peer_pid_from_fd(self.inner.get_ref().as_raw_fd())\n",
