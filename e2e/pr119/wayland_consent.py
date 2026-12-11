@@ -10,6 +10,7 @@ import time
 
 CONSENT_TIMEOUT = 20
 DIALOG_CLOSE_TIMEOUT = 8
+QMP_ABSOLUTE_MAX = 0x7FFF
 PORTAL_LABEL_WORDS = {"allow", "cancel", "choose", "desktop", "remote", "screen", "share"}
 
 
@@ -72,6 +73,18 @@ def virtual_console(monitor):
                 raise RuntimeError("The virtual console did not send a QMP greeting")
             qmp(stream, "qmp_capabilities")
             yield stream
+
+
+def focus_guest_target(monitor):
+    motion = [
+        {"type": "abs", "data": {"axis": "x", "value": QMP_ABSOLUTE_MAX * 3 // 8}},
+        {"type": "abs", "data": {"axis": "y", "value": QMP_ABSOLUTE_MAX // 2}},
+    ]
+    press = {"type": "btn", "data": {"button": "left", "down": True}}
+    release = {"type": "btn", "data": {"button": "left", "down": False}}
+    with virtual_console(monitor) as stream:
+        qmp(stream, "input-send-event", events=motion + [press])
+        qmp(stream, "input-send-event", events=[release])
 
 
 def approve_screen_share(monitor):

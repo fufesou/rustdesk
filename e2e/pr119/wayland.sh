@@ -164,7 +164,7 @@ printf 'Phase: delivering authenticated remote input\n'
 wait_for_desktop_server | tee "$out/session.txt"
 desktop_processes | tee "$out/processes-before-login.txt"
 if [[ "$capture" == portal ]]; then observe_portal_calls; fi
-if ! PYTHONPATH="$fixture:$PYTHONPATH" timeout 260s \
+if ! timeout 260s \
     python3 "$scripts/wayland_controller.py" "$guest_share" "$state/guest/consent-monitor" "$capture" 2>&1 |
     tee "$out/remote-input.txt"; then
     printf 'FAIL: authenticated remote input was not delivered\n'

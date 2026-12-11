@@ -8,8 +8,7 @@ import time
 
 import controller
 from controller import HOST, PORT, Session, proto
-from portal_probe import click_guest
-from wayland_consent import approve_screen_share, virtual_console
+from wayland_consent import approve_screen_share, focus_guest_target
 
 MARKER = "pr119wayland"
 EVENT_TIMEOUT = 8
@@ -91,8 +90,7 @@ def show_target(session, guest, monitor):
     wait_for_file(guest / "target-visible", lambda state: state == "yes")
     session.wait_for("the first video frame", lambda msg: msg.HasField("video_frame"))
     # Focus the fullscreen test window from the local console before testing remote input.
-    with virtual_console(monitor) as stream:
-        click_guest(stream, (0.375, 0.5))
+    focus_guest_target(monitor)
 
 
 def verify_input(session, display, guest):
