@@ -28,8 +28,8 @@ from ime import (
     wait_for,
 )
 from hardware import (
-    KEY_A, KEY_B, KEY_DOWN, KEY_E, KEY_LEFT, KEY_LEFT_SHIFT, KEY_RIGHT_ALT, KEY_TAB, KEY_UP,
-    expect_shift_tab, send_hardware_chord, send_hardware_events,
+    KEY_A, KEY_B, KEY_DOWN, KEY_LEFT, KEY_LEFT_SHIFT, KEY_TAB, KEY_UP,
+    expect_shift_tab, send_hardware_chord, send_hardware_events, verify_german_altgr,
 )
 from keyboard_setup import enable_german_hardware, enable_korean, gboard_bounds, tap_gboard_label
 
@@ -132,12 +132,15 @@ def korean_keyboard():
         expect_text(prefix + syllable, f"Gboard Korean {action}")
 
 
-def korean_shift_tab():
+def korean_shift_tab(*, after_return=False):
     open_keyboard_in_editor()
     open_korean_keyboard()
     for letter in "rkr":
         key(letter)
     expect_text("각", "Korean precondition for Shift+Tab (the chord has not been sent)")
+    if after_return:
+        key("Return")
+        expect_text("각\n", "Return committed 각 before Shift+Tab")
     send_hardware_chord(KEY_LEFT_SHIFT, KEY_TAB)
     failures = []
     try:
@@ -145,7 +148,8 @@ def korean_shift_tab():
     except AssertionError as error:
         print(f"FAIL Korean Shift+Tab: {error}", flush=True)
         failures.append(str(error))
-    key("Return")
+    if not after_return:
+        key("Return")
     for letter in "rk":
         key(letter)
     try:
@@ -176,11 +180,7 @@ def altgr_keyboard():
     open_keyboard_in_editor()
     expect_text("", "The German AltGr case started in an empty editor")
     ensure_english_gboard()
-    command("setxkbmap", "de")
-    send_hardware_chord(KEY_RIGHT_ALT, KEY_E)
-    expect_text("€", "Physical German AltGr+E inserted € while Gboard was open")
-    key("a")
-    expect_text("€a", "Native typing continued after releasing physical AltGr")
+    verify_german_altgr()
 
 
 def native_keyboard():
@@ -276,6 +276,7 @@ def main():
     parser.add_argument("api", choices=("29", "34"))
     cases = {
         "korean-shift-tab": (korean_shift_tab, enable_korean),
+        "korean-shift-tab-after-return": (lambda: korean_shift_tab(after_return=True), enable_korean),
         "korean-words": (korean_words, enable_korean),
         "german-altgr": (altgr_keyboard, enable_german_hardware),
     }

@@ -3,7 +3,7 @@
 import re
 import shlex
 
-from ime import TAB_EVENTS, keyboard_is_visible, shell, wait_for
+from ime import TAB_EVENTS, command, expect_text, key, keyboard_is_visible, shell, wait_for
 from keyboard_setup import HARDWARE_KEYBOARD
 
 EMULATOR_KEYBOARD = rf'(/dev/input/event\d+)\n\s+name:\s+"{re.escape(HARDWARE_KEYBOARD)}"'
@@ -36,6 +36,16 @@ def send_hardware_chord(modifier, keycode):
     if not keyboard_is_visible():
         raise AssertionError("Gboard was hidden before the physical key chord")
     send_hardware_events(((modifier, KEY_DOWN), (keycode, KEY_DOWN), (keycode, KEY_UP), (modifier, KEY_UP)))
+
+
+def verify_german_altgr():
+    command("setxkbmap", "de")
+    send_hardware_chord(KEY_RIGHT_ALT, KEY_E)
+    expect_text("€", "Physical German AltGr+E inserted € while Gboard was open")
+    send_hardware_events(((KEY_E, KEY_DOWN), (KEY_E, KEY_UP)))
+    expect_text("€e", "The same physical E typed e after AltGr was released")
+    key("a")
+    expect_text("€ea", "On-screen typing continued after the physical E")
 
 
 def tab_events():
