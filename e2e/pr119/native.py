@@ -14,11 +14,16 @@ SUITE_FILTERS = {
 }
 PR_TESTS = {
     "linux": [
+        "ipc::unix_credentials::e2e_peer_tests::main_checks_kernel_uid_on_private_connection",
+        "ipc::unix_credentials::e2e_peer_tests::uinput_checks_kernel_uid_on_private_connection",
         "ipc::unix_credentials::tests::main_and_uinput_accept_unlinked_executable",
         "ipc::unix_credentials::tests::scoped_server_uids",
         "ipc::unix_credentials::tests::service_sync_requires_main_listener_owner",
     ],
-    "darwin": ["ipc::unix_credentials::tests::scoped_server_uids"],
+    "darwin": [
+        "ipc::unix_credentials::e2e_peer_tests::main_checks_kernel_uid_on_private_connection",
+        "ipc::unix_credentials::tests::scoped_server_uids",
+    ],
     "win32": [
         "ipc::ipc_auth::tests::windows_main_peer_requires_the_expected_account",
         "ipc::ipc_windows::tests::windows_cm_accepts_the_expected_user_and_session",
@@ -77,12 +82,20 @@ def run_tests(executable, result, required):
 def main():
     out = Path(os.environ["RUNNER_TEMP"]) / "pr119-evidence"
     frontend = os.environ["RD_FRONTEND"]
+    pr = os.environ["RD_VARIANT"] == "pr"
+    if pr and sys.platform in {"linux", "darwin"}:
+        # Register the fixture in the disposable source checkout so it can call the real guards.
+        with Path("src/ipc/unix_credentials.rs").open("a", encoding="utf-8") as source:
+            source.write(
+                '\n#[cfg(test)]\n#[path = "../../../e2e/pr119/unix_peer_tests.rs"]\n'
+                'mod e2e_peer_tests;\n'
+            )
     executable = build_test_binary(frontend, out.parent / "pr119-cargo.jsonl")
     with executable.open("rb") as artifact:
         digest = hashlib.file_digest(artifact, "sha256").hexdigest()
     with (out / "provenance.txt").open("a", encoding="utf-8") as log:
         log.write(f"Native test executable SHA-256: {digest}\n")
-    required = platform_tests(frontend) if os.environ["RD_VARIANT"] == "pr" else []
+    required = platform_tests(frontend) if pr else []
     run_tests(executable, out / "native.txt", required)
 
 

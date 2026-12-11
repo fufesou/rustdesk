@@ -3,7 +3,7 @@ name: PR 119 desktop IPC E2E
 on:
   push:
     branches: [e2e/pr119-desktop-ipc]
-    paths: [.github/workflows/pr119-desktop-ipc-e2e.yml, e2e/pr119/native.py, e2e/pr119/main_ipc.py, e2e/pr119/compat*]
+    paths: [.github/workflows/pr119-desktop-ipc-e2e.yml, e2e/pr119/native.py, e2e/pr119/main_ipc.py, e2e/pr119/compat*, e2e/pr119/unix_peer_tests.rs]
 
 permissions:
   actions: read
