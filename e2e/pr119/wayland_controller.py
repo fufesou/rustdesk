@@ -6,6 +6,7 @@ import socket
 import sys
 import time
 
+import controller
 from controller import HOST, PORT, LEFT_DOWN, LEFT_UP, MOUSE_MOVE, Session, proto
 from wayland_consent import approve_screen_share
 
@@ -81,6 +82,8 @@ def verify_input(session, display, guest):
 def main():
     guest = Path(sys.argv[1])
     os.environ["RD_E2E_PASSWORD"] = (guest / "password").read_text().strip()
+    # Allow the installed host's three-minute portal wait to report its result.
+    controller.TIMEOUT = 200
     with socket.create_connection((HOST, PORT), timeout=15) as sock:
         session = WaylandSession(sock, Path(sys.argv[2]))
         display = session.login()

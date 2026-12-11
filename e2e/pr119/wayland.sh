@@ -59,11 +59,28 @@ wait_for_desktop_server() {
         exit 1'
 }
 
+observe_portal_calls() {
+    guest bash -s <<'PORTAL_TRACE'
+set -eu
+export XDG_RUNTIME_DIR="/run/user/$(id -u)"
+export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"
+command -v dbus-monitor >/dev/null
+stdbuf -oL timeout 220s dbus-monitor --profile --session \
+    "type='method_call',interface='org.freedesktop.portal.ScreenCast'" \
+    "type='method_call',interface='org.freedesktop.portal.RemoteDesktop'" \
+    "type='signal',interface='org.freedesktop.portal.Request',member='Response'" \
+    </dev/null >"$XDG_RUNTIME_DIR/pr119-portal-calls" 2>&1 &
+PORTAL_TRACE
+}
+
 finish() {
     local status=$?
     if [[ -f "$state/guest/qemu.pid" ]]; then
         if (( status != 0 )); then
             desktop_processes 2>/dev/null | tee "$out/processes-after-login.txt" || true
+            guest 'cat "/run/user/$(id -u)/pr119-portal-calls"' 2>/dev/null |
+                awk '$NF ~ /^(CreateSession|SelectDevices|SelectSources|Start|OpenPipeWireRemote|Response)$/ {print "Portal:", $NF}' |
+                tee "$out/portal-calls.txt" || true
             guest 'export XDG_RUNTIME_DIR="/run/user/$(id -u)"
                 for unit in xdg-desktop-portal xdg-desktop-portal-gnome pipewire wireplumber; do
                     printf "%s: " "$unit"
@@ -77,7 +94,7 @@ finish() {
                 sudo journalctl -k -b --no-pager;
                 sudo bash -c "tail -n 80 /root/.local/share/logs/RustDesk/{,*/}*.log" 2>/dev/null;
                 tail -n 80 "$HOME"/.local/share/logs/RustDesk/{,*/}*.log 2>/dev/null' 2>/dev/null |
-                grep -Eio 'UInput (keyboard|mouse) created|permission denied|panicked at [a-z0-9_./:-]+|memory allocation of [0-9]+ bytes failed|segmentation fault|segfault at|traps: |status=[0-9]+/[a-z]+|failed to [a-z]+ (the )?(portal|display|pipewire|socket)|connection reset|session terminated|fatal pipewire error|Wayland portal handshake failed|failed scrap|failed to get capturer display info|org\.freedesktop\.portal\.Error\.[a-z]+|restarting --server|restart server|ipc is occupied by another process|--server exited exit status: [0-9]+' |
+                grep -Eio 'UInput (keyboard|mouse) created|permission denied|panicked at [a-z0-9_./:-]+|memory allocation of [0-9]+ bytes failed|segmentation fault|segfault at|traps: |status=[0-9]+/[a-z]+|failed to [a-z]+ (the )?(portal|display|pipewire|socket)|connection reset|session terminated|fatal pipewire error|Wayland portal handshake failed|wl-stage:[a-z-]+:[a-z-]+|failed scrap|failed to get capturer display info|org\.freedesktop\.portal\.Error\.[a-z]+|restarting --server|restart server|ipc is occupied by another process|--server exited exit status: [0-9]+' |
                 sort -u | tee "$out/diagnostics.txt" || true
         fi
         kill "$(cat "$state/guest/qemu.pid")" 2>/dev/null || true
@@ -130,7 +147,8 @@ fi
 printf 'Phase: delivering authenticated remote input\n'
 wait_for_desktop_server | tee "$out/session.txt"
 desktop_processes | tee "$out/processes-before-login.txt"
-if ! timeout 55s python3 "$scripts/wayland_controller.py" "$guest_share" "$state/guest/consent-monitor" 2>&1 |
+observe_portal_calls
+if ! timeout 225s python3 "$scripts/wayland_controller.py" "$guest_share" "$state/guest/consent-monitor" 2>&1 |
     tee "$out/remote-input.txt"; then
     printf 'FAIL: authenticated remote input was not delivered\n'
     status=1
