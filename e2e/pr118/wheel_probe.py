@@ -1,5 +1,6 @@
 """Observe the installed guest's RustDesk high-resolution wheel."""
 
+from contextlib import closing
 import json
 import os
 from pathlib import Path
@@ -44,7 +45,7 @@ def assert_libinput(wheel):
 def observe(directory):
     import evdev
 
-    with wait_for_wheel(evdev) as wheel:
+    with closing(wait_for_wheel(evdev)) as wheel:
         if wheel.info.bustype != BUS_VIRTUAL:
             raise RuntimeError(f"Expected BUS_VIRTUAL, got bus {wheel.info.bustype:#x}")
         assert_libinput(wheel)

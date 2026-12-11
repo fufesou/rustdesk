@@ -77,7 +77,8 @@ class RemoteSession {
         await ffi.ffiModel.startEventListener(ffi.sessionId, address)(message);
       case 'msgbox':
         if (message['type'] == 'error' && !loggedIn.isCompleted) {
-          loggedIn.completeError(StateError('Native controller login failed'));
+          loggedIn.completeError(
+              StateError('Native controller login failed: ${message['text']}'));
         }
     }
   }
@@ -118,8 +119,16 @@ void main() {
         final peer = gFFI.ffiModel.pi;
         expect(peer.platform, 'Linux');
         expect(peer.isWayland, setting('BACKEND') == 'installed-wayland');
+        final highResolutionExpected = setting('MODE') == 'high-resolution';
+        if (highResolutionExpected) {
+          final timer = Stopwatch()..start();
+          while (peer.platformAdditions[highResolution] != true &&
+              timer.elapsed < capabilityWait) {
+            await Future<void>.delayed(capabilityPoll);
+          }
+        }
         expect(peer.platformAdditions[highResolution] ?? false,
-            setting('MODE') == 'high-resolution');
+            highResolutionExpected);
         expect(peer.platformAdditions[smooth] ?? false, isFalse);
         print(
             'Peer ${peer.version}: ${setting('MODE')}, direct ${setting('BACKEND')}');

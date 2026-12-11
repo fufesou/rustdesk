@@ -32,6 +32,7 @@ start_portable() {
     sudo useradd --system --no-create-home --home-dir "$host_home" pr118host
     sudo install -d -m 755 -o pr118host "$host_home"
     sudo install -d -m 700 -o pr118host "$host_home/runtime"
+    install -m 644 "$scripts/portable.py" "$test_dir/portable.py"
     export PR118_PASSWORD_FILE="$PR118_HOME/password" PR118_TARGET="$host_home/position"
     (umask 077; python3 -c 'import secrets; print(secrets.token_hex(16))' > "$PR118_PASSWORD_FILE")
     sudo install -m 600 -o pr118host "$PR118_PASSWORD_FILE" "$host_home/password"
@@ -39,7 +40,7 @@ start_portable() {
         XDG_CONFIG_HOME="$host_home/config" XDG_RUNTIME_DIR="$host_home/runtime" \
         XDG_SESSION_TYPE=x11 LD_LIBRARY_PATH="$bundle/usr/share/rustdesk/lib" \
         dbus-run-session -- xvfb-run -a -s '-screen 0 1280x800x24 -nolisten tcp' \
-        /usr/bin/python3 "$scripts/portable.py" "$bundle" "$host_home/password" "$PR118_TARGET" \
+        /usr/bin/python3 "$test_dir/portable.py" "$bundle" "$host_home/password" "$PR118_TARGET" \
         > "$test_dir/host.log" 2>&1 &
     host_pid=$!
     for attempt in {1..35}; do
