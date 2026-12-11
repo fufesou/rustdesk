@@ -181,6 +181,8 @@ def native_keyboard():
     select_gboard_layout("QWERTY")
     key("a")
     expect_text(prefix + "a", "Gboard resumed English input after Korean")
+    # The editor consumes Tab, so a late duplicate would not change its text.
+    expect_shift_tab()
 
 
 def legacy_toolbar_visible():

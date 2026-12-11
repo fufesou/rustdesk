@@ -145,6 +145,24 @@ def check_text(history, expected):
         raise AssertionError(f"{error}. Receiver edits: {history()!r}") from error
 
 
+def abbreviated_pinyin(keyboard, history):
+    before = history()
+    prefix = before[-1]
+    greeting = prefix + "你好"
+    question = greeting + "吗"
+    compose(keyboard, history, "nh", "你好")
+    check_text(history, greeting)
+    compose(keyboard, history, "ma", "吗")
+    check_text(history, question)
+    keyboard.tap(keyboard.locate("Button", "Return"))
+    check_text(history, question + "\n")
+    edits = history()[len(before):]
+    expected = [greeting, question, question + "\n"]
+    if edits not in (expected, [prefix + "你", *expected]):
+        raise AssertionError(f"Unexpected receiver edits during abbreviated Pinyin: {edits!r}")
+    print("PASS: nh committed 你好 once and typing continued to 你好吗")
+
+
 def run(keyboard, history):
     # Return confirms the receiver is live before checking that preedit stays local.
     keyboard.tap(keyboard.locate("Button", "Return"))
@@ -170,6 +188,7 @@ def run(keyboard, history):
     if observed not in (expected, expected[:1] + ["\n你"] + expected[1:]):
         raise AssertionError(f"Unexpected receiver edit during Pinyin input: {observed!r}")
     print("PASS: cancelling Pinyin preserved the remote text; candidate selection and Backspace after reopening worked")
+    abbreviated_pinyin(keyboard, history)
 
 
 if __name__ == "__main__":

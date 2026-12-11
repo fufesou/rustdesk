@@ -5,7 +5,7 @@ import re
 import time
 
 from ime import (
-    APP, EVIDENCE, HEIGHT, WIDTH, adb, expect_text, key, keyboard_bounds, keyboard_is_visible,
+    APP, EVIDENCE, HEIGHT, WIDTH, adb, choose_tomorrow, expect_text, key, keyboard_bounds, keyboard_is_visible,
     open_keyboard, remote_keybar_is_visible, screen, screenshot, shell, wait_for, write_phone_options,
 )
 
@@ -76,3 +76,11 @@ def replace_word(dismiss_keyboard):
     for letter in " now":
         key(letter, bounds)
     expect_text("go now.", "Gboard inserted the replacement word before the period")
+    for letter in " or tomorow":
+        key(letter, bounds)
+    expect_text("go now or tomorow.", "The misspelling appeared before the existing period")
+    choose_tomorrow()
+    expect_text(("go now or tomorrow.", "go now or tomorrow ."),
+                "The Gboard candidate corrected the word before the period")
+    key("a", bounds)
+    expect_text("go now or tomorrow a.", "Typing after the candidate kept the caret before the period")
