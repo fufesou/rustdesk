@@ -58,14 +58,12 @@ jobs:
           run-id: ${{ matrix.run }}
           name: bridge-artifact
           path: app
-      - name: Ensure LLVM and pkg-config are available
+      - name: Verify Xcode and pkg-config are available
         timeout-minutes: 10
         env:
           HOMEBREW_NO_AUTO_UPDATE: '1'
         run: |
-          if [[ -z "$(brew list --versions llvm)" ]]; then
-            brew install llvm
-          fi
+          xcrun --find clang
           if ! command -v pkg-config; then
             brew install pkg-config
           fi
