@@ -12,6 +12,7 @@ from desktop import Blocked, Desktop, POLL_SECONDS, listening, run, video_marker
 from fixture import CURSOR_COLORS, HOST_SIZE, MARKERS, make_cursor
 from protocol import REPLAY_DENSITY, REPLAY_IDS, observe, replay_peer
 from x11 import color_bounds, cursor_image, frame
+from zoom import zoom_resize
 
 
 SECOND_ADDRESS = "127.0.0.2:21118"
@@ -55,6 +56,8 @@ class GuiRun:
             self.start_host()
             if self.case.suite == "drag":
                 return self.drag()
+            if self.case.suite == "zoom":
+                return zoom_resize(self)
             return self.native()
 
     def desktop(self, role, dpi, name):
