@@ -28,8 +28,8 @@ from ime import (
     wait_for,
 )
 from hardware import (
-    KEY_A, KEY_B, KEY_DOWN, KEY_LEFT, KEY_LEFT_SHIFT, KEY_TAB, KEY_UP,
-    expect_shift_tab, send_hardware_chord, send_hardware_events, verify_german_altgr,
+    KEY_A, KEY_B, KEY_DOWN, KEY_LEFT, KEY_LEFT_SHIFT, KEY_TAB, KEY_UP, KOREAN_TAP_INTERVAL_SECONDS,
+    expect_shift_tab, send_hardware_chord, send_hardware_events, verify_german_altgr, verify_korean_shift_tab,
 )
 from keyboard_setup import enable_german_hardware, enable_korean, gboard_bounds, tap_gboard_label
 
@@ -42,7 +42,6 @@ TOOLBAR_BLUE = bytes((0, 113, 255))
 ICON_WHITE = bytes((255, 255, 255))
 LEFT_EVENTS = ["down", "up"]
 ENGLISH_TEXT = "des\na\ntomorrow works"
-KOREAN_TAP_INTERVAL_SECONDS = 0.35
 
 
 def open_keyboard_in_editor():
@@ -104,7 +103,13 @@ def select_gboard_layout(label):
 
 
 def open_korean_keyboard():
-    select_gboard_layout("두벌식")
+    def selected():
+        return re.search(r"^\s*currentEntry=.*?languageTag=ko, variant=korean_two_bulsik,",
+                         shell("dumpsys", "input_method"), re.MULTILINE)
+
+    if not selected():
+        select_gboard_layout("두벌식")
+    wait_for("Gboard did not activate Korean 2-Bulsik", selected)
     screenshot("korean-keyboard")
 
 
@@ -135,30 +140,7 @@ def korean_keyboard():
 def korean_shift_tab(*, after_return=False):
     open_keyboard_in_editor()
     open_korean_keyboard()
-    for letter in "rkr":
-        key(letter)
-    if after_return:
-        key("Return")
-    expected = "각\n" if after_return else "각"
-    expect_text(expected, "Korean precondition for Shift+Tab (the chord has not been sent)")
-    send_hardware_chord(KEY_LEFT_SHIFT, KEY_TAB)
-    failures = []
-    try:
-        expect_shift_tab()
-    except AssertionError as error:
-        print(f"FAIL Korean Shift+Tab: {error}", flush=True)
-        failures.append(str(error))
-    if not after_return:
-        key("Return")
-    for letter in "rk":
-        key(letter)
-    try:
-        expect_text("각\n가", "Korean input continued after Shift+Tab")
-    except AssertionError as error:
-        print(f"FAIL Korean text: {error}", flush=True)
-        failures.append(str(error))
-    if failures:
-        raise AssertionError("\n".join(failures))
+    verify_korean_shift_tab(after_return=after_return)
 
 
 def korean_words():

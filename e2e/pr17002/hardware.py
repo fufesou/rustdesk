@@ -2,8 +2,9 @@
 
 import re
 import shlex
+import time
 
-from ime import TAB_EVENTS, command, expect_text, key, keyboard_is_visible, shell, wait_for
+from ime import TAB_EVENTS, command, expect_text, key, keyboard_is_visible, screenshot, shell, wait_for
 from keyboard_setup import HARDWARE_KEYBOARD
 
 EMULATOR_KEYBOARD = rf'(/dev/input/event\d+)\n\s+name:\s+"{re.escape(HARDWARE_KEYBOARD)}"'
@@ -14,6 +15,7 @@ KEY_RIGHT_ALT, KEY_E = "100", "18"
 KEY_A, KEY_LEFT, KEY_B = "30", "105", "48"
 KEY_DOWN, KEY_UP = "1", "0"
 HARDWARE_KEY_INTERVAL_SECONDS = 0.15
+KOREAN_TAP_INTERVAL_SECONDS = 0.35
 SHIFT_TAB_EVENTS = ["Shift_L down False", "ISO_Left_Tab down True", "ISO_Left_Tab up True", "Shift_L up True"]
 
 
@@ -63,3 +65,47 @@ def expect_shift_tab():
     if events != SHIFT_TAB_EVENTS:
         raise AssertionError(f"Expected one shifted Tab press and one Tab release, got {events!r}")
     print("PASS X11 received exactly one shifted Tab press and one Tab release", flush=True)
+
+
+def wait_for_korean_composition(*, active):
+    def matches():
+        state = shell("dumpsys", "input_method")
+        bounds = re.search(r"\bmCursorCandStart=(-?\d+) mCursorCandEnd=(-?\d+)", state)
+        if not bounds:
+            return False
+        start, end = map(int, bounds.groups())
+        return 0 <= start < end if active else (start, end) == (-1, -1)
+
+    phase = "active" if active else "committed"
+    wait_for(f"Android did not report {phase} Korean composition", matches)
+    screenshot(f"korean-{phase}")
+
+
+def verify_korean_shift_tab(*, after_return):
+    failures = []
+
+    def check(probe, *args):
+        try:
+            probe(*args)
+        except AssertionError as error:
+            print(f"FAIL {error}", flush=True)
+            failures.append(str(error))
+
+    for letter in "rkr":
+        key(letter)
+        time.sleep(KOREAN_TAP_INTERVAL_SECONDS)
+    if after_return:
+        wait_for_korean_composition(active=True)
+        key("Return")
+    expected = "각\n" if after_return else "각"
+    check(expect_text, expected, "Korean text before Shift+Tab")
+    wait_for_korean_composition(active=not after_return)
+    send_hardware_chord(KEY_LEFT_SHIFT, KEY_TAB)
+    if not after_return:
+        key("Return")
+    for letter in "rk":
+        key(letter)
+    check(expect_text, "각\n가", "Korean input continued after Shift+Tab")
+    check(expect_shift_tab)
+    if failures:
+        raise AssertionError("\n".join(failures))
