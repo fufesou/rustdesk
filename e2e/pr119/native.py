@@ -31,6 +31,8 @@ PR_TESTS = {
         "ipc::ipc_windows::tests::windows_cm_accepts_the_expected_user_and_session",
         "ipc::ipc_windows::tests::windows_ipc_rejects_untrusted_server_before_sending",
         "ipc::ipc_windows::e2e_pipe_tests::cm_verifies_server_before_sending",
+        "ipc::ipc_windows::e2e_pipe_tests::main_listener_enforces_the_expected_account",
+        "ipc::ipc_windows::e2e_pipe_tests::cm_checks_the_protected_main_pipe_pid",
         "server::terminal_helper::tests::terminal_pipes_verify_the_client_process",
     ],
 }
@@ -85,9 +87,9 @@ def run_tests(executable, result, required):
 
 def insert_once(path, anchor, insertion, *, before=False):
     source = path.read_text(encoding="utf-8")
-    if source.count(anchor) != 1 or insertion in source:
-        raise RuntimeError(f"Cannot register the private IPC fixture in {path}")
     replacement = insertion + anchor if before else anchor + insertion
+    if source.count(anchor) != 1 or replacement in source:
+        raise RuntimeError(f"Cannot register the private IPC fixture in {path}")
     path.write_text(source.replace(anchor, replacement), encoding="utf-8")
 
 
@@ -127,11 +129,12 @@ def register_unix_fixture():
 
 
 def register_windows_fixture():
+    # Only the private pipe fixtures supply synthetic identity observations.
     path = Path("src/ipc/windows.rs")
     with path.open("a", encoding="utf-8") as source:
         source.write(
             '\n#[cfg(test)]\n#[path = "../../../e2e/pr119/windows_pipe_tests.rs"]\n'
-            'mod e2e_pipe_tests;\n'
+            'pub(super) mod e2e_pipe_tests;\n'
         )
     insert_once(
         path,
@@ -140,6 +143,39 @@ def register_windows_fixture():
         "    if let Some(pid) = e2e_pipe_tests::simulated_server_pid() {\n"
         "        return Ok(pid);\n"
         "    }\n",
+    )
+    insert_once(
+        Path("src/ipc/auth.rs"),
+        "        let expected_sid = expected_sid_result\n",
+        "        #[cfg(test)]\n"
+        "        let expected_sid_result = super::ipc_windows::e2e_pipe_tests::expected_account()\n"
+        "            .map(Ok).or(expected_sid_result);\n",
+        before=True,
+    )
+    insert_once(
+        Path("src/ipc/auth.rs"),
+        "        let peer_is_elevated = peer_is_elevated_result\n",
+        "        #[cfg(test)]\n"
+        "        let peer_is_elevated_result = if super::ipc_windows::e2e_pipe_tests::expected_account().is_some() {\n"
+        "            Some(Ok(false))\n"
+        "        } else {\n"
+        "            peer_is_elevated_result\n"
+        "        };\n",
+        before=True,
+    )
+    insert_once(
+        path,
+        "        let system = owner_string == SYSTEM_SID;\n",
+        "        #[cfg(test)]\n"
+        "        let system = system || (require_system && e2e_pipe_tests::protected_main_path().is_some());\n",
+    )
+    cm = Path("src/ipc/windows_cm.rs")
+    insert_once(cm, "async fn verify_system_host(client_pid: u32)", "pub(super) ", before=True)
+    insert_once(
+        cm,
+        '    let main_path = Config::ipc_path("");\n',
+        "    #[cfg(test)]\n"
+        "    let main_path = super::e2e_pipe_tests::protected_main_path().unwrap_or(main_path);\n",
     )
 
 
