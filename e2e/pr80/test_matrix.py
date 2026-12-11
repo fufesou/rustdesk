@@ -9,6 +9,7 @@ import unittest
 
 from inputs import BRIDGE_FILES, SOURCES, peer_input, sha256
 from matrix import WIN32_XOR_EVIDENCE, acceptance, extension_matrix, first_phase
+from permission_evidence import forbidden_raster_errors
 
 
 class AcceptanceTest(unittest.TestCase):
@@ -146,6 +147,21 @@ class AcceptanceTest(unittest.TestCase):
                 result = self.result(**case, assertions=evidence)
                 self.assertEqual(result["status"], "failed")
                 self.assertIn(reason, result["reason"])
+
+
+class ForbiddenRasterTest(unittest.TestCase):
+    def test_forbidden_cursor_keeps_the_baseline_raster_when_host_dpi_changes(self):
+        baseline = {"size": [32, 32], "hotspot": [0, 0], "pixels_sha256": "a" * 64}
+        rows = [{"suite": suite, "status": "passed",
+                 "assertions": {"disabled": {"cursor": {**baseline, "pointer": pointer}}}}
+                for suite, pointer in (("permission", [200, 350]), ("permission-hidpi", [145, 390]))]
+        self.assertEqual(forbidden_raster_errors(rows), [])
+        for field, changed in (("size", [16, 16]), ("hotspot", [1, 0]), ("pixels_sha256", "b" * 64)):
+            with self.subTest(field=field):
+                cursor = rows[1]["assertions"]["disabled"]["cursor"]
+                cursor[field] = changed
+                self.assertIn("host DPI", forbidden_raster_errors(rows)[0])
+                cursor[field] = baseline[field]
 
 
 class ExtendedCoverageTest(unittest.TestCase):

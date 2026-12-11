@@ -8,6 +8,7 @@ from pathlib import Path
 import sys
 
 from inputs import SOURCES, peer_input
+from permission_evidence import forbidden_raster_errors
 from xsettings_evidence import xsettings_error
 
 
@@ -258,6 +259,7 @@ def acceptance(directory, *, test_commit, packages):
             report.append(entries[0])
         else:
             report.append({**expected[key], "status": "missing" if not entries else "failed", "reason": reason})
+    errors.extend(forbidden_raster_errors(report))
     return report, errors
 
 
