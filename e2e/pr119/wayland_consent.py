@@ -1,5 +1,6 @@
 """Approve the visible screen-sharing request with the disposable VM's keyboard."""
 
+from contextlib import contextmanager
 import csv
 import json
 import socket
@@ -61,10 +62,8 @@ def confirm_dialog(stream, image):
     raise RuntimeError("The guest's screen-sharing dialog stayed open after pressing Share")
 
 
-def approve_screen_share(monitor):
-    image = monitor.with_suffix(".ppm")
-    deadline = time.monotonic() + CONSENT_TIMEOUT
-    visible_labels = set()
+@contextmanager
+def virtual_console(monitor):
     with socket.socket(socket.AF_UNIX) as sock:
         sock.settimeout(5)
         sock.connect(str(monitor))
@@ -72,13 +71,21 @@ def approve_screen_share(monitor):
             if "QMP" not in json.loads(stream.readline()):
                 raise RuntimeError("The virtual console did not send a QMP greeting")
             qmp(stream, "qmp_capabilities")
-            while time.monotonic() < deadline:
-                qmp(stream, "screendump", filename=str(image))
-                words = read_words(image)
-                visible_labels.update(text for text, _ in words)
-                if share_is_visible(words):
-                    confirm_dialog(stream, image)
-                    return
-                time.sleep(0.3)
+            yield stream
+
+
+def approve_screen_share(monitor):
+    image = monitor.with_suffix(".ppm")
+    deadline = time.monotonic() + CONSENT_TIMEOUT
+    visible_labels = set()
+    with virtual_console(monitor) as stream:
+        while time.monotonic() < deadline:
+            qmp(stream, "screendump", filename=str(image))
+            words = read_words(image)
+            visible_labels.update(text for text, _ in words)
+            if share_is_visible(words):
+                confirm_dialog(stream, image)
+                return
+            time.sleep(0.3)
     labels = ", ".join(sorted(visible_labels)) or "none"
     raise RuntimeError(f"Could not find the guest program's Share button; recognized labels: {labels}")

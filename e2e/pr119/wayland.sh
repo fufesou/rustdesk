@@ -11,8 +11,8 @@ guest_share="$state/guest/share"
 mkdir -m 700 "$state/scripts"
 cp "$fixture/"{boot_guest.sh,guest_desktop.sh,wheel_probe.py} "$state/scripts/"
 cp "$scripts/wayland_target.py" "$state/scripts/portable.py"
-# Use the fixture's private QEMU console for the local user's screen-sharing selection.
-sed -i 's|-vga virtio|-vga virtio -qmp "unix:$state/consent-monitor,server=on,wait=off"|' \
+# The test's private console handles screen-sharing consent and initial pointer placement.
+sed -i 's|-vga virtio|-vga virtio -device qemu-xhci -device usb-tablet -qmp "unix:$state/consent-monitor,server=on,wait=off"|' \
     "$state/scripts/boot_guest.sh"
 # The Noble guest's portal crashed after Start for both application builds.
 sed -i 's/^image=noble-/image=resolute-/; s|cloud-images.ubuntu.com/noble/current|cloud-images.ubuntu.com/resolute/current|' \
@@ -164,7 +164,8 @@ printf 'Phase: delivering authenticated remote input\n'
 wait_for_desktop_server | tee "$out/session.txt"
 desktop_processes | tee "$out/processes-before-login.txt"
 if [[ "$capture" == portal ]]; then observe_portal_calls; fi
-if ! timeout 260s python3 "$scripts/wayland_controller.py" "$guest_share" "$state/guest/consent-monitor" "$capture" 2>&1 |
+if ! PYTHONPATH="$fixture:$PYTHONPATH" timeout 260s \
+    python3 "$scripts/wayland_controller.py" "$guest_share" "$state/guest/consent-monitor" "$capture" 2>&1 |
     tee "$out/remote-input.txt"; then
     printf 'FAIL: authenticated remote input was not delivered\n'
     status=1

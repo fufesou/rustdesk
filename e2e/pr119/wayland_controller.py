@@ -8,7 +8,8 @@ import time
 
 import controller
 from controller import HOST, PORT, Session, proto
-from wayland_consent import approve_screen_share
+from portal_probe import click_guest
+from wayland_consent import approve_screen_share, virtual_console
 
 MARKER = "pr119wayland"
 EVENT_TIMEOUT = 8
@@ -85,10 +86,16 @@ def verify_keyboard(session, guest):
     print("PASS: the controlled Wayland window received the exact keyboard marker", flush=True)
 
 
-def verify_input(session, display, guest):
+def show_target(session, guest, monitor):
     (guest / "show-target").touch()
     wait_for_file(guest / "target-visible", lambda state: state == "yes")
     session.wait_for("the first video frame", lambda msg: msg.HasField("video_frame"))
+    # Focus the fullscreen test window from the local console before testing remote input.
+    with virtual_console(monitor) as stream:
+        click_guest(stream, (0.375, 0.5))
+
+
+def verify_input(session, display, guest):
     failed = []
     for name, check in (
         ("keyboard", lambda: verify_keyboard(session, guest)),
@@ -105,15 +112,16 @@ def verify_input(session, display, guest):
 
 def main():
     guest = Path(sys.argv[1])
-    monitor = Path(sys.argv[2]) if sys.argv[3] == "portal" else None
+    monitor = Path(sys.argv[2])
     os.environ["RD_E2E_PASSWORD"] = (guest / "password").read_text().strip()
     # Allow the installed host's three-minute portal wait to report its result.
     controller.TIMEOUT = 200
     with socket.create_connection((HOST, PORT), timeout=15) as sock:
-        session = WaylandSession(sock, monitor)
+        session = WaylandSession(sock, monitor if sys.argv[3] == "portal" else None)
         display = session.login()
         controller.TIMEOUT = EVENT_TIMEOUT
         print("PASS: the loopback controller authenticated to the guest", flush=True)
+        show_target(session, guest, monitor)
         verify_input(session, display, guest)
         session.send(proto.Message(misc=proto.Misc(close_reason="Test completed")))
 
