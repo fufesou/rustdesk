@@ -119,6 +119,11 @@ jobs:
           done
           mkdir -p "$RUNNER_TEMP/pr80-proto"
           protoc -I libs/base/protos --python_out="$RUNNER_TEMP/pr80-proto" libs/base/protos/message.proto
+      - name: Check the hidden overlay observation window
+        if: matrix.suite == 'overlay'
+        env:
+          PYTHONPATH: ${{ runner.temp }}/pr80-proto
+        run: timeout 60 /usr/bin/python3 e2e/pr80/test_gui_cases.py
       - name: Run real desktop cases
         if: '!cancelled()'
         env:

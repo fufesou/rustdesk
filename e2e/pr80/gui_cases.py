@@ -183,10 +183,10 @@ class GuiRun:
         results = []
         for target in OVERLAY_TARGETS:
             self.host.xdo("mousemove", *target)
-            started = time.monotonic()
             snapshot = wait_for(f"Viewer overlay did not match visibility {show}, size and anchor at {target}",
                                 lambda: self.overlay_at(window, show, target))
             if not show:
+                started = time.monotonic()
                 while time.monotonic() - started < ABSENCE_SECONDS:
                     if self.overlay_at(window, show, target) is None:
                         raise AssertionError("The remote cursor was painted with Show remote cursor disabled")
