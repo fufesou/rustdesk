@@ -18,7 +18,15 @@ guest() {
 }
 
 finish() {
+    local status=$?
     if [[ -f "$state/guest/qemu.pid" ]]; then
+        if (( status != 0 )); then
+            guest 'sudo journalctl -u rustdesk -b --no-pager -n 150;
+                sudo sh -c "tail -n 80 /root/.local/share/logs/RustDesk/*/*.log" 2>/dev/null;
+                tail -n 80 "$HOME"/.local/share/logs/RustDesk/*/*.log 2>/dev/null' 2>/dev/null |
+                grep -Eio 'UInput (keyboard|mouse) created|permission denied|panicked at [a-z0-9_./:-]+|memory allocation of [0-9]+ bytes failed|segmentation fault|status=[0-9]+/[a-z]+|failed to [a-z]+ (the )?(portal|display|pipewire|socket)|connection reset|session terminated' |
+                sort -u | tee "$out/diagnostics.txt" || true
+        fi
         kill "$(cat "$state/guest/qemu.pid")" 2>/dev/null || true
     fi
 }
