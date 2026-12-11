@@ -38,10 +38,10 @@ def observe(position):
         window.show_all()
         window.present()
         keyboard.grab_focus()
-        write_result(position.with_name("target-visible"), "yes")
         return False
 
     keyboard.connect("motion-notify-event", motion)
+    window.connect("map", lambda _window: write_result(position.with_name("target-visible"), "yes"))
     # Keep the desktop unobstructed while the portal asks the local user to share it.
     write_result(position, "ready")
     GLib.timeout_add(100, show_requested_window)

@@ -64,11 +64,12 @@ def verify_input(session, display, guest):
     wait_for_file(guest / "target-visible", lambda state: state == "yes")
     initial = position.read_text().strip()
     idle = {"ready", initial}
-    x = display.x + display.width // 2
-    y = display.y + display.height // 2
+    # The compositor can start its pointer at the center of the display.
+    x = display.x + display.width // 4
+    y = display.y + display.height // 3
     move(session, x, y)
     first = wait_for_file(position, lambda point: point not in idle)
-    move(session, x + display.width // 8, y)
+    move(session, x + display.width // 2, y)
     wait_for_file(position, lambda point: point not in idle | {first})
     print("PASS: the controlled Wayland window reported both remote pointer moves", flush=True)
 
