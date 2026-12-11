@@ -145,7 +145,7 @@ def observed_cursor(channel):
     cursor = response.cursor_data
     if (cursor.hotx, cursor.hoty) != CURSOR_HOTSPOT or pixels(cursor) != outlined_rgba():
         raise AssertionError("The remote XOR cursor's image or hotspot disagrees with the Win32 fixture")
-    return variant(cursor)
+    return {"id": cursor.id, **variant(cursor)}
 
 
 def recorded_clicks(path):
@@ -188,16 +188,17 @@ def pointer_state(fixture, target):
 
 
 def send_click(channel, fixture, *, target, path):
+    before = len(recorded_clicks(path))
     channel.send(mouse_event=proto.MouseEvent(mask=PRESS, x=target[0], y=target[1]))
     try:
-        wait_for(fixture, "The Win32 fixture did not receive the remote press", lambda: recorded_clicks(path) or None)
+        wait_for(fixture, "The Win32 fixture did not receive the remote press", lambda: recorded_clicks(path)[before:] or None)
     except TimeoutError as error:
         raise AssertionError(f"{error}; {pointer_state(fixture, target)}; input: {recorded_clicks(path)}") from error
     finally:
         channel.send(mouse_event=proto.MouseEvent(mask=RELEASE, x=target[0], y=target[1]))
     try:
         return wait_for(fixture, "The Win32 fixture did not receive the remote release",
-                        lambda: (clicks if len(clicks := recorded_clicks(path)) >= 2 else None))
+                        lambda: (clicks if len(clicks := recorded_clicks(path)[before:]) >= 2 else None))
     except TimeoutError as error:
         raise AssertionError(f"{error}; {pointer_state(fixture, target)}; input: {recorded_clicks(path)}") from error
 
@@ -214,10 +215,15 @@ def observe_session(channel, fixture, *, password, directory):
     clicks = send_click(channel, fixture, target=target, path=directory / "clicks.txt")
     offset = click_offset(clicks, target)
     print(f"Win32 received the press and release with a pixel offset of {offset}", flush=True)
-    channel.send(misc=proto.Misc(close_reason="XOR click verified"))
-    return {"endpoint_type": "windows-to-loopback-protocol", "display": [display.width, display.height],
-            "video_target": target, "win32_target": expected, "cursor": cursor, "input": clicks,
-            "click_offset": offset}
+    result = {"endpoint_type": "windows-to-loopback-protocol", "display": [display.width, display.height],
+              "video_target": target, "win32_target": expected, "cursor": cursor, "input": clicks,
+              "click_offset": offset}
+    if os.environ.get("PR80_WINDOWS_SCENARIO") == "display-modes":
+        from windows_display_modes import round_trip
+        result["display_modes"] = round_trip(channel, fixture, peer=peer, directory=directory,
+                                             expected=expected, cursor=cursor)
+    channel.send(misc=proto.Misc(close_reason="Windows cursor checks complete"))
+    return result
 
 
 def run(bundle, fixture_path, report):
