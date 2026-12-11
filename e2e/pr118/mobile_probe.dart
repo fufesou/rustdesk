@@ -30,8 +30,9 @@ Future<UuidValue> openSession() async {
     connToken: null,
     loginMethod: '',
   );
-  if (result.isNotEmpty)
+  if (result.isNotEmpty) {
     throw StateError('Mobile RustDesk rejected the session');
+  }
   final login = Completer<void>();
   bind.sessionStart(sessionId: session, id: address).listen((event) {
     if (event is! EventToUI_Event || login.isCompleted) return;

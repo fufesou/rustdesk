@@ -73,6 +73,7 @@ jobs:
           - { backend: installed, controller: PR, host: RELEASE, mode: legacy, checks: compatibility }
           - { backend: installed, controller: RELEASE, host: PR, mode: high-resolution, checks: compatibility }
           - { backend: installed-wayland, controller: PR, host: PR, mode: high-resolution, checks: kernel }
+          - { backend: gnome-portal, controller: PR, host: PR, mode: smooth, checks: portal }
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
         with:
