@@ -15,6 +15,7 @@ SUITE_FILTERS = {
 PR_TESTS = {
     "linux": [
         "ipc::unix_credentials::e2e_peer_tests::main_rejects_wrong_uid_before_sending",
+        "ipc::unix_credentials::e2e_peer_tests::main_rejects_a_different_executable",
         "ipc::unix_credentials::e2e_peer_tests::uinput_rejects_non_root_before_sending",
         "ipc::unix_credentials::e2e_peer_tests::main_ipc_reports_an_active_terminal",
         "ipc::unix_credentials::tests::main_and_uinput_accept_unlinked_executable",
@@ -129,6 +130,13 @@ def register_unix_fixture():
 
 
 def register_windows_fixture():
+    for module in ("flutter", "ui"):
+        with Path(f"src/{module}.rs").open("a", encoding="utf-8") as source:
+            source.write(
+                '\n#[cfg(all(test, windows))]\n#[path = "../../e2e/pr119/windows_cm_listener_tests.rs"]\n'
+                'mod windows_cm_listener_tests;\n'
+            )
+
     # Only the private pipe fixtures supply synthetic identity observations.
     path = Path("src/ipc/windows.rs")
     with path.open("a", encoding="utf-8") as source:
