@@ -173,9 +173,11 @@ def register_windows_fixture():
     )
     insert_once(
         path,
-        "        let system = owner_string == SYSTEM_SID;\n",
-        "        #[cfg(test)]\n"
-        "        let system = system || (require_system && e2e_pipe_tests::protected_main_path().is_some());\n",
+        "    let owner_string = sid_string(owner)?;\n",
+        "    #[cfg(test)]\n"
+        "    let private_owner = e2e_pipe_tests::private_main_owner(required_owner)?;\n"
+        "    #[cfg(test)]\n"
+        "    let required_owner = private_owner.as_deref().or(required_owner);\n",
     )
     cm = Path("src/ipc/windows_cm.rs")
     insert_once(cm, "async fn verify_system_host(client_pid: u32)", "pub(super) ", before=True)

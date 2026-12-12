@@ -24,6 +24,14 @@ pub(super) fn protected_main_path() -> Option<String> {
     PROTECTED_MAIN_PATH.with(|path| path.borrow().clone())
 }
 
+pub(super) fn private_main_owner(required_owner: Option<&str>) -> ResultType<Option<String>> {
+    if protected_main_path().is_none() {
+        return Ok(None);
+    }
+    assert_eq!(required_owner, Some(super::SYSTEM_SID));
+    platform::current_process_user_sid_string().map(Some)
+}
+
 pub(super) fn simulated_server_pid() -> Option<u32> {
     SERVER_PID.with(Cell::get)
 }
@@ -155,7 +163,7 @@ async fn cm_checks_the_protected_main_pipe_pid() -> ResultType<()> {
     let actual = std::process::id();
     for expected in [actual, actual.wrapping_add(1)] {
         let (path, _incoming) = private_main_pipe()?;
-        // Model SYSTEM ownership on a private pipe while keeping its DACL and kernel PID checks.
+        // The test account owns this private pipe. Check its real owner, DACL and kernel PID.
         PROTECTED_MAIN_PATH.with(|private| private.replace(Some(path)));
         let result = cm::verify_system_host(expected).await;
         PROTECTED_MAIN_PATH.with(|private| private.replace(None));

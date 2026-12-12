@@ -21,7 +21,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  PR_BUILD_RUN: '48969986218'
+  PR_BUILD_RUN: '48971385711'
   VCPKG_COMMIT: '9e593bb18ea69cc5095e012465dcd675a822ed0d'
 
 jobs:
@@ -40,7 +40,7 @@ jobs:
           - { runner: windows-2022, frontend: flutter, version: pr, triplet: x64-windows-static, target: x86_64-pc-windows-msvc, bridge: bridge-artifact }
           - { runner: windows-2022, frontend: sciter, version: pr, triplet: x64-windows-static, target: x86_64-pc-windows-msvc }
     env:
-      RD_SOURCE: ${{ matrix.version == 'pr' && '85e1bfe62d1ccf30ca029948769d567c6eae52c0' || '16509d16a2f7c971c04293d6b27d62432e744387' }}
+      RD_SOURCE: ${{ matrix.version == 'pr' && 'e3963edd44b59e3667f3d6e3eea60028135db3a3' || '16509d16a2f7c971c04293d6b27d62432e744387' }}
       RD_VARIANT: ${{ matrix.version }}
       RD_FRONTEND: ${{ matrix.frontend }}
       VCPKG_DEFAULT_HOST_TRIPLET: ${{ matrix.triplet }}
@@ -175,7 +175,7 @@ jobs:
           producer="repos/$GITHUB_REPOSITORY/actions/runs/$PR_BUILD_RUN"
           run_sha="$(gh api "$producer" --jq 'select(.path == ".github/workflows/flutter-ci.yml") | .head_sha')"
           test "$run_sha" = "$RD_SOURCE"
-          artifact="$(gh api "$producer/artifacts" --jq '.artifacts[] | select(.expired == false and .id == 16616396037) | [.name, .id, .digest] | @tsv')"
+          artifact="$(gh api "$producer/artifacts" --jq '.artifacts[] | select(.expired == false and .id == 16617947034) | [.name, .id, .digest] | @tsv')"
           if [[ -z "$artifact" ]]; then
             echo "::error::Linux package is missing from the matching Flutter CI run $PR_BUILD_RUN"
             exit 1
