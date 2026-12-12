@@ -26,7 +26,8 @@ import '../widgets/tabbar_widget.dart';
 import 'macos_full_screen_focus_recovery.dart';
 
 import 'package:flutter_hbb/native/custom_cursor.dart'
-    if (dart.library.html) 'package:flutter_hbb/web/custom_cursor.dart';
+    if (dart.library.html) 'package:flutter_hbb/web/custom_cursor.dart'
+    show buildCursorOfCache;
 
 final SimpleWrapper<bool> _firstEnterImage = SimpleWrapper(false);
 
@@ -1107,7 +1108,6 @@ class ImagePaint extends StatefulWidget {
 
 class _ImagePaintState extends State<ImagePaint> {
   bool _lastRemoteCursorMoved = false;
-  final _cursorDisplayScale = 1.0.obs;
 
   String get id => widget.id;
   RxBool get zoomCursor => widget.zoomCursor;
@@ -1128,12 +1128,34 @@ class _ImagePaintState extends State<ImagePaint> {
 
     mouseRegion({child}) => Obx(() {
           double getCursorScale() {
-            var c = Provider.of<CanvasModel>(context);
-            if (isDesktop) {
-              return _getDesktopCursorScale(c, dpr);
-            } else {
-              return zoomCursor.value || isViewOriginal() ? s : 1.0;
+            final cursor = Provider.of<CursorModel>(context);
+            final cache = keyboardEnabled.isTrue ? cursor.cache : null;
+            final peer = widget.ffi.ffiModel;
+            final scaled = c.viewStyle.style == kRemoteViewStyleAdaptive ||
+                c.viewStyle.style == kRemoteViewStyleCustom;
+            final zoom = zoomCursor.value;
+            // Windows cursor pixels are physical; NSCursor/GdkCursor use logical pixels.
+            final nativeScale = isWindows ? dpr : 1.0;
+            if (scaled && !zoom) {
+              final density = cache?.pixelRatio ?? 0;
+              if (density > 0) return nativeScale / density;
+              if (!isDesktop) return 1.0;
+              if (peer.pi.platform == kPeerPlatformMacOS) return nativeScale;
+              final scale = _cursorImageScale(widget.ffi, cursor,
+                  useLocalPointer: true, unzoomed: true);
+              return isWindows ? scale : scale / dpr;
             }
+            final points = _legacyMacDisplayScale(widget.ffi, cache);
+            if (points != null) {
+              if (isViewOriginal()) return isWindows ? points : points / dpr;
+              return zoom ? c.scale * points * nativeScale : nativeScale;
+            }
+            if (scaled || (isDesktop && isViewOriginal() && peer.isPeerLinux)) {
+              return _cursorImageScale(widget.ffi, cursor,
+                      useLocalPointer: true) *
+                  nativeScale;
+            }
+            return !isWindows && (zoom || isViewOriginal()) ? s : 1.0;
           }
 
           return MouseRegion(
@@ -1163,6 +1185,7 @@ class _ImagePaintState extends State<ImagePaint> {
               child: child);
         });
     if (c.imageOverflow.isTrue && c.scrollStyle != ScrollStyle.scrollauto) {
+      _syncScrollAfterLayout(c);
       final paintWidth = c.getDisplayWidth() * s;
       final paintHeight = c.getDisplayHeight() * s;
       final paintSize = Size(paintWidth, paintHeight);
@@ -1207,56 +1230,18 @@ class _ImagePaintState extends State<ImagePaint> {
     }
   }
 
-  /// Matches desktop cursors to the rendered image and native pixel units.
-  ///
-  /// Windows cursor pixels are physical; NSCursor/GdkCursor use logical pixels.
-  /// Unzoomed Adaptive/Custom views preserve macOS cursors' point dimensions.
-  double _getDesktopCursorScale(CanvasModel c, double dpr) {
-    final peer = widget.ffi.ffiModel;
-    if (!zoomCursor.value &&
-        peer.pi.platform == kPeerPlatformMacOS &&
-        (c.viewStyle.style == kRemoteViewStyleAdaptive ||
-            c.viewStyle.style == kRemoteViewStyleCustom)) {
-      return isWindows ? dpr : 1.0;
-    }
-    if (peer.isPeerLinux && peer.pi.currentDisplay == kAllDisplayValue) {
-      if (!zoomCursor.value || c.viewStyle.style == kRemoteViewStyleOriginal) {
-        // Remove the host output's density without applying canvas zoom.
-        final scale = 1.0 / _cursorDisplayScale.value;
-        return isWindows ? scale : scale / dpr;
-      }
-      final scale = c.scale / _cursorDisplayScale.value;
-      return isWindows ? scale * dpr : scale;
-    }
-    if (!zoomCursor.value || c.viewStyle.style == kRemoteViewStyleOriginal) {
-      // Original and unzoomed views do not apply canvas zoom.
-      final scale = _getCursorScaleForDisplay(1.0);
-      return isWindows ? scale : scale / dpr;
-    }
-    final scale = _getCursorScaleForDisplay(c.scale);
-    return isWindows ? scale * dpr : scale;
-  }
-
-  double _getCursorScaleForDisplay(double scale) {
-    final peer = widget.ffi.ffiModel;
-    // All Displays can mix densities; no single display scale applies.
-    if (peer.pi.currentDisplay == kAllDisplayValue) return scale;
-    final displays = peer.pi.getCurDisplays();
-    if (displays.isEmpty) return scale;
-    if (peer.pi.platform == kPeerPlatformMacOS) {
-      // macOS sends NSImage.size in points (src/platform/macos.rs:640,682),
-      // while HiDPI screen frames use backing pixels (libs/scrap/src/quartz/display.rs:37).
-      return scale * displays.first.scale;
-    }
-    if (!peer.isPeerLinux) return scale;
-    // Match rendering when a Wayland host
-    // with multiple outputs reports a display scale > 1.
-    // A single-output host keeps scale at 1.0 to preserve physical uinput
-    // coordinates, even with OS scaling enabled. This counts host outputs,
-    // not the selected displays.length.
-    // See src/server/display_service.rs:650 (update_sync_displays) and
-    // src/server/drm_capturer.rs:1523 (DRM's matching convention).
-    return scale / displays.first.scale;
+  // Layout can change scroll metrics without notification. Compare against this
+  // build's fractions: a delayed refresh may already have changed the model.
+  void _syncScrollAfterLayout(CanvasModel canvas) {
+    // Both supported scrollbar view styles also paint from scroll fractions.
+    if (canvas.scrollStyle != ScrollStyle.scrolledge &&
+        canvas.viewStyle.style != kRemoteViewStyleCustom &&
+        canvas.viewStyle.style != kRemoteViewStyleOriginal) return;
+    final renderedScroll = (canvas.scrollX, canvas.scrollY);
+    SchedulerBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      canvas.updateScrollAfterLayout(renderedScroll);
+    });
   }
 
   Widget _buildScrollbarNonTextureRender(
@@ -1335,14 +1320,15 @@ class _ImagePaintState extends State<ImagePaint> {
 
   Widget _trackCursorDisplay(Widget child, Display display) {
     final peer = widget.ffi.ffiModel;
-    if (!isDesktop ||
+    if (!(isDesktop || isWebDesktop) ||
         !peer.isPeerLinux ||
         peer.pi.currentDisplay != kAllDisplayValue) {
       return child;
     }
+    final scale = widget.ffi.inputModel.localCursorDisplayScale;
     return MouseRegion(
-      onEnter: (_) => _cursorDisplayScale.value = display.scale,
-      onHover: (_) => _cursorDisplayScale.value = display.scale,
+      onEnter: (_) => scale.value = display.scale,
+      onHover: (_) => scale.value = display.scale,
       child: child,
     );
   }
@@ -1474,43 +1460,111 @@ class CursorPaint extends StatelessWidget {
       }
     }
 
+    final ffi = c.parent.target!;
+    final peer = ffi.ffiModel;
     double cx = c.x;
     double cy = c.y;
-    if (c.viewStyle.style == kRemoteViewStyleOriginal &&
-        c.scrollStyle == ScrollStyle.scrollbar) {
-      final rect = c.parent.target!.ffiModel.rect;
+    if (c.imageOverflow.isTrue && c.scrollStyle != ScrollStyle.scrollauto) {
+      final rect = peer.rect;
       if (rect == null) {
         // unreachable!
         debugPrint('unreachable! The displays rect is null.');
         return Container();
       }
-      if (cx < 0) {
-        final imageWidth = rect.width * c.scale;
-        cx = -imageWidth * c.scrollX;
+      // Scrollbar and edge scrolling share a layout that ignores canvas pan offsets.
+      final imageWidth = rect.width * c.scale;
+      final imageHeight = rect.height * c.scale;
+      // Match the video's integer centering on each fitting axis, even if a
+      // detached scroll controller left a stale fraction before layout sync.
+      cx = c.size.width < imageWidth
+          ? -imageWidth * c.scrollX
+          : ((c.size.width - imageWidth) ~/ 2).toDouble();
+      cy = c.size.height < imageHeight
+          ? -imageHeight * c.scrollY
+          : ((c.size.height - imageHeight) ~/ 2).toDouble();
+    } else if (ffi.imageModel.useTextureRender || peer.pi.forceTextureRender) {
+      if (isLinux) {
+        cx = cx.toInt().toDouble();
+        cy = cy.toInt().toDouble();
       }
-      if (cy < 0) {
-        final imageHeight = rect.height * c.scale;
-        cy = -imageHeight * c.scrollY;
-      }
+    } else {
+      // ImagePainter truncates the video origin in source pixels.
+      var scale = c.scale;
+      final displays = peer.pi.getCurDisplays();
+      if (peer.isPeerLinux && displays.isNotEmpty) scale /= displays[0].scale;
+      cx = (cx / scale).toInt() * scale;
+      cy = (cy / scale).toInt() * scale;
     }
 
-    double x = (m.x - hotx) * c.scale + cx;
-    double y = (m.y - hoty) * c.scale + cy;
-    double scale = 1.0;
-    final isViewOriginal = c.viewStyle.style == kRemoteViewStyleOriginal;
-    if (zoomCursor.value || isViewOriginal) {
-      x = m.x - hotx + cx / c.scale;
-      y = m.y - hoty + cy / c.scale;
-      scale = c.scale;
-    }
-
-    return CustomPaint(
-      painter: ImagePainter(
-        image: m.image ?? preDefaultCursor.image,
-        x: x,
-        y: y,
-        scale: scale,
+    // A minimum-size cursor can have a different scale from its position.
+    final scale = _overlayScale(context, c, m);
+    return Transform.translate(
+      offset: Offset(
+          m.x * c.scale + cx - hotx * scale, m.y * c.scale + cy - hoty * scale),
+      child: CustomPaint(
+        painter: ImagePainter(
+          image: m.image ?? preDefaultCursor.image,
+          x: 0,
+          y: 0,
+          scale: scale,
+        ),
       ),
     );
   }
+
+  // Show remote cursor follows the video independently of Zoom cursor.
+  double _overlayScale(BuildContext context, CanvasModel c, CursorModel m) {
+    final ffi = c.parent.target!;
+    final image = m.image ?? preDefaultCursor.image;
+    // Match native registration's logical minimum for density-aware scaled views.
+    final logicalMinimum = (m.cache?.pixelRatio ?? 0) > 0 &&
+        c.viewStyle.style != kRemoteViewStyleOriginal;
+    final nativePixels = isWindows && !logicalMinimum
+        ? MediaQuery.devicePixelRatioOf(context)
+        : 1.0;
+    final pointScale =
+        _legacyMacDisplayScale(ffi, m.image == null ? null : m.cache);
+    final scale = _cursorImageScale(ffi, m) * (pointScale ?? 1.0);
+    if (image == null || (!logicalMinimum && scale * nativePixels == 1.0)) {
+      return scale;
+    }
+    final longEdge = image.width > image.height ? image.width : image.height;
+    final minimum = kMinCursorSize / (longEdge * nativePixels);
+    return scale < minimum ? minimum : scale;
+  }
+}
+
+double? _legacyMacDisplayScale(FFI ffi, CursorData? cache) {
+  final pi = ffi.ffiModel.pi;
+  if (isWeb ||
+      cache == null ||
+      cache.pixelRatio > 0 ||
+      const {kPreDefaultCursorId, kPreForbiddenCursorId}.contains(cache.id) ||
+      pi.platform != kPeerPlatformMacOS) {
+    return null;
+  }
+  // Legacy macOS cursors use points while captured frames use backing pixels.
+  return pi.tryGetDisplayIfNotAllDisplay()?.scale;
+}
+
+/// Match video geometry, using unit zoom for legacy unzoomed cursors.
+/// Linux display geometry, not cursor density, determines this ratio.
+/// Mixed-display cursors follow the local pointer or the painted host position.
+double _cursorImageScale(FFI ffi, CursorModel cursor,
+    {bool useLocalPointer = false, bool unzoomed = false}) {
+  final scale = unzoomed ? 1.0 : ffi.canvasModel.scale;
+  final peer = ffi.ffiModel;
+  if (!peer.isPeerLinux) return scale;
+  final displays = peer.pi.getCurDisplays();
+  if (displays.length == 1) return scale / displays.first.scale;
+  final rect = peer.rect;
+  if (rect != null) {
+    final localScale =
+        useLocalPointer ? ffi.inputModel.localCursorDisplayScale.value : null;
+    final displayScale = localScale ??
+        peer.pi
+            .displayScaleAt(Offset(cursor.x + rect.left, cursor.y + rect.top));
+    return scale / displayScale;
+  }
+  return scale;
 }

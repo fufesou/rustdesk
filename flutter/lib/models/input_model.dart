@@ -461,6 +461,7 @@ class InputModel {
   int _lastButtons = 0;
   int _pressedMouseButtons = 0;
   Offset lastMousePos = Offset.zero;
+  final localCursorDisplayScale = Rxn<double>();
   int _lastWheelTsUs = 0;
 
   // Wheel acceleration thresholds.
@@ -2247,6 +2248,7 @@ class InputModel {
     bool moveCanvas = true,
     bool edgeScroll = false,
   }) {
+    final isMoveEvent = isMove;
     final ffiModel = parent.target!.ffiModel;
     CanvasCoords canvas =
         CanvasCoords.fromCanvasModel(parent.target!.canvasModel);
@@ -2286,7 +2288,7 @@ class InputModel {
       canvasModel.updateLocalCursor(x, y);
     }
 
-    return _handlePointerDevicePos(
+    final point = _handlePointerDevicePos(
       kind,
       x,
       y,
@@ -2297,6 +2299,17 @@ class InputModel {
       onExit: onExit,
       buttons: buttons,
     );
+    // A drag can reach a different window without hovering its display widget.
+    if (point != null &&
+        isMoveEvent &&
+        buttons != 0 &&
+        (isDesktop || isWebDesktop) &&
+        ffiModel.isPeerLinux &&
+        ffiModel.pi.currentDisplay == kAllDisplayValue) {
+      localCursorDisplayScale.value = ffiModel.pi
+          .displayScaleAt(Offset(point.x.toDouble(), point.y.toDouble()));
+    }
+    return point;
   }
 
   bool _isInCurrentWindow(double x, double y) {
