@@ -16,6 +16,7 @@ HEADER_MASK = (1 << HEADER_BITS) - 1
 BITS_PER_BYTE = 8
 MAX_PACKET = 64 * 1024
 SECRET_BYTES = 16
+WHEEL = 3
 HIGH_RESOLUTION = 6
 SMOOTH = 7
 MOUSE_TYPE_MASK = 0x7
@@ -85,9 +86,9 @@ def authenticate(connection, receive_message, config):
 
 
 def assert_scroll(receive_message):
-    reverse = tuple(-axis for axis in DELTA)
-    expected = [(kind, *axes) for axes in (DELTA, reverse) for kind in (HIGH_RESOLUTION, SMOOTH)]
-    for wanted in expected:
+    forward = [(HIGH_RESOLUTION, *DELTA), (SMOOTH, *DELTA), (WHEEL, -1, 0), (WHEEL, 0, 1)]
+    reverse = [(kind, -x, -y) for kind, x, y in forward]
+    for wanted in forward + reverse:
         while True:
             message = receive_message()
             if message.HasField("mouse_event"):

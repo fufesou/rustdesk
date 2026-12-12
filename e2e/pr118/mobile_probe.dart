@@ -83,10 +83,14 @@ Future<void> sendScroll(UuidValue session, String reverse, bool guest) async {
   final (x, y) = guest ? (portal ? portalMotion : guestMotion) : motion;
   final types =
       guest ? [portal ? scrollTypes.last : scrollTypes.first] : scrollTypes;
-  for (final type in types) {
+  final events = [
+    for (final type in types) (type, x, y),
+    if (!guest) ...[('wheel', -1, 0), ('wheel', 0, 1)],
+  ];
+  for (final (type, dx, dy) in events) {
     await bind.sessionSendMouse(
         sessionId: session,
-        msg: jsonEncode({'type': type, 'x': '$x', 'y': '$y'}));
+        msg: jsonEncode({'type': type, 'x': '$dx', 'y': '$dy'}));
   }
   if (guest && portal) {
     await bind.sessionSendMouse(
