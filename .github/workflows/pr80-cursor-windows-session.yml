@@ -24,9 +24,9 @@ jobs:
       matrix:
         scenario: [xor, display-modes]
     env:
-      PR80_SOURCE: 9a2c50dca00bcca3f84e607a7bd0e280a7c68337
-      PR80_WINDOWS_RUN: '48767266859'
-      PR80_WINDOWS_BUILD_TEST: efca74657635ce2c6ac58c08a1f2ea800871247d
+      PR80_SOURCE: d09e6034aa6bc6707ec6fd01cab5b183195eef32
+      PR80_WINDOWS_RUN: '48975301155'
+      PR80_WINDOWS_BUILD_TEST: e6bb9bc4ba253cb94739bc336fceddf15fac61bb
       PR80_WINDOWS_SCENARIO: ${{ matrix.scenario }}
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
