@@ -1516,10 +1516,6 @@ fn send_clipboard_msg_impl(msg: Message, _is_file: bool, except_session_id: Opti
     }
 }
 
-#[cfg(all(test, windows))]
-#[path = "ipc/windows_cm_listener_tests.rs"]
-mod windows_cm_listener_tests;
-
 // Server Side
 #[cfg(not(any(target_os = "ios")))]
 pub mod connection_manager {
