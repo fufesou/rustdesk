@@ -21,6 +21,7 @@ const targetLoginTimeout = Duration(seconds: 15);
 const portalLoginTimeout = Duration(seconds: 30);
 const testTimeout = Duration(seconds: 55);
 const closeTimeout = Duration(seconds: 5);
+const clickTimeout = Duration(seconds: 2);
 const inertiaSample = Duration(milliseconds: 200);
 const legacyPortalBackends = {'kde-portal', 'cosmic-portal'};
 const portalBackends = {'gnome-portal', ...legacyPortalBackends};
@@ -29,6 +30,7 @@ const waylandTarget = Offset(0.1, 0.8);
 
 class NativeController extends RustdeskImpl {
   final smoothMotion = <(int, int)>[];
+  int highResolutionMotion = 0;
 
   NativeController(DynamicLibrary library)
       : super.raw(RustdeskPlatform(library));
@@ -39,6 +41,9 @@ class NativeController extends RustdeskImpl {
     final event = jsonDecode(msg) as Map<String, dynamic>;
     if (event['type'] == 'trackpad_smooth') {
       smoothMotion.add((int.parse(event['x']), int.parse(event['y'])));
+    } else if (event['type'] == 'trackpad_high_resolution' &&
+        (event['x'] != '0' || event['y'] != '0')) {
+      highResolutionMotion++;
     }
     return super.sessionSendMouse(sessionId: sessionId, msg: msg, hint: hint);
   }
@@ -261,6 +266,52 @@ Future<void> checkNativeInertia(
   print('Native GTK inertia: scroll position $early → $late after release');
 }
 
+Future<void> checkFlickClick(
+    ScrollTarget target, NativeController native) async {
+  final input = target.listener;
+  final time = target.time;
+  final clicks = File('${target.samples.path}.clicks');
+  final beforeClicks = clicks.readAsLinesSync().length;
+  final canvas = gFFI.canvasModel;
+  final clickPosition = Offset(
+          CanvasModel.leftToEdge + canvas.x, CanvasModel.topToEdge + canvas.y) +
+      gFFI.ffiModel.rect!.size.center(Offset.zero) * canvas.scale;
+
+  input.onPointerPanZoomStart!(
+      PointerPanZoomStartEvent(timeStamp: time.elapsed));
+  await Future<void>.delayed(tick);
+  final updateTime = time.elapsed;
+  input.onPointerPanZoomUpdate!(PointerPanZoomUpdateEvent(
+      timeStamp: updateTime, pan: flickDrag, panDelta: flickDrag));
+  final duringDrag = native.highResolutionMotion;
+  await Future<void>.delayed(tick);
+  input.onPointerPanZoomEnd!(
+      PointerPanZoomEndEvent(timeStamp: updateTime + tick));
+  final wait = Stopwatch()..start();
+  while (native.highResolutionMotion == duringDrag && wait.elapsed < settle) {
+    await Future<void>.delayed(tick);
+  }
+  final beforeClick = native.highResolutionMotion;
+  expect(beforeClick, greaterThan(duringDrag), reason: 'Inertia started');
+  input.onPointerDown!(PointerDownEvent(
+      kind: PointerDeviceKind.mouse,
+      buttons: kPrimaryMouseButton,
+      position: clickPosition));
+  input.onPointerUp!(
+      PointerUpEvent(kind: PointerDeviceKind.mouse, position: clickPosition));
+  wait.reset();
+  while (clicks.readAsLinesSync().length == beforeClicks &&
+      wait.elapsed < clickTimeout) {
+    await Future<void>.delayed(capabilityPoll);
+  }
+  await Future<void>.delayed(settle);
+  expect(clicks.readAsLinesSync(), hasLength(beforeClicks + 1),
+      reason: 'GTK received one primary click during the fling');
+  expect(native.highResolutionMotion, beforeClick,
+      reason: 'The controller sent no further motion after the click');
+  print('GTK received one click and the controller stopped sending inertia');
+}
+
 Future<void> checkTarget(ScrollTarget target, String backend) async {
   if (backend == 'installed-wayland') {
     await target.checkInstalledWayland(
@@ -283,9 +334,11 @@ void main() {
     isTest = true;
     final library = DynamicLibrary.open(setting('LIBRARY'));
     final backend = setting('BACKEND');
-    final native = backend == 'gnome-portal' && setting('MODE') == 'smooth'
-        ? NativeController(library)
-        : null;
+    final smoothPortal =
+        backend == 'gnome-portal' && setting('MODE') == 'smooth';
+    final regressions = setting('CHECKS') == 'regressions';
+    final native =
+        smoothPortal || regressions ? NativeController(library) : null;
     platformFFI.setBindingForTesting(native ?? RustdeskImpl(library));
     await initGlobalFFI();
     await tester.pumpWidget(RawPointerMouseRegion(
@@ -309,16 +362,17 @@ void main() {
         }
         final target = ScrollTarget(listener, File(setting('TARGET')));
         if (gFFI.ffiModel.pi.isWayland) await moveToWaylandTarget();
-        if (native != null) {
-          await checkPortalGesture(target, native, interrupted);
+        if (smoothPortal) {
+          await checkPortalGesture(target, native!, interrupted);
           if (interrupted) return;
         }
-        if (setting('CHECKS') == 'regressions') {
+        if (regressions) {
           await target.checkRelease(Directory(setting('GUEST_DIR')));
+          await checkFlickClick(target, native!);
         }
         await checkTarget(target, backend);
-        if (native != null) await checkNativeInertia(target, native);
-        if (setting('CHECKS') == 'regressions') {
+        if (smoothPortal) await checkNativeInertia(target, native!);
+        if (regressions) {
           await target.checkControls(gFFI);
           await target.checkCapabilityWithdrawal(
               gFFI, Directory(setting('GUEST_DIR')));

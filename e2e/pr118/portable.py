@@ -11,7 +11,7 @@ import time
 import gi
 
 gi.require_versions({"Gtk": "3.0", "Gdk": "3.0"})
-from gi.repository import GLib, Gtk
+from gi.repository import Gdk, GLib, Gtk
 
 DIRECT_PORT = 21118
 STARTUP_SECONDS = 25
@@ -48,12 +48,29 @@ def wait_for_host(process):
     raise TimeoutError("Packaged host did not listen on the direct port")
 
 
+def track_clicks(window, position):
+    clicks = position.with_suffix(".clicks")
+    clicks.write_text("")
+
+    def record_click(*_event):
+        with clicks.open("a") as log:
+            log.write("primary\n")
+
+    gesture = Gtk.GestureMultiPress.new(window)
+    gesture.set_button(Gdk.BUTTON_PRIMARY)
+    gesture.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+    gesture.connect("released", record_click)
+    window.click_gesture = gesture
+
+
 def scroll_target(position):
     window = Gtk.Window(title=WINDOW_NAME)
     window.set_default_size(1280, 800)
     wayland = os.environ["XDG_SESSION_TYPE"] == "wayland"
     if wayland:
         window.fullscreen()
+    else:
+        track_clicks(window, position)
     scroll = Gtk.ScrolledWindow()
     content = Gtk.Layout()
     content.set_size(*SCROLL_SIZE)
