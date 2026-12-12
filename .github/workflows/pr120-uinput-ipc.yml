@@ -1,0 +1,118 @@
+name: PR 120 uinput IPC regression
+
+on:
+  push:
+    branches: [e2e/pr120-uinput-init]
+    paths:
+      - .github/workflows/pr120-uinput-ipc.yml
+      - e2e/pr120/uinput.rs
+      - e2e/pr120/run_ipc.py
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr120-uinput-ipc
+  cancel-in-progress: true
+
+jobs:
+  linux:
+    if: github.repository == 'fufesou/rustdesk'
+    name: Ubuntu 24.04 / ${{ matrix.role }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 65
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {role: base, source: 8a9417231c921530d75dc7426c44077c27629ced}
+          - {role: pr, source: 967bb0863e5da2509cf0185c17197db000047681}
+          - {role: unit, source: 967bb0863e5da2509cf0185c17197db000047681}
+    env:
+      ROLE: ${{ matrix.role }}
+      SOURCE: ${{ matrix.source }}
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          persist-credentials: false
+          sparse-checkout: e2e/pr120
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          ref: ${{ matrix.source }}
+          path: app
+          persist-credentials: false
+          submodules: recursive
+      - name: Confirm exact production source and runner
+        run: |
+          test "$(git -C app rev-parse HEAD)" = "$SOURCE"
+          mkdir "$RUNNER_TEMP/evidence"
+          printf 'source=%s\nworkflow=%s\nrunner=%s %s %s\n' \
+            "$SOURCE" "$GITHUB_SHA" "$ImageOS" "$ImageVersion" "$RUNNER_ARCH" \
+            | tee "$RUNNER_TEMP/evidence/runner.txt"
+      - name: Install Linux build and display dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq clang cmake dbus-x11 g++ gcc libasound2-dev \
+            libgstreamer-plugins-base1.0-dev libgstreamer1.0-dev libgtk-3-dev \
+            libpulse-dev libunwind-dev libva-dev libvdpau-dev libxcb-randr0-dev \
+            libxcb-shape0-dev libxcb-xfixes0-dev libxdo-dev libxfixes-dev \
+            nasm xauth xvfb
+      - uses: lukka/run-vcpkg@b1a0dd252f06b9e25b3c022a9a03bd7a427fb6a2
+        with:
+          vcpkgDirectory: /opt/artifacts/vcpkg
+          vcpkgGitCommitId: 9e593bb18ea69cc5095e012465dcd675a822ed0d
+      - name: Install native dependencies from the tested checkout
+        working-directory: app
+        run: '"$VCPKG_ROOT/vcpkg" install --x-install-root="$VCPKG_ROOT/installed"'
+      - uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9
+        with:
+          toolchain: stable
+      - name: Build the isolated abort-on-panic probe against the real library
+        if: matrix.role != 'unit'
+        working-directory: app
+        env:
+          CARGO_PROFILE_DEV_PANIC: abort
+        run: |
+          cp ../e2e/pr120/uinput.rs examples/pr120_uinput.rs
+          cargo build --locked --example pr120_uinput
+          git diff --exit-code -- src libs
+          sha256sum target/debug/examples/pr120_uinput > "$RUNNER_TEMP/evidence/sha256.txt"
+      - name: Check startup, retry, mouse I/O, deadlines and shutdown
+        if: matrix.role != 'unit'
+        run: |
+          ulimit -c 0
+          dbus-run-session -- xvfb-run -a python3 -u e2e/pr120/run_ipc.py \
+            "$ROLE" app/target/debug/examples/pr120_uinput | tee "$RUNNER_TEMP/evidence/ipc.txt"
+      - name: Run the affected unit tests with and without DRM
+        if: matrix.role == 'unit'
+        working-directory: app
+        run: |
+          for mode in default drm,drm-wake; do
+            flags=()
+            if [[ "$mode" != default ]]; then flags=(--features "$mode"); fi
+            cargo test --locked --lib "${flags[@]}" --no-run
+            log="$RUNNER_TEMP/evidence/$mode.txt"
+            timeout --kill-after=1s 58s cargo test --locked --lib "${flags[@]}" -- \
+              server::input_service:: server::display_service:: server::uinput:: | tee "$log"
+            for module in input_service display_service uinput; do
+              grep -Eq "^test server::$module::.* \.\.\. ok$" "$log"
+            done
+          done
+      - name: Record results
+        if: always()
+        run: |
+          for file in "$RUNNER_TEMP/evidence/"*.txt; do
+            if [[ -f "$file" ]]; then cat "$file" >> "$GITHUB_STEP_SUMMARY"; fi
+          done
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always()
+        with:
+          name: pr120-ipc-${{ matrix.role }}
+          path: ${{ runner.temp }}/evidence
+          retention-days: 7
+          if-no-files-found: error
