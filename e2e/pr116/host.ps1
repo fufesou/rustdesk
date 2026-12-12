@@ -158,6 +158,7 @@ function Start-StandardHost([string] $Exe) {
         $standardProfile = Get-CimInstance -ClassName Win32_UserProfile -Filter "SID = '$($standardUser.SID.Value)'"
         if (-not $standardProfile.LocalPath) { throw 'Could not locate the standard user profile' }
         $env:RD_E2E_SCITER_EXE = Join-Path $standardProfile.LocalPath 'AppData\Local\rustdesk\rustdesk.exe'
+        if (Test-Path -LiteralPath $env:RD_E2E_SCITER_EXE) { throw 'Expected a fresh Sciter extraction directory' }
     }
     Write-Host 'Launching the portable host as the standard user.'
     $hostOutput = Join-Path $CaseRoot 'host-output.txt'
@@ -198,6 +199,20 @@ function Invoke-LoopbackController {
     Write-Host 'Starting the loopback controller.'
     python -u (Join-Path $PSScriptRoot 'controller.py')
     if ($LASTEXITCODE -ne 0) { throw 'RustDesk session verification failed' }
+}
+
+function Confirm-PackedSciterStarted([Diagnostics.Process] $Package) {
+    try {
+        Wait-For 'Sciter at the standard user extraction path' { Get-StagedProcess '' }
+    } catch {
+        $packageState = if ($Package.HasExited) { "exit code $($Package.ExitCode)" } else { 'still running' }
+        $extracted = Test-Path -LiteralPath $env:RD_E2E_SCITER_EXE -PathType Leaf
+        Write-Host "Sciter self-extractor: $packageState. Expected payload exists: $extracted."
+        Select-String -LiteralPath (Join-Path $CaseRoot 'host-output.txt') -Pattern '^executing ' | ForEach-Object Line
+        Select-String -LiteralPath (Join-Path $CaseRoot 'host-errors.txt') -Pattern 'os error|panicked at|Access is denied' | ForEach-Object Line
+        throw
+    }
+    Write-Host 'PASS: The Sciter self-extractor launched RustDesk from standard user LocalAppData.'
 }
 
 function Invoke-SessionTest {
@@ -270,20 +285,14 @@ switch ($Phase) {
         $CaseRoot = Join-Path $env:ProgramData "rustdesk-e2e-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
         $env:RD_E2E_CASE_ROOT = $CaseRoot
         $hostProcess = Start-E2eHost
-        $hostProcessId = $hostProcess.Id
         try {
-            if ($SciterLogon) {
-                Wait-For 'Sciter at the standard user extraction path' {
-                    Get-StagedProcess '.' | Where-Object ParentProcessId -eq $hostProcessId
-                }
-                Write-Host 'PASS: The Sciter self-extractor launched RustDesk from standard user LocalAppData.'
-            }
+            if ($SciterLogon) { Confirm-PackedSciterStarted $hostProcess }
             Invoke-SessionTest
         } finally {
             if ($SciterLogon) {
                 Get-StagedProcess '.' | ForEach-Object { Stop-StagedHost $_.ProcessId }
             } else {
-                Stop-StagedHost $hostProcessId
+                Stop-StagedHost $hostProcess.Id
             }
         }
         if ($CheckMappingLifecycle) { Confirm-FinalMappingReleased }
