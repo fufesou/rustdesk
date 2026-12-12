@@ -113,6 +113,12 @@ def register_unix_fixture():
     )
     if sys.platform == "linux":
         insert_once(
+            Path("src/ipc/fs.rs"),
+            "async fn probe_existing_listener(postfix: &str)",
+            "pub(super) ",
+            before=True,
+        )
+        insert_once(
             Path("src/server.rs"),
             "mod service;\n",
             "#[cfg(test)]\npub(crate) use service::Service as E2eTerminalService;\n",

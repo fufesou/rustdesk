@@ -116,6 +116,7 @@ async fn main_rejects_a_different_executable() -> ResultType<()> {
         "Private session bus exited before listening"
     );
     let result = crate::ipc::connect(DEADLINE_MS, "").await;
+    let live = crate::ipc::ipc_fs::probe_existing_listener("").await;
     bus.kill().await?;
     let error = result
         .err()
@@ -124,6 +125,8 @@ async fn main_rejects_a_different_executable() -> ResultType<()> {
         error.to_string().contains("different executable"),
         "{error:#}"
     );
+    assert!(live, "A live main socket was mistaken for a stale one");
+    assert!(!crate::ipc::ipc_fs::probe_existing_listener("").await);
     Ok(())
 }
 
