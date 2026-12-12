@@ -10,8 +10,7 @@ GUEST_TIMEOUT = 15
 
 
 def verify_capture(monitor, capture):
-    state = monitor.parent
-    guest = state / "guest"
+    guest = monitor.parent
     subprocess.run(
         [
             "ssh", "-i", str(guest / "key"), "-p", "2222",
