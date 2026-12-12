@@ -1,5 +1,5 @@
 #[cfg(target_os = "linux")]
-use super::rdp_input::client::{RdpInputKeyboard, RdpInputMouse};
+use super::rdp_input::client::{detect_portal_scroll_mode, RdpInputKeyboard, RdpInputMouse};
 use super::*;
 use crate::input::*;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
@@ -9,6 +9,8 @@ use base::message_proto::{
 };
 #[cfg(target_os = "macos")]
 use dispatch::Queue;
+#[cfg(target_os = "linux")]
+use enigo::ScrollMode;
 use enigo::{Enigo, Key, KeyboardControllable, MouseButton, MouseControllable};
 use hbb_common::{get_time, protobuf::EnumOrUnknown};
 use rdev::{self, EventType, Key as RdevKey, KeyCode, RawKey};
@@ -600,9 +602,15 @@ pub fn cursor_data_message(id: u64) -> Option<Arc<Message>> {
 }
 
 #[cfg(target_os = "linux")]
+pub(super) const SCROLL_ERROR_LOG_INTERVAL: Duration = Duration::from_secs(5);
+
+#[cfg(target_os = "linux")]
 lazy_static::lazy_static! {
     static ref WAYLAND_CLIPBOARD_INPUT_RECORDS: Arc<Mutex<Vec<(Instant, String)>>> =
         Default::default();
+    static ref SCROLL_SEQUENCE_OWNER: Arc<Mutex<Option<(i32, ScrollMode)>>> =
+        Default::default();
+    pub(super) static ref X11_SCROLL_SESSIONS_CHANGED: tokio::sync::Notify = Default::default();
 }
 
 #[inline]
@@ -628,6 +636,19 @@ fn is_relative_mouse_active(conn: i32) -> bool {
 #[inline]
 pub(crate) fn clear_relative_mouse_active(conn: i32) {
     set_relative_mouse_active(conn, false);
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn clear_scroll_sequence(conn: i32) {
+    let mut owner = SCROLL_SEQUENCE_OWNER.lock().unwrap();
+    let Some((active_conn, kind)) = *owner else {
+        return;
+    };
+    if active_conn != conn {
+        return;
+    }
+    finish_scroll_sequence(kind);
+    *owner = None;
 }
 
 static EXITING: AtomicBool = AtomicBool::new(false);
@@ -761,7 +782,10 @@ pub async fn setup_uinput(minx: i32, maxx: i32, miny: i32, maxy: i32) -> ResultT
 
     let keyboard = super::uinput::client::UInputKeyboard::new().await?;
     log::info!("UInput keyboard created");
-    let mouse = super::uinput::client::UInputMouse::new().await?;
+    let mut mouse = super::uinput::client::UInputMouse::new().await?;
+    if let Err(err) = mouse.enable_high_resolution_scroll().await {
+        log::warn!("High-resolution uinput scrolling is unavailable: {err}");
+    }
     log::info!("UInput mouse created");
 
     let mut en = ENIGO.lock().unwrap();
@@ -776,7 +800,15 @@ pub async fn setup_uinput(minx: i32, maxx: i32, miny: i32, maxy: i32) -> ResultT
 }
 
 #[cfg(target_os = "linux")]
-pub async fn setup_rdp_input() -> ResultType<(), Box<dyn std::error::Error>> {
+pub async fn setup_rdp_input() -> ResultType<Option<ScrollMode>, Box<dyn std::error::Error>> {
+    // ShellVersion is desktop-wide. Use the current stream after the D-Bus call.
+    let conn = RDP_SESSION_INFO
+        .lock()?
+        .as_ref()
+        .ok_or("RDP session is None")?
+        .conn
+        .clone();
+    let scroll_mode = tokio::task::spawn_blocking(move || detect_portal_scroll_mode(&conn)).await?;
     let mut en = ENIGO.lock()?;
     // Same as `setup_uinput`: the caller is gated on `wayland_use_rdp_input()`.
     en.set_is_x11(false);
@@ -787,23 +819,56 @@ pub async fn setup_rdp_input() -> ResultType<(), Box<dyn std::error::Error>> {
     en.set_custom_keyboard(Box::new(keyboard));
     log::info!("RdpInput keyboard created");
 
-    if let Some(stream) = rdp_info.streams.clone().into_iter().next() {
-        let resolution = rdp_info
-            .resolution
-            .lock()
-            .unwrap()
-            .unwrap_or(stream.get_size());
-        let mouse = RdpInputMouse::new(
-            rdp_info.conn.clone(),
-            rdp_info.session.clone(),
-            stream,
-            resolution,
-        )?;
+    if let Some(stream) = rdp_info.streams.first().cloned() {
+        let mouse = RdpInputMouse::new(rdp_info, stream, scroll_mode)?;
         en.set_custom_mouse(Box::new(mouse));
         log::info!("RdpInput mouse created");
+        return Ok(en.scroll_mode());
     }
 
-    Ok(())
+    Ok(None)
+}
+
+#[cfg(target_os = "linux")]
+pub(super) async fn run_x11_scroll() {
+    loop {
+        X11_SCROLL_SESSIONS_CHANGED.notified().await;
+        let active = AUTHED_CONNS
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|conn| conn.conn_type == AuthConnType::Remote);
+        if !active {
+            ENIGO.lock().unwrap().get_custom_mouse().take();
+        } else if scroll_mode().is_none() {
+            match super::uinput::client::UInputMouse::new_scroll().await {
+                Ok(mouse) => ENIGO.lock().unwrap().set_custom_mouse(Box::new(mouse)),
+                Err(err) => log::warn!("Failed to initialize X11 high-resolution scrolling: {err}"),
+            }
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+pub(super) fn scroll_mode() -> Option<ScrollMode> {
+    ENIGO.lock().unwrap().scroll_mode()
+}
+
+#[cfg(target_os = "linux")]
+pub(super) fn scroll_capabilities(
+    mode: Option<ScrollMode>,
+) -> serde_json::Map<String, serde_json::Value> {
+    // Explicit false values withdraw the previous mode from connected clients.
+    [
+        (
+            "supports_high_resolution_scroll",
+            ScrollMode::HighResolution,
+        ),
+        ("supports_smooth_scroll", ScrollMode::Smooth),
+    ]
+    .into_iter()
+    .map(|(key, candidate)| (key.into(), (mode == Some(candidate)).into()))
+    .collect()
 }
 
 #[cfg(target_os = "linux")]
@@ -1291,6 +1356,14 @@ pub fn handle_mouse_simulation_(evt: &MouseEvent, conn: i32) {
     crate::platform::windows::try_change_desktop();
     let buttons = evt.mask >> 3;
     let evt_type = evt.mask & MOUSE_TYPE_MASK;
+    #[cfg(target_os = "linux")]
+    if evt_type == MOUSE_TYPE_TRACKPAD_HIGH_RESOLUTION {
+        handle_scroll_sequence(evt, conn, ScrollMode::HighResolution);
+        return;
+    } else if evt_type == MOUSE_TYPE_TRACKPAD_SMOOTH {
+        handle_scroll_sequence(evt, conn, ScrollMode::Smooth);
+        return;
+    }
     let mut en = ENIGO.lock().unwrap();
     #[cfg(target_os = "macos")]
     en.set_ignore_flags(enigo_ignore_flags());
@@ -1468,6 +1541,144 @@ pub fn handle_mouse_simulation_(evt: &MouseEvent, conn: i32) {
     #[cfg(not(target_os = "macos"))]
     for key in to_release {
         en.key_up(key.clone());
+    }
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn inverted_scroll_delta(x: i32, y: i32) -> Option<(i32, i32)> {
+    Some((x.checked_neg()?, y.checked_neg()?))
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn dispatch_inverted_scroll<T>(
+    x: i32,
+    y: i32,
+    dispatch: impl FnOnce(i32, i32) -> Result<T, Box<dyn std::error::Error>>,
+) -> Option<Result<T, Box<dyn std::error::Error>>> {
+    let (x, y) = inverted_scroll_delta(x, y)?;
+    Some(dispatch(x, y))
+}
+
+#[cfg(target_os = "linux")]
+fn inject_scroll_sequence(
+    kind: ScrollMode,
+    x: i32,
+    y: i32,
+) -> Result<Option<super::uinput::client::ScrollCompletion>, Box<dyn std::error::Error>> {
+    let mut en = ENIGO.lock().unwrap();
+    match kind {
+        ScrollMode::HighResolution => {
+            let mouse = en
+                .get_custom_mouse()
+                .as_mut()
+                .and_then(|mouse| {
+                    mouse
+                        .as_mut_any()
+                        .downcast_mut::<super::uinput::client::UInputMouse>()
+                })
+                .ok_or("high-resolution uinput scroll is not configured")?;
+            mouse.queue_high_resolution_scroll(x, y)
+        }
+        ScrollMode::Smooth => {
+            en.mouse_scroll_smooth(x, y)?;
+            Ok(None)
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn handle_scroll_sequence(evt: &MouseEvent, conn: i32, kind: ScrollMode) {
+    let is_finish = evt.x == 0 && evt.y == 0;
+    // Serialize scroll backends while allowing unrelated input during a finish acknowledgement.
+    let mut owner = SCROLL_SEQUENCE_OWNER.lock().unwrap();
+    if is_finish && *owner != Some((conn, kind)) {
+        return;
+    }
+    if !is_finish && *owner != Some((conn, kind)) {
+        if let Some((_, active_kind)) = *owner {
+            finish_scroll_sequence(active_kind);
+        }
+        *owner = Some((conn, kind));
+    }
+    match dispatch_inverted_scroll(evt.x, evt.y, |x, y| inject_scroll_sequence(kind, x, y)) {
+        None => {
+            finish_scroll_sequence(kind);
+            *owner = None;
+            hbb_common::throttled_log!(
+                SCROLL_ERROR_LOG_INTERVAL,
+                error,
+                "Rejected overflowing {kind:?} scroll delta ({}, {})",
+                evt.x,
+                evt.y
+            );
+        }
+        Some(Err(err)) => {
+            finish_scroll_sequence(kind);
+            *owner = None;
+            hbb_common::throttled_log!(
+                SCROLL_ERROR_LOG_INTERVAL,
+                error,
+                "Failed to inject {kind:?} scroll: {err}"
+            );
+        }
+        Some(Ok(completion)) if is_finish => {
+            wait_for_scroll_completion(completion, kind);
+            *owner = None;
+        }
+        Some(Ok(_)) => {}
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn finish_scroll_sequence(kind: ScrollMode) {
+    match inject_scroll_sequence(kind, 0, 0) {
+        Ok(completion) => wait_for_scroll_completion(completion, kind),
+        Err(err) => hbb_common::throttled_log!(
+            SCROLL_ERROR_LOG_INTERVAL,
+            error,
+            "Failed to finish {kind:?} scroll: {err}"
+        ),
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn wait_for_scroll_completion(
+    completion: Option<super::uinput::client::ScrollCompletion>,
+    kind: ScrollMode,
+) {
+    if let Some(completion) = completion {
+        if let Err(err) = completion.wait() {
+            hbb_common::throttled_log!(
+                SCROLL_ERROR_LOG_INTERVAL,
+                error,
+                "Failed to receive {kind:?} scroll finish acknowledgement: {err}"
+            );
+        }
+    }
+}
+
+#[cfg(test)]
+mod high_resolution_scroll_tests {
+    use super::{dispatch_inverted_scroll, inverted_scroll_delta};
+
+    #[test]
+    fn inverts_scroll_axes_without_overflow() {
+        let invert = inverted_scroll_delta;
+        assert_eq!(invert(12, -34), Some((-12, 34)));
+        assert_eq!(invert(i32::MIN, 0), None);
+        assert_eq!(invert(0, i32::MIN), None);
+    }
+
+    #[test]
+    fn dispatches_zero_delta() {
+        let mut dispatched = None;
+        let result = dispatch_inverted_scroll(0, 0, |x, y| {
+            dispatched = Some((x, y));
+            Ok(())
+        });
+
+        assert!(matches!(result, Some(Ok(()))));
+        assert_eq!(dispatched, Some((0, 0)));
     }
 }
 
