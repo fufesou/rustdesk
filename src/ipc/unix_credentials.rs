@@ -1,9 +1,11 @@
 use super::{
-    connect_with_path, ipc_auth::ensure_peer_executable_matches_current_by_pid_opt, Connection,
+    connect_with_path,
+    ipc_auth::{ensure_peer_executable_matches_current_by_pid_opt, verify_service_uid},
+    Connection,
 };
 use hbb_common::{
     anyhow::{anyhow, ensure},
-    config::Config,
+    config::{self, Config},
     ResultType,
 };
 
@@ -21,6 +23,23 @@ fn verify_main_peer(connection: &Connection, target: u32) -> ResultType<()> {
         "Unexpected main IPC server UID"
     );
     ensure_peer_executable_matches_current_by_pid_opt(connection.peer_pid(), "")
+}
+
+pub(super) fn verify_scoped_server_uid(
+    peer_uid: impl FnOnce() -> Option<u32>,
+    postfix: &str,
+    current_uid: u32,
+) -> ResultType<()> {
+    if config::is_service_ipc_postfix(postfix) {
+        return verify_service_uid(peer_uid());
+    }
+    if cfg!(target_os = "macos") && postfix == "_url" {
+        ensure!(
+            peer_uid() == Some(current_uid),
+            "Unexpected URL IPC server UID"
+        );
+    }
+    Ok(())
 }
 
 // Full service sync delegates credential changes to the actual user main server.
@@ -57,6 +76,61 @@ mod tests {
     const TEST_TIMEOUT_MS: u64 = 10_000;
     // libtest also exits successfully when an exact filter selects no tests.
     const OWNER_VERIFIED: i32 = 42;
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn main_and_uinput_accept_unlinked_executable() -> ResultType<()> {
+        use std::os::fd::AsRawFd;
+
+        const PEER_SOCKET: &str = "RUSTDESK_TEST_MAIN_PEER_SOCKET";
+        if let Ok(path) = env::var(PEER_SOCKET) {
+            let mut stream = tokio::net::UnixStream::connect(path).await?;
+            assert_eq!(stream.read(&mut [0]).await?, 0);
+            return Ok(());
+        }
+
+        let path = parity_tokio_ipc::dummy_endpoint();
+        let mut incoming = parity_tokio_ipc::Endpoint::new(path.clone()).incoming()?;
+        let exe = env::current_exe()?;
+        // Use a hard link so unlinking the child's launch path preserves the test binary.
+        let peer_exe = exe.with_file_name(format!("rd-main-peer-{}", uuid::Uuid::new_v4()));
+        fs::hard_link(&exe, &peer_exe)?;
+        let child = Command::new(&peer_exe)
+            .arg("--exact")
+            .arg("ipc::unix_credentials::tests::main_and_uinput_accept_unlinked_executable")
+            .env(PEER_SOCKET, &path)
+            .kill_on_drop(true)
+            .spawn();
+        fs::remove_file(peer_exe)?;
+        let mut child = child?;
+        let stream = hbb_common::timeout(TEST_TIMEOUT_MS, incoming.next()).await;
+        fs::remove_file(path)?;
+        let stream = stream?.unwrap()?;
+        let uinput = crate::ipc::ensure_peer_executable_matches_current_by_fd(
+            stream.as_raw_fd(),
+            "_uinput_keyboard",
+        );
+        let connection = Connection::new(stream);
+        let main = verify_main_peer(&connection, unsafe { hbb_common::libc::geteuid() });
+        drop(connection);
+        assert!(child.wait().await?.success());
+        main.and(uinput)
+    }
+
+    #[test]
+    fn scoped_server_uids() {
+        for postfix in ["_uinput_keyboard", "_uinput_mouse", "_uinput_control"] {
+            assert!(verify_scoped_server_uid(|| Some(0), postfix, 501).is_ok());
+            assert!(verify_scoped_server_uid(|| Some(501), postfix, 501).is_err());
+            assert!(verify_scoped_server_uid(|| None, postfix, 501).is_err());
+        }
+        #[cfg(target_os = "macos")]
+        {
+            assert!(verify_scoped_server_uid(|| Some(501), "_url", 501).is_ok());
+            assert!(verify_scoped_server_uid(|| Some(502), "_url", 501).is_err());
+            assert!(verify_scoped_server_uid(|| None, "_url", 501).is_err());
+        }
+    }
 
     #[tokio::test]
     async fn service_sync_requires_main_listener_owner() -> ResultType<()> {
@@ -112,6 +186,7 @@ mod tests {
             f: Box::new(move || fs::remove_dir_all(&directory).unwrap()),
         };
         let _main = UnixListener::bind(main_path)?;
+        crate::ipc::connect(TEST_TIMEOUT_MS, "").await?;
         let mut sync = parity_tokio_ipc::Endpoint::new(sync_path.clone()).incoming()?;
 
         let _owner = tokio::net::UnixStream::connect(&sync_path).await?;
