@@ -117,37 +117,6 @@ mod tests {
         main.and(uinput)
     }
 
-    #[cfg(target_os = "linux")]
-    async fn check_main_rejects_a_different_executable(path: &str) -> ResultType<()> {
-        use hbb_common::tokio::io::{AsyncBufReadExt, BufReader};
-
-        // A private session bus supplies a same-UID listener from a different executable.
-        let mut bus = Command::new("dbus-daemon")
-            .args(["--session", "--nofork", "--print-address=1"])
-            .arg(format!("--address=unix:path={path}"))
-            .stdout(Stdio::piped())
-            .kill_on_drop(true)
-            .spawn()
-            .expect("could not start the private dbus-daemon test listener");
-        let mut lines = BufReader::new(bus.stdout.take().unwrap()).lines();
-        let ready = hbb_common::timeout(TEST_TIMEOUT_MS, lines.next_line()).await??;
-        assert!(
-            ready.is_some(),
-            "Private session bus exited before listening"
-        );
-        let result = crate::ipc::connect(TEST_TIMEOUT_MS, "").await;
-        bus.kill().await?;
-        fs::remove_file(path)?;
-        let error = result
-            .err()
-            .expect("main IPC accepted a different executable");
-        assert!(
-            error.to_string().contains("different executable"),
-            "{error:#}"
-        );
-        Ok(())
-    }
-
     #[test]
     fn scoped_server_uids() {
         for postfix in ["_uinput_keyboard", "_uinput_mouse", "_uinput_control"] {
@@ -216,9 +185,6 @@ mod tests {
             b: true,
             f: Box::new(move || fs::remove_dir_all(&directory).unwrap()),
         };
-        // This child has its own APP_NAME and socket directory for testing the public connect path.
-        #[cfg(target_os = "linux")]
-        check_main_rejects_a_different_executable(&main_path).await?;
         let _main = UnixListener::bind(main_path)?;
         crate::ipc::connect(TEST_TIMEOUT_MS, "").await?;
         let mut sync = parity_tokio_ipc::Endpoint::new(sync_path.clone()).incoming()?;

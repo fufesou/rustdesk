@@ -122,7 +122,6 @@ jobs:
                clang \
                cmake \
                curl \
-               dbus-daemon \
                gcc \
                git \
                g++ \
