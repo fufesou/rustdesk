@@ -11,6 +11,7 @@ permissions:
 
 env:
   BUILD_RUN: '48301164276'
+  RD_E2E_SCITER_PACKAGE: rustdesk-1.5.4-x86-sciter.exe
 
 jobs:
   windows:
@@ -64,9 +65,9 @@ jobs:
           # The Sciter job in build run 48016872583 publishes this prerelease package.
           $bundle = Join-Path $env:RUNNER_TEMP 'portable-app'
           New-Item -ItemType Directory -Path $bundle | Out-Null
-          $package = Join-Path $bundle 'rustdesk.exe'
-          $url = 'https://github.com/fufesou/rustdesk/releases/download/test-windows-portable-ipc-server-auth/rustdesk-1.5.4-x86-sciter.exe'
-          Invoke-WebRequest -Uri $url -OutFile $package
+          $package = Join-Path $bundle $env:RD_E2E_SCITER_PACKAGE
+          $release = 'https://github.com/fufesou/rustdesk/releases/download/test-windows-portable-ipc-server-auth'
+          Invoke-WebRequest -Uri "$release/$env:RD_E2E_SCITER_PACKAGE" -OutFile $package
           $expectedHash = '27CAC845615B9C3ABF6F65CEB782F63402159A2ED1FDB18486DAE30BD4216025'
           if ((Get-FileHash -LiteralPath $package -Algorithm SHA256).Hash -cne $expectedHash) {
             throw 'The Sciter self-extractor SHA-256 does not match the pinned build'

@@ -49,15 +49,14 @@ function Show-TestMarker {
     & (Join-Path $PSScriptRoot 'marker.ps1') -CaseRoot $CaseRoot
 }
 
-function Get-HostExecutable {
-    if ($SciterLogon) { return $env:RD_E2E_SCITER_EXE }
-    Join-Path $CaseRoot 'app\rustdesk.exe'
+function Test-HostExecutable([string] $ImagePath) {
+    if (-not $SciterLogon) { return $ImagePath -eq (Join-Path $CaseRoot 'app\rustdesk.exe') }
+    $ImagePath -and [IO.Path]::GetFullPath($ImagePath) -eq $env:RD_E2E_SCITER_EXE
 }
 
 function Get-StagedProcess([string] $Flag) {
-    $exe = Get-HostExecutable
     Get-CimInstance -ClassName Win32_Process -Filter "Name = 'rustdesk.exe'" |
-        Where-Object { $_.ExecutablePath -eq $exe -and $_.CommandLine -match $Flag }
+        Where-Object { (Test-HostExecutable $_.ExecutablePath) -and $_.CommandLine -match $Flag }
 }
 
 function Test-PortableMapping([string] $MappingName) {
@@ -182,7 +181,8 @@ function Initialize-E2eBundle {
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'marker.ps1') -Destination $CaseRoot
     $env:RD_E2E_PASSWORD = 'Aa1!' + [guid]::NewGuid().ToString('N')
     [IO.File]::WriteAllText((Join-Path $CaseRoot 'session-password.txt'), $env:RD_E2E_PASSWORD, $Utf8)
-    Join-Path $app 'rustdesk.exe'
+    $entry = if ($SciterLogon) { $env:RD_E2E_SCITER_PACKAGE } else { 'rustdesk.exe' }
+    Join-Path $app $entry
 }
 
 function Start-E2eHost {
@@ -205,11 +205,11 @@ function Confirm-PackedSciterStarted([Diagnostics.Process] $Package) {
     try {
         Wait-For 'Sciter at the standard user extraction path' { Get-StagedProcess '' }
     } catch {
-        $packageState = if ($Package.HasExited) { "exit code $($Package.ExitCode)" } else { 'still running' }
+        $packageState = if ($Package.HasExited) { 'exited' } else { 'still running' }
         $extracted = Test-Path -LiteralPath $env:RD_E2E_SCITER_EXE -PathType Leaf
         Write-Host "Sciter self-extractor: $packageState. Expected payload exists: $extracted."
         Select-String -LiteralPath (Join-Path $CaseRoot 'host-output.txt') -Pattern '^executing ' | ForEach-Object Line
-        Select-String -LiteralPath (Join-Path $CaseRoot 'host-errors.txt') -Pattern 'os error|panicked at|Access is denied' | ForEach-Object Line
+        Get-CimInstance Win32_Process -Filter "Name = 'rustdesk.exe'" | Select-Object -ExpandProperty ExecutablePath
         throw
     }
     Write-Host 'PASS: The Sciter self-extractor launched RustDesk from standard user LocalAppData.'
@@ -243,9 +243,8 @@ function Invoke-SessionTest {
 }
 
 function Stop-StagedHost([int] $ProcessId) {
-    $exe = Get-HostExecutable
     $process = Get-CimInstance -ClassName Win32_Process -Filter "ProcessId = $ProcessId"
-    if ($process.ExecutablePath -eq $exe) {
+    if (Test-HostExecutable $process.ExecutablePath) {
         $result = Invoke-CimMethod -InputObject $process -MethodName Terminate -Arguments @{ Reason = [uint32]0 }
         if ($result.ReturnValue -ne 0) { throw "Could not stop the staged host: $($result.ReturnValue)" }
     }
