@@ -15,7 +15,7 @@ env:
 jobs:
   windows:
     if: github.repository == 'fufesou/rustdesk'
-    name: Windows x64 ${{ matrix.build }} / ${{ matrix.account }}
+    name: Windows ${{ matrix.build == 'sciter' && 'Sciter x86' || format('x64 {0}', matrix.build) }} / ${{ matrix.account }}
     runs-on: windows-2022
     timeout-minutes: 15
     strategy:
@@ -40,17 +40,38 @@ jobs:
           - build: pr116
             account: second-session
             source: 4cd9e7a3dc75e1c68d9e599760506a33d27ee9e4
+          - build: sciter
+            account: sciter-logon
+            source: cdf7dea7db093b2a8130eb6b2ebb380e64b48fb7
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
         with:
           persist-credentials: false
 
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        if: matrix.build != 'sciter'
         with:
           github-token: ${{ github.token }}
           run-id: ${{ env.BUILD_RUN }}
           name: portable-${{ matrix.build }}
           path: ${{ runner.temp }}/portable-app
+
+      - name: Download and verify the pinned Sciter self-extractor
+        if: matrix.build == 'sciter'
+        env:
+          RD_E2E_SOURCE: ${{ matrix.source }}
+        run: |
+          # The Sciter job in build run 48016872583 publishes this prerelease package.
+          $bundle = Join-Path $env:RUNNER_TEMP 'portable-app'
+          New-Item -ItemType Directory -Path $bundle | Out-Null
+          $package = Join-Path $bundle 'rustdesk.exe'
+          $url = 'https://github.com/fufesou/rustdesk/releases/download/test-windows-portable-ipc-server-auth/rustdesk-1.5.4-x86-sciter.exe'
+          Invoke-WebRequest -Uri $url -OutFile $package
+          $expectedHash = '27CAC845615B9C3ABF6F65CEB782F63402159A2ED1FDB18486DAE30BD4216025'
+          if ((Get-FileHash -LiteralPath $package -Algorithm SHA256).Hash -cne $expectedHash) {
+            throw 'The Sciter self-extractor SHA-256 does not match the pinned build'
+          }
+          Set-Content -LiteralPath (Join-Path $bundle 'source-sha.txt') -Value $env:RD_E2E_SOURCE
 
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
         with:

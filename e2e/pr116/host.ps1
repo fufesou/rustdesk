@@ -13,6 +13,7 @@ $ServiceFlag = '\s"?--run-as-system"?(?:\s|$)'
 $ConnectionManagerFlag = '\s"?--cm"?(?:\s|$)'
 $MappingArgument = '\s"?--portable-service-shmem-name=(?<name>[A-Za-z0-9_-]{1,64})"?(?:\s|$)'
 $CheckMappingLifecycle = $env:RD_E2E_BUILD -eq 'pr116' -and $env:RD_E2E_SUITE -eq 'standard'
+$SciterLogon = $env:RD_E2E_SUITE -eq 'sciter-logon'
 $Utf8 = [Text.UTF8Encoding]::new($false)
 
 function Wait-For([string] $Description, [scriptblock] $Check) {
@@ -45,33 +46,16 @@ approve-mode = 'password'
 }
 
 function Show-TestMarker {
-    Add-Type -AssemblyName System.Windows.Forms, System.Drawing
-    $form = [Windows.Forms.Form]::new()
-    $form.Text = 'RustDesk E2E desktop marker'
-    $form.WindowState = [Windows.Forms.FormWindowState]::Maximized
-    $form.FormBorderStyle = [Windows.Forms.FormBorderStyle]::None
-    $form.TopMost = $true
-    $form.KeyPreview = $true
-    $form.BackColor = [Drawing.Color]::Lime
-    $form.Add_Shown({
-        param($sender, $event)
-        $sender.Activate()
-        $sender.Refresh()
-        [IO.File]::WriteAllText((Join-Path $CaseRoot 'marker-ready'), 'ready')
-    })
-    $form.Add_KeyDown({
-        param($sender, $key)
-        if ($key.KeyCode -eq [Windows.Forms.Keys]::F8) {
-            $sender.BackColor = [Drawing.Color]::Magenta
-            $sender.Refresh()
-            [IO.File]::WriteAllText((Join-Path $CaseRoot 'marker-changed'), 'F8')
-        }
-    })
-    [Windows.Forms.Application]::Run($form)
+    & (Join-Path $PSScriptRoot 'marker.ps1') -CaseRoot $CaseRoot
+}
+
+function Get-HostExecutable {
+    if ($SciterLogon) { return $env:RD_E2E_SCITER_EXE }
+    Join-Path $CaseRoot 'app\rustdesk.exe'
 }
 
 function Get-StagedProcess([string] $Flag) {
-    $exe = Join-Path $CaseRoot 'app\rustdesk.exe'
+    $exe = Get-HostExecutable
     Get-CimInstance -ClassName Win32_Process -Filter "Name = 'rustdesk.exe'" |
         Where-Object { $_.ExecutablePath -eq $exe -and $_.CommandLine -match $Flag }
 }
@@ -122,9 +106,16 @@ function Confirm-PortableService {
         Get-ChildItem -LiteralPath $logRoot -Recurse -Filter '*.log' -File |
             Select-String -SimpleMatch -Quiet 'Create shared memory capturer'
     }
+    if ($SciterLogon) {
+        Wait-For 'the Sciter portable IPC handshake' {
+            Get-ChildItem -LiteralPath $logRoot -Recurse -Filter '*.log' -File |
+                Select-String -SimpleMatch -Quiet 'Got portable service ipc connection'
+        }
+    }
     $handoff = Join-Path $env:ProgramData 'RustDesk\portable_service_shmem'
     $hasLegacyDirectory = Test-Path -LiteralPath $handoff
-    if ($hasLegacyDirectory -ne ($env:RD_E2E_BUILD -eq 'master')) {
+    $expectsLegacyDirectory = $env:RD_E2E_BUILD -eq 'master' -or $SciterLogon
+    if ($hasLegacyDirectory -ne $expectsLegacyDirectory) {
         throw "Unexpected legacy shared-memory handoff directory presence: $hasLegacyDirectory"
     }
     if ($CheckMappingLifecycle) { Confirm-NewPortableMapping $service[0].CommandLine }
@@ -163,6 +154,11 @@ function Start-StandardHost([string] $Exe) {
         $diagnostic = [string](Get-Content -LiteralPath $setupErrors -Raw)
         throw "Standard-user configuration did not complete. $diagnostic"
     }
+    if ($SciterLogon) {
+        $standardProfile = Get-CimInstance -ClassName Win32_UserProfile -Filter "SID = '$($standardUser.SID.Value)'"
+        if (-not $standardProfile.LocalPath) { throw 'Could not locate the standard user profile' }
+        $env:RD_E2E_SCITER_EXE = Join-Path $standardProfile.LocalPath 'AppData\Local\rustdesk\rustdesk.exe'
+    }
     Write-Host 'Launching the portable host as the standard user.'
     $hostOutput = Join-Path $CaseRoot 'host-output.txt'
     $hostErrors = Join-Path $CaseRoot 'host-errors.txt'
@@ -182,6 +178,7 @@ function Initialize-E2eBundle {
     Copy-Item -Path "$bundle\*" -Destination $app -Recurse
     Copy-Item -LiteralPath $PSCommandPath -Destination (Join-Path $CaseRoot 'host.ps1')
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'consent.ps1') -Destination $CaseRoot
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'marker.ps1') -Destination $CaseRoot
     $env:RD_E2E_PASSWORD = 'Aa1!' + [guid]::NewGuid().ToString('N')
     [IO.File]::WriteAllText((Join-Path $CaseRoot 'session-password.txt'), $env:RD_E2E_PASSWORD, $Utf8)
     Join-Path $app 'rustdesk.exe'
@@ -224,13 +221,14 @@ function Invoke-SessionTest {
     $marker = Start-Process powershell.exe -ArgumentList $markerArgs -WindowStyle Hidden -PassThru
     try {
         Invoke-LoopbackController
+        if ($SciterLogon) { Write-Host 'PASS: Remote mouse and keyboard changed the elevated Sciter marker.' }
     } finally {
         if (-not $marker.HasExited) { Stop-Process -Id $marker.Id }
     }
 }
 
 function Stop-StagedHost([int] $ProcessId) {
-    $exe = Join-Path $CaseRoot 'app\rustdesk.exe'
+    $exe = Get-HostExecutable
     $process = Get-CimInstance -ClassName Win32_Process -Filter "ProcessId = $ProcessId"
     if ($process.ExecutablePath -eq $exe) {
         $result = Invoke-CimMethod -InputObject $process -MethodName Terminate -Arguments @{ Reason = [uint32]0 }
@@ -274,9 +272,19 @@ switch ($Phase) {
         $hostProcess = Start-E2eHost
         $hostProcessId = $hostProcess.Id
         try {
+            if ($SciterLogon) {
+                Wait-For 'Sciter at the standard user extraction path' {
+                    Get-StagedProcess '.' | Where-Object ParentProcessId -eq $hostProcessId
+                }
+                Write-Host 'PASS: The Sciter self-extractor launched RustDesk from standard user LocalAppData.'
+            }
             Invoke-SessionTest
         } finally {
-            Stop-StagedHost $hostProcessId
+            if ($SciterLogon) {
+                Get-StagedProcess '.' | ForEach-Object { Stop-StagedHost $_.ProcessId }
+            } else {
+                Stop-StagedHost $hostProcessId
+            }
         }
         if ($CheckMappingLifecycle) { Confirm-FinalMappingReleased }
     }
