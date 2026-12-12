@@ -1,6 +1,6 @@
 use super::{
-    ensure_pipe_security, ensure_restricted_dacl, open_pipe_when_ready, platform, server_pid,
-    sid_string, with_pipe_security, AUTH_LOG_INTERVAL,
+    ensure_pipe_security, open_pipe_when_ready, platform, server_pid, AUTH_LOG_INTERVAL,
+    CLIENT_ACCESS, SYSTEM_SID,
 };
 use crate::ipc::{ipc_auth, Connection};
 use hbb_common::{
@@ -42,13 +42,7 @@ pub(super) fn ensure_server(
     owner_sid: &str,
 ) -> ResultType<()> {
     let pipe = HANDLE(client.as_raw_handle());
-    with_pipe_security(pipe, |owner, dacl| {
-        ensure!(
-            sid_string(owner)? == owner_sid,
-            "Unexpected connection manager pipe owner"
-        );
-        ensure_restricted_dacl(dacl, owner, NO_OTHER_ACCESS)
-    })?;
+    ensure_pipe_security(pipe, Some(owner_sid), NO_OTHER_ACCESS)?;
     let mut peer_session = 0;
     unsafe { GetNamedPipeServerSessionId(pipe, &mut peer_session) }
         .context("Failed to resolve connection manager server session")?;
@@ -100,7 +94,7 @@ async fn verify_system_host(client_pid: u32) -> ResultType<()> {
     let main_path = Config::ipc_path("");
     let main = timeout(MAIN_PEER_TIMEOUT_MS, open_pipe_when_ready(&main_path)).await??;
     let pipe = HANDLE(main.as_raw_handle());
-    ensure_pipe_security(pipe, true)?;
+    ensure_pipe_security(pipe, Some(SYSTEM_SID), CLIENT_ACCESS)?;
     ensure!(
         server_pid(pipe)? == client_pid,
         "Connection manager client is not the SYSTEM host"
