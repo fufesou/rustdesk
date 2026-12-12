@@ -13,7 +13,7 @@ from fixture import CURSOR_COLORS, HOST_SIZE, MARKERS, make_cursor
 from late_xsettings import late_xsettings
 from live_resolution import live_resolution
 from matrix import OVERLAY_STATES, OVERLAY_TARGETS, OVERLAY_TOLERANCE
-from overlay_scroll import OVERLAY_FULL, scrolling_overlay
+from overlay_scroll import OVERLAY_FULL, custom_scroll, scrolling_overlay
 from permission import keyboard_permission
 from protocol import DUAL_CURSOR_ID, REPLAY_DENSITY, REPLAY_IDS, observe, replay_peer
 from thin_cursor import thin_alpha_cursor
@@ -49,6 +49,8 @@ class GuiRun:
         with self.resources:
             if self.case.suite == "overlay":
                 return self.overlay()
+            if self.case.suite.startswith("overflow-"):
+                return custom_scroll(self)
             self.viewer = self.desktop("viewer", self.case.controller_dpi, "controller")
             if self.case.suite.startswith("replay") or self.case.suite == "dual":
                 return dual_image(self) if self.case.suite == "dual" else self.replay()
