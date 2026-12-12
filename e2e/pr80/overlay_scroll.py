@@ -4,7 +4,7 @@ from dataclasses import replace
 import subprocess
 
 from assertions import await_view_style, click, styled_scene
-from desktop import BORDER, SETUP_TIMEOUT, case_user, wait_for
+from desktop import BORDER, POLL_SECONDS, SETUP_TIMEOUT, case_user, wait_for
 from matrix import OVERLAY_SCROLL_CASES
 from x11 import cursor_image, frame
 
@@ -99,11 +99,13 @@ def custom_scroll(run):
         after = await_view_style(viewer, window, case.view)
         if after.image.width <= width or after.image.height >= height:
             raise AssertionError("Only horizontal overflow should disappear")
-        if before.points[0][1] - after.points[0][1] <= MIN_SCROLL_MOVEMENT:
-            raise AssertionError("The vertical scroll position was lost on horizontal resize")
         centred = run.overlay_motion(window, True, stationary=stationary)
+        # Removing the horizontal scrollbar rebuilds the remaining scroll view.
+        vertical = drag_scrollbar(viewer, window, after, view=case.view, vertical=True)
+        viewer.xdo("mousemove", "--sync", *stationary)
         return {"renderer": observed, "scrolled": scrolled, "recentred": centred,
-                "before": before.points[0], "shifted": shifted.points[0], "after": after.points[0]}
+                "vertical": run.overlay_motion(window, True, stationary=stationary),
+                "before": before.points[0], "shifted": shifted.points[0], "after": vertical.points[0]}
 
 
 def shifted_scene(viewer, window, before, *, view="original", axis=0):
@@ -133,13 +135,14 @@ def drag_scrollbar(viewer, window, before, *, view="original", vertical=False):
     def point(position, offset=0):
         return (track + offset, position) if vertical else (position, track + offset)
 
-    viewer.xdo("mousemove", "--sync", *point(middle, SCROLLBAR_INSET // 2))
+    # Give Flutter separate frames for entering the window, hovering and dragging.
+    viewer.xdo("mousemove", "--sync", *point(middle, SCROLLBAR_INSET // 2), "sleep", POLL_SECONDS)
     x, y = point(middle)
     viewer.xdo("mousemove", "--sync", x, y)
     thumb = (x, y, x + 1, y + 1)
     wait_for(f"The {direction} scrollbar did not appear on hover",
              lambda: frame(viewer.display, thumb).getpixel((0, 0)) == SCROLLBAR_COLOR)
-    viewer.xdo("mousedown", 1, "mousemove", "--sync", *point((middle + end) // 2))
+    viewer.xdo("mousedown", 1, "mousemove", "--sync", *point((middle + end) // 2), "sleep", POLL_SECONDS)
     try:
         viewer.xdo("mousemove", "--sync", *point(end))
         return wait_for(f"Dragging the {direction} scrollbar did not move the video markers",

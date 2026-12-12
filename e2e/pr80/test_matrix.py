@@ -68,9 +68,9 @@ class AcceptanceTest(unittest.TestCase):
         case = asdict(next(case for case in cases if case.suite == "overflow-texture" and case.view == "custom150"))
         points = [{**point, "video_scale": [1.5, 1.5]} for point in self.overlay_result()[1]["live"]["shown-zoom-on"]]
         proof = {"renderer": "texture", "before": [414, 403], "shifted": [194, 203], "after": [474, 203],
-                 "scrolled": points, "recentred": points}
+                 "scrolled": points, "recentred": points, "vertical": points}
         self.assertEqual(self.result(**case, assertions=proof)["status"], "passed")
-        for update in ({"renderer": "software"}, {"shifted": [194, 403]}, {"after": [474, 403]},
+        for update in ({"renderer": "software"}, {"shifted": [194, 403]}, {"after": [474, 403]}, {"vertical": []},
                        {"scrolled": [{**points[0], "video_scale": [1, 1]}, points[1]]},
                        {"recentred": [points[0], {**points[1], "measured_hotspot": [750, 463]}]}):
             self.assertEqual(self.result(**case, assertions={**proof, **update})["status"], "failed")

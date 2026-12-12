@@ -42,7 +42,7 @@ ASSERTION_FIELDS = {
     "zoom": dict.fromkeys(("off-large", "off-small", "on-small", "on-large", "off-again"), dict),
     "overlay": {"states": list, "overflow": dict, "live": dict},
     "overflow": {"renderer": str, "before": list, "shifted": list, "after": list,
-                 "scrolled": list, "recentred": list},
+                 "scrolled": list, "recentred": list, "vertical": list},
     "drag": {"input": list, "destination_cursor": dict, "view_scales": list},
     "replay": {"initial": dict, "switched": dict, "replayed": dict, "sent": list,
                "native_registrations_before": int, "native_registrations_after": int},
@@ -213,7 +213,7 @@ def overflow_error(case, assertions):
             shifted[0] < before[0] < after[0] and shifted[1] < before[1] and after[1] < before[1]):
         return "Missing two-axis scroll or horizontal recentering"
     scale = int(case["view"].removeprefix("custom")) / 100
-    for phase in ("scrolled", "recentred"):
+    for phase in ("scrolled", "recentred", "vertical"):
         points = assertions[phase]
         if not valid_overlay_stage(points, visible=True):
             return f"Missing or misaligned custom overlay at {phase}"
