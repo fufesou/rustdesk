@@ -93,6 +93,42 @@ async fn main_rejects_wrong_uid_before_sending() -> ResultType<()> {
 
 #[cfg(target_os = "linux")]
 #[tokio::test]
+async fn main_rejects_a_different_executable() -> ResultType<()> {
+    use std::process::Stdio;
+    use tokio::{
+        io::{AsyncBufReadExt, BufReader},
+        process::Command,
+    };
+
+    // A private session bus supplies a same-UID listener from a different executable.
+    let address = PrivateAddress::register(parity_tokio_ipc::dummy_endpoint());
+    let mut bus = Command::new("dbus-daemon")
+        .args(["--session", "--nofork", "--print-address=1"])
+        .arg(format!("--address=unix:path={}", address.0))
+        .stdout(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .expect("could not start the private dbus-daemon test listener");
+    let mut lines = BufReader::new(bus.stdout.take().unwrap()).lines();
+    let ready = hbb_common::timeout(DEADLINE_MS, lines.next_line()).await??;
+    assert!(
+        ready.is_some(),
+        "Private session bus exited before listening"
+    );
+    let result = crate::ipc::connect(DEADLINE_MS, "").await;
+    bus.kill().await?;
+    let error = result
+        .err()
+        .expect("main IPC accepted a different executable");
+    assert!(
+        error.to_string().contains("different executable"),
+        "{error:#}"
+    );
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
 async fn uinput_rejects_non_root_before_sending() -> ResultType<()> {
     assert_ne!(
         unsafe { hbb_common::libc::geteuid() },
