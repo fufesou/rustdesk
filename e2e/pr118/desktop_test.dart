@@ -55,6 +55,8 @@ const pinchScale = 1.2;
 
 Session sessionWith(String platform, Map<String, dynamic> capabilities) {
   final session = Session();
+  // InputModel holds only a weak reference to the session while fling timers run.
+  addTearDown(() => session.inputModel.waitLastFlingDone());
   session.ffiModel.pi
     ..platform = platform
     ..platformAdditions = capabilities;
