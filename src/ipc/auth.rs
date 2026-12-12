@@ -280,8 +280,6 @@ fn peer_pid_from_fd(fd: RawFd) -> Option<u32> {
 #[cfg(target_os = "linux")]
 #[inline]
 fn peer_cred_from_fd(fd: RawFd) -> Option<libc::ucred> {
-    // SO_PEERCRED identifies the peer at connect/listen time. Other processes
-    // can hold the same socket.
     let mut cred: libc::ucred = unsafe { std::mem::zeroed() };
     let mut len = std::mem::size_of::<libc::ucred>() as _;
     let rc = unsafe {
@@ -790,19 +788,18 @@ impl ConnectionTmpl<parity_tokio_ipc::Connection> {
         Option<bool>,
         Option<bool>,
     ) {
-        use crate::platform::windows as platform;
-
         let peer_pid = self.peer_pid();
-        let server_session_id = platform::get_current_process_session_id();
-        let peer_session_id = peer_pid.and_then(platform::get_session_id_of_process);
-        let peer_sid_result = peer_pid.map(platform::process_user_sid_string);
+        let server_session_id = crate::platform::windows::get_current_process_session_id();
+        let peer_session_id =
+            peer_pid.and_then(crate::platform::windows::get_session_id_of_process);
+        let peer_sid_result = peer_pid.map(crate::platform::windows::process_user_sid_string);
         let peer_sid = peer_sid_result
             .as_ref()
             .and_then(|result| result.as_deref().ok());
         let peer_is_system = peer_sid.map(|sid| sid == super::ipc_windows::SYSTEM_SID);
         let expected_sid_result = server_session_id
             .filter(|session| peer_session_id == Some(*session) && peer_is_system == Some(false))
-            .map(platform::ipc_session_user_sid_string);
+            .map(crate::platform::windows::ipc_session_user_sid_string);
         let expected_sid = expected_sid_result
             .as_ref()
             .and_then(|result| result.as_deref().ok());
@@ -964,21 +961,13 @@ mod tests {
     fn windows_main_peer_requires_the_expected_account() {
         use super::is_allowed_windows_main_peer_account;
 
-        let expected = "S-1-5-21-1-2-3-1000";
-        let other = "S-1-5-21-1-2-3-1001";
-        assert!(is_allowed_windows_main_peer_account(
-            Some(expected),
-            Some(expected)
-        ));
-        assert!(is_allowed_windows_main_peer_account(
-            Some(super::super::ipc_windows::SYSTEM_SID),
-            None
-        ));
-        assert!(!is_allowed_windows_main_peer_account(
-            Some(other),
-            Some(expected)
-        ));
-        assert!(!is_allowed_windows_main_peer_account(Some(expected), None));
+        let expected = Some("S-1-5-21-1-2-3-1000");
+        let other = Some("S-1-5-21-1-2-3-1001");
+        let system = Some(super::super::ipc_windows::SYSTEM_SID);
+        assert!(is_allowed_windows_main_peer_account(expected, expected));
+        assert!(is_allowed_windows_main_peer_account(system, None));
+        assert!(!is_allowed_windows_main_peer_account(other, expected));
+        assert!(!is_allowed_windows_main_peer_account(expected, None));
         assert!(!is_allowed_windows_main_peer_account(None, None));
     }
 

@@ -115,13 +115,24 @@ pub(super) async fn connect(path: &str, postfix: &str) -> ResultType<ConnectionC
     Ok(client)
 }
 
+fn server_pid(pipe: HANDLE) -> ResultType<u32> {
+    let mut pid = 0;
+    unsafe { GetNamedPipeServerProcessId(pipe, &mut pid) }
+        .context("Failed to resolve IPC server process")?;
+    if pid == 0 {
+        bail!("IPC server process is unavailable");
+    }
+    Ok(pid)
+}
+
 fn ensure_server(client: &ConnectionClient, postfix: &str) -> ResultType<()> {
     if postfix == cm::POSTFIX {
         return cm::verify_server(client);
     }
     let pipe = HANDLE(client.as_raw_handle());
     let pid = server_pid(pipe)?;
-    if ensure_pipe_security(pipe, config::is_service_ipc_postfix(postfix))? {
+    let required_owner = config::is_service_ipc_postfix(postfix).then_some(SYSTEM_SID);
+    if ensure_pipe_security(pipe, required_owner, CLIENT_ACCESS)? {
         return Ok(());
     }
     let mut session = 0;
@@ -137,35 +148,11 @@ fn ensure_server(client: &ConnectionClient, postfix: &str) -> ResultType<()> {
     Ok(())
 }
 
-fn server_pid(pipe: HANDLE) -> ResultType<u32> {
-    let mut pid = 0;
-    unsafe { GetNamedPipeServerProcessId(pipe, &mut pid) }
-        .context("Failed to resolve IPC server process")?;
-    if pid == 0 {
-        bail!("IPC server process is unavailable");
-    }
-    Ok(pid)
-}
-
-fn ensure_pipe_security(pipe: HANDLE, require_system: bool) -> ResultType<bool> {
-    with_pipe_security(pipe, |owner, dacl| {
-        let owner_string = sid_string(owner)?;
-        let system = owner_string == SYSTEM_SID;
-        if !system
-            && (require_system || owner_string != platform::current_process_user_sid_string()?)
-        {
-            bail!("IPC server is not owned by the expected identity");
-        }
-        // Check the DACL as well as the owner to authenticate installed pipes.
-        ensure_restricted_dacl(dacl, owner, CLIENT_ACCESS)?;
-        Ok(system)
-    })
-}
-
-fn with_pipe_security<T>(
+fn ensure_pipe_security(
     pipe: HANDLE,
-    verify: impl FnOnce(PSID, *const ACL) -> ResultType<T>,
-) -> ResultType<T> {
+    required_owner: Option<&str>,
+    other_access: u32,
+) -> ResultType<bool> {
     let mut owner = PSID::default();
     let mut dacl = std::ptr::null_mut();
     let mut descriptor = PSECURITY_DESCRIPTOR::default();
@@ -187,7 +174,19 @@ fn with_pipe_security<T>(
     if owner.0.is_null() || dacl.is_null() {
         bail!("IPC server has no owner or restricted DACL");
     }
-    verify(owner, dacl)
+    let owner_string = sid_string(owner)?;
+    let system = owner_string == SYSTEM_SID;
+    let allowed = match required_owner {
+        Some(sid) => owner_string == sid,
+        None => system || owner_string == platform::current_process_user_sid_string()?,
+    };
+    if !allowed {
+        bail!("IPC server is not owned by the expected identity");
+    }
+    // SYSTEM ownership alone is insufficient: a legacy DACL allows rogue extra instances.
+    // Together these checks authenticate installed pipes without opening SYSTEM process tokens.
+    ensure_restricted_dacl(dacl, owner, other_access)?;
+    Ok(system)
 }
 
 fn ensure_restricted_dacl(dacl: *const ACL, owner: PSID, other_access: u32) -> ResultType<()> {
