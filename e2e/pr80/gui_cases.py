@@ -217,6 +217,10 @@ class GuiRun:
         snapshot = Scene(*shot)
         colors = CURSOR_COLORS[self.case.cursor]
         video_box = snapshot.video_bounds(self.host.size)
+        if self.case.suite.startswith("overflow-"):
+            # The tab strip can match the red cursor. Both targets are below the first marker.
+            left, _, right, bottom = video_box
+            video_box = (left, snapshot.points[0][1], right, bottom)
         video = snapshot.image.crop(video_box)
         bounds = [color_bounds(video, color, COLOR_ERROR) for color in colors]
         if not show:
