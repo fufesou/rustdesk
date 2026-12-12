@@ -1,0 +1,167 @@
+name: PR 120 Linux peer and Wayland input
+
+on:
+  push:
+    branches: [e2e/pr120-uinput-init]
+    paths:
+      - .github/workflows/pr120-uinput-sessions.yml
+      - e2e/pr120/inputs.py
+      - e2e/pr120/capture.py
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: pr120-uinput-sessions
+  cancel-in-progress: true
+
+jobs:
+  input:
+    name: ${{ matrix.mode }} / ${{ matrix.controller }} to ${{ matrix.host }}
+    if: github.repository == 'fufesou/rustdesk'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 110
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {mode: peer, controller: base, host: base}
+          - {mode: peer, controller: pr, host: pr}
+          - {mode: peer, controller: base, host: pr}
+          - {mode: peer, controller: pr, host: base}
+          - {mode: peer, controller: old, host: pr}
+          - {mode: peer, controller: pr, host: old}
+          - {mode: portal, controller: probe, host: base}
+          - {mode: portal, controller: probe, host: pr}
+          - {mode: drm, controller: probe, host: base}
+          - {mode: drm, controller: probe, host: pr}
+    env:
+      MODE: ${{ matrix.mode }}
+      CONTROLLER: ${{ matrix.controller }}
+      HOST_ROLE: ${{ matrix.host }}
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            e2e/pr120
+            libs/base/protos
+      - name: Record the runner and both source pins
+        id: pins
+        run: |
+          mkdir "$RUNNER_TEMP/evidence"
+          test -c /dev/kvm
+          host=$(python3 e2e/pr120/inputs.py sha "$HOST_ROLE")
+          controller=probe
+          if [[ "$MODE" == peer ]]; then
+            controller=$(python3 e2e/pr120/inputs.py sha "$CONTROLLER")
+            echo "controller=$controller" >> "$GITHUB_OUTPUT"
+          fi
+          printf 'workflow=%s\nimage=%s %s %s\ncontroller=%s\nhost=%s\nmode=%s\n' \
+            "$GITHUB_SHA" "$ImageOS" "$ImageVersion" "$RUNNER_ARCH" "$controller" "$host" "$MODE" \
+            | tee "$RUNNER_TEMP/evidence/sources.txt"
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        if: matrix.mode == 'peer'
+        with:
+          ref: ${{ steps.pins.outputs.controller }}
+          path: app
+          persist-credentials: false
+      - name: Verify the package digest and source of each peer
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 e2e/pr120/inputs.py "$CONTROLLER" "$HOST_ROLE"
+      - name: Check out the installed guest and native controller fixtures
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          ref: ${{ matrix.mode == 'peer' && '058f56d08f04669ae6c03102b3ffe7ab4024b953' || '14585fddda86b350365acd86f3b7c3a710acbe2d' }}
+          sparse-checkout: e2e/pr118
+          path: guest-fixture
+          persist-credentials: false
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2
+        if: matrix.mode == 'peer'
+        with:
+          flutter-version: '3.24.5'
+          channel: stable
+      - name: Connect the versioned native peers and check motion on the installed X11 receiver
+        if: matrix.mode == 'peer'
+        env:
+          PR118_BACKEND: installed
+          PR118_MODE: legacy
+          PR118_CHECKS: compatibility
+        run: |
+          sdk=$(dirname "$(dirname "$(command -v flutter)")")
+          git -C "$sdk" apply "$GITHUB_WORKSPACE/app/.github/patches/flutter_3.24.4_dropdown_menu_enableFilter.diff"
+          fixture="$GITHUB_WORKSPACE/guest-fixture/e2e/pr118"
+          cp "$fixture/controller_test.dart" app/flutter/test/pr118_controller_test.dart
+          cp "$fixture/scroll_target.dart" app/flutter/test/
+          (cd app/flutter && flutter pub get --enforce-lockfile)
+          export PR118_EVIDENCE="$RUNNER_TEMP/peer-logs"
+          mkdir "$PR118_EVIDENCE"
+          bash "$fixture/run_linux.sh" > "$RUNNER_TEMP/peer-run.log" 2>&1
+          log="$PR118_EVIDENCE/controller-input.log"
+          for pattern in 'Peer .*direct installed' 'Axis 0 wheel' 'Axis 1 wheel' 'All tests passed'; do
+            grep -E "$pattern" "$log" >/dev/null
+          done
+          grep -Eo 'Peer [0-9.]+: legacy, direct installed|Axis [01] wheel and trackpad: [0-9., -]+|All tests passed' "$log" \
+            > "$RUNNER_TEMP/evidence/peer.txt"
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        if: matrix.mode != 'peer'
+        with:
+          ref: fcf6f3e23fe7e4b8c9df331ad15fee4a1151acbc
+          sparse-checkout: e2e/pr119
+          path: wayland-fixture
+          persist-credentials: false
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        if: matrix.mode != 'peer'
+        with:
+          ref: 3a89c194a3af3b68bb579932c29b2f260c3103b8
+          sparse-checkout: e2e/pr116
+          path: controller-fixture
+          persist-credentials: false
+      - name: Exercise keyboard and pointer input on the installed Wayland guest
+        if: matrix.mode != 'peer'
+        env:
+          RD_WAYLAND_CAPTURE: ${{ matrix.mode }}
+        run: |
+          deps="$RUNNER_TEMP/python"
+          python3 -m pip install --target "$deps" --only-binary=:all: grpcio-tools==1.76.0 imageio-ffmpeg==0.6.0
+          PYTHONPATH="$deps" python3 -m grpc_tools.protoc \
+            -Ilibs/base/protos "--python_out=$deps" libs/base/protos/message.proto
+          export PYTHONPATH="$deps:$GITHUB_WORKSPACE/controller-fixture/e2e/pr116:$GITHUB_WORKSPACE/e2e/pr120"
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq acl cloud-image-utils qemu-system-x86 qemu-utils tesseract-ocr
+          sudo setfacl -m "u:$(id -u):rw" /dev/kvm
+          fixture="$GITHUB_WORKSPACE/wayland-fixture/e2e/pr119"
+          sed -i '/^import controller$/a from capture import verify_capture
+                  /        show_target(session, guest, monitor)/a\        verify_capture(monitor, sys.argv[3])' \
+            "$fixture/wayland_controller.py"
+          mkdir "$RUNNER_TEMP/pr119-wayland-evidence"
+          bash "$fixture/wayland.sh" "$RUNNER_TEMP/$HOST_ROLE/"*.deb "$GITHUB_WORKSPACE/guest-fixture/e2e/pr118"
+          log="$RUNNER_TEMP/pr119-wayland-evidence/remote-input.txt"
+          grep -F "confirmed $MODE capture" "$log"
+          grep -F 'exact keyboard marker' "$log"
+          grep -F 'both requested pointer directions' "$log"
+      - name: Collect allowlisted test evidence
+        if: always()
+        run: |
+          out="$RUNNER_TEMP/evidence"
+          mkdir -p "$out"
+          if [[ -f "$RUNNER_TEMP/peer-run.log" ]]; then
+            grep -Eo 'Exception: [A-Za-z ]+|[A-Za-z]*Error: [A-Za-z ]+|[[:alnum:]_/.-]+\.dart:[0-9]+:[0-9]+: Error|[A-Za-z-]+\.sh: line [0-9]+|Some tests failed|Failed to [A-Za-z ]+|[A-Za-z ]+timed out|command not found' \
+              "$RUNNER_TEMP/peer-run.log" | sort -u > "$out/diagnostics.txt" || test "$?" -eq 1
+          fi
+          for path in "$RUNNER_TEMP/pr119-wayland-evidence/"*.txt; do
+            if [[ -f "$path" ]]; then
+              grep -E '^(PASS:|FAIL:|Portal:|UInput |wl-stage:|The guest.s screen-sharing dialog|The host requested selection)' "$path" \
+                > "$out/$(basename "$path")" || test "$?" -eq 1
+            fi
+          done
+          cat "$out/"*.txt | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always()
+        with:
+          name: pr120-${{ matrix.mode }}-${{ matrix.controller }}-${{ matrix.host }}
+          path: ${{ runner.temp }}/evidence
+          if-no-files-found: error
+          retention-days: 7
