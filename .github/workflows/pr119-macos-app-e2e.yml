@@ -176,6 +176,7 @@ jobs:
           xcodegen generate
           xcodebuild build-for-testing -project Approval.xcodeproj -scheme Approval -destination 'platform=macOS' -derivedDataPath "$ui/build"
       - name: Approve an incoming connection in the real CM and receive a desktop frame
+        shell: bash
         timeout-minutes: 7
         run: |
           binary="$PWD/app/flutter/build/macos/Build/Products/Release/RustDesk.app/Contents/MacOS/RustDesk"
