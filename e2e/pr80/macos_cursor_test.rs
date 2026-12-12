@@ -1,6 +1,6 @@
 use super::{cursor, CursorData};
 use cocoa::{
-    base::{id, nil},
+    base::{id, nil, BOOL, YES},
     foundation::{NSPoint, NSSize},
 };
 use hbb_common::protobuf::Message;
@@ -8,6 +8,10 @@ use objc::{class, msg_send, rc::autoreleasepool, sel, sel_impl};
 use std::{env, fs, path::Path};
 
 const CHANNELS: usize = 4;
+
+extern "C" {
+    fn NSApplicationLoad() -> BOOL;
+}
 
 fn check_representation(data: &CursorData, points: NSSize, hotspot: NSPoint, scale: f64) {
     let width = (points.width * scale).round() as i32;
@@ -32,6 +36,8 @@ fn check_representation(data: &CursorData, points: NSSize, hotspot: NSPoint, sca
 fn appkit_cursor_artwork_at_one_and_two_x() {
     let directory = env::var_os("PR80_MACOS_RESULTS").expect("report directory");
     autoreleasepool(|| unsafe {
+        // The test executable skips the AppKit startup that initializes the standard cursors.
+        assert_eq!(NSApplicationLoad(), YES, "initialize AppKit");
         let arrow: id = msg_send![class!(NSCursor), arrowCursor];
         let text: id = msg_send![class!(NSCursor), IBeamCursor];
         let hand: id = msg_send![class!(NSCursor), pointingHandCursor];

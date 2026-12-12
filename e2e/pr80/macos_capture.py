@@ -23,9 +23,11 @@ def legacy_fields(schema, packet):
 def run(binary, schema):
     folder = Path(os.environ["PR80_MACOS_RESULTS"])
     folder.mkdir()
-    output = subprocess.check_output([binary, TEST, "--exact", "--nocapture"], timeout=60, text=True)
-    print(output, flush=True)
-    if "1 passed; 0 failed" not in output:
+    result = subprocess.run([binary, TEST, "--exact", "--nocapture"], timeout=60,
+                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    print(result.stdout, flush=True)
+    result.check_returncode()
+    if "1 passed; 0 failed" not in result.stdout:
         raise AssertionError("The native macOS cursor test did not run")
     for name in CASES:
         original, retina = (legacy_fields(schema, folder / f"{name}-{density}.pb") for density in ("1x", "2x"))

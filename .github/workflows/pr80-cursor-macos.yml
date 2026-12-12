@@ -65,6 +65,10 @@ jobs:
           cp pr80-tests/e2e/pr80/macos_cursor_test.rs src/platform/macos/pr80_cursor_test.rs
           printf '\n#[cfg(test)]\n#[path = "macos/pr80_cursor_test.rs"]\nmod pr80_cursor_test;\n' >> src/platform/macos.rs
           cargo test --locked --lib --features flutter,hwcodec,unix-file-copy-paste,screencapturekit --no-run --message-format=json > "$RUNNER_TEMP/build.jsonl"
+      - name: Install the released-schema decoder
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: '1'
+        run: brew install protobuf
       - name: Check AppKit pixels, hotspots and the released protocol
         env:
           PR80_MACOS_RESULTS: ${{ runner.temp }}/pr80-appkit
