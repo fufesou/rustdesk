@@ -60,6 +60,21 @@ class AcceptanceTest(unittest.TestCase):
         for updates in ({"compact": proof["wide"]}, {"same_connection": False}):
             self.assertEqual(self.result(**case, assertions={**proof, **updates})["status"], "failed")
 
+    def test_custom_overflow_requires_both_axes_and_matching_rendered_hotspots(self):
+        cases = [case for case in first_phase() if case.suite.startswith("overflow-")]
+        self.assertEqual({(case.suite, case.view) for case in cases},
+                         {(f"overflow-{renderer}", view) for renderer in ("texture", "software")
+                          for view in ("custom150", "custom200")})
+        case = asdict(next(case for case in cases if case.suite == "overflow-texture" and case.view == "custom150"))
+        points = [{**point, "video_scale": [1.5, 1.5]} for point in self.overlay_result()[1]["live"]["shown-zoom-on"]]
+        proof = {"renderer": "texture", "before": [414, 403], "shifted": [194, 203], "after": [474, 203],
+                 "scrolled": points, "recentred": points}
+        self.assertEqual(self.result(**case, assertions=proof)["status"], "passed")
+        for update in ({"renderer": "software"}, {"shifted": [194, 403]}, {"after": [474, 403]},
+                       {"scrolled": [{**points[0], "video_scale": [1, 1]}, points[1]]},
+                       {"recentred": [points[0], {**points[1], "measured_hotspot": [750, 463]}]}):
+            self.assertEqual(self.result(**case, assertions={**proof, **update})["status"], "failed")
+
     def test_overlay_requires_every_live_stage(self):
         case, evidence = self.overlay_result()
         live = evidence["live"]

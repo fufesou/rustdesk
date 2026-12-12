@@ -23,6 +23,7 @@ PROTOCOL_FIXTURE = "protocol-fixture"
 DUAL_DPI = 200
 OVERLAY_TARGETS = ((334, 291), (739, 463))
 OVERLAY_TOLERANCE = 5
+SCALE_TOLERANCE = 0.03
 RESOLUTION_STAGES = (("wide", (1920, 1080)), ("compact", (1280, 960)), ("restored", (1920, 1080)))
 OVERLAY_STATES = tuple((f"show-{int(show)}-zoom-{int(zoom)}", show, zoom)
                        for show, zoom in product((False, True), repeat=2))
@@ -40,6 +41,8 @@ ASSERTION_FIELDS = {
     "compat": {"first": dict, "changed": dict, "reconnected": dict},
     "zoom": dict.fromkeys(("off-large", "off-small", "on-small", "on-large", "off-again"), dict),
     "overlay": {"states": list, "overflow": dict, "live": dict},
+    "overflow": {"renderer": str, "before": list, "shifted": list, "after": list,
+                 "scrolled": list, "recentred": list},
     "drag": {"input": list, "destination_cursor": dict, "view_scales": list},
     "replay": {"initial": dict, "switched": dict, "replayed": dict, "sent": list,
                "native_registrations_before": int, "native_registrations_after": int},
@@ -83,6 +86,8 @@ def first_phase():
                    host_dpi=DUAL_DPI, zoom=True, cursor=shape)
     for suite in ("overlay", "drag"):
         yield Case(f"x11-{suite}", suite)
+    for renderer, view in product(("texture", "software"), ("custom150", "custom200")):
+        yield Case(f"x11-overflow-{renderer}-{view}", f"overflow-{renderer}", view=view)
     yield Case("x11-replay", "replay", host=PROTOCOL_FIXTURE, zoom=True)
     yield Case("x11-replay-dual", "replay-dual", host=PROTOCOL_FIXTURE, zoom=True, cursor="custom64")
     yield Case("x11-keyboard-permission", "permission")
@@ -182,6 +187,8 @@ def assertion_error(case, assertions):
         invalid = invalid_overlay_stages(assertions)
         if invalid:
             return f"Missing or invalid overlay measurements: {', '.join(invalid)}"
+    if suite.startswith("overflow-"):
+        return overflow_error(case, assertions)
     if suite in PERMISSION_SUITES:
         return permission_error(assertions, host_dpi=case["host_dpi"])
     if suite == "xsettings":
@@ -195,6 +202,25 @@ def assertion_error(case, assertions):
                     or not finite_point(native.get("size")) or not finite_point(native.get("hotspot"))
                     or not {"press", "release"}.issubset(events)):
                 return f"Missing live display, cursor or click evidence at {label}"
+    return None
+
+
+def overflow_error(case, assertions):
+    if assertions["renderer"] != case["suite"].removeprefix("overflow-"):
+        return "Unexpected overlay renderer"
+    before, shifted, after = (assertions[name] for name in ("before", "shifted", "after"))
+    if not all(map(finite_point, (before, shifted, after))) or not (
+            shifted[0] < before[0] < after[0] and shifted[1] < before[1] and after[1] < before[1]):
+        return "Missing two-axis scroll or horizontal recentering"
+    scale = int(case["view"].removeprefix("custom")) / 100
+    for phase in ("scrolled", "recentred"):
+        points = assertions[phase]
+        if not valid_overlay_stage(points, visible=True):
+            return f"Missing or misaligned custom overlay at {phase}"
+        for point in points:
+            if not finite_point(point.get("video_scale")) or any(
+                    abs(value - scale) > SCALE_TOLERANCE for value in point["video_scale"]):
+                return f"Unexpected video scale at {phase}"
     return None
 
 
