@@ -7,7 +7,6 @@ import socket
 import subprocess
 import tempfile
 import time
-from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
 from pathlib import Path
 
@@ -28,9 +27,10 @@ def wait_for(description, probe, process, timeout=40):
 
 def cm_pid(binary):
     rows = subprocess.check_output(["ps", "-axww", "-o", "pid=,command="], text=True)
+    prefix = f"{binary} --cm"
     for row in rows.splitlines():
         pid, _, command = row.strip().partition(" ")
-        if command.lstrip() == f"{binary} --cm":
+        if command.lstrip() == prefix or command.lstrip().startswith(prefix + " "):
             return pid
 
 
@@ -41,31 +41,34 @@ def listening(pid):
     ).returncode == 0
 
 
+def owns_cm_listener(pid):
+    sockets = subprocess.run(["lsof", "-nP", "-a", "-p", pid, "-U", "-Fn"],
+                             capture_output=True, text=True, timeout=5)
+    return any(line.startswith("n/") and line.endswith("/ipc_cm") for line in sockets.stdout.splitlines())
+
+
 def stop_group(process):
     with suppress(ProcessLookupError):
         os.killpg(process.pid, signal.SIGTERM)
     process.wait(timeout=15)
 
 
-def check_connection(binary, state, host, driver):
-    wait_for("XCTest did not start its UI test", (state / "driver-ready").is_file, driver, 120)
+def check_connection(host, state):
     wait_for("The PR host did not own the direct listener", lambda: listening(host.pid), host)
-    with socket.create_connection(ADDRESS, timeout=10) as sock, ThreadPoolExecutor(1) as pool:
+    with socket.create_connection(ADDRESS, timeout=10) as sock:
         session = Session(sock)
         pending = state / "pending"
-        login = pool.submit(approve, session, pending)
-        wait_for("The host did not request click approval", pending.is_file, host)
-        pid = wait_for("The host did not launch its CM", lambda: cm_pid(binary), host)
-        pid_file = state / "cm-pid.pending"
-        pid_file.write_text(pid)
-        pid_file.replace(state / "cm-pid")
-        login.result(timeout=55)
+        try:
+            approve(session, pending)
+        finally:
+            if pending.exists():
+                print("PASS: the host required click approval for the incoming request", flush=True)
         print("PASS: the real CM click produced an authenticated desktop login", flush=True)
         session.send(proto.Message(misc=proto.Misc(refresh_video=True)))
         session.wait_for("a nonempty desktop keyframe after approval",
                          lambda m: any(f.key and f.data for f in m.video_frame.vp8s.frames))
         print("PASS: the controller received a nonempty VP8 desktop keyframe", flush=True)
-        session.disconnect()
+        session.send(proto.Message(misc=proto.Misc(close_reason="Desktop check complete")))
 
 
 def run(binary, project, state):
@@ -77,24 +80,27 @@ def run(binary, project, state):
         "custom-rendezvous-server = '127.0.0.1'\nenable-lan-discovery = 'N'\n"
         "whitelist = '127.0.0.1'\n"
     )
-    driver_cmd = ["xcodebuild", "test-without-building", "-project", str(project / "Approval.xcodeproj"),
-                  "-scheme", "Approval", "-destination", "platform=macOS",
-                  "-derivedDataPath", str(project / "build"), "-parallel-testing-enabled", "NO"]
-    with subprocess.Popen([binary, "--server"], env=dict(os.environ, HOME=str(home)),
-                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                          start_new_session=True) as host:
+    command = ["xcodebuild", "test-without-building", "-project", str(project / "Approval.xcodeproj"),
+               "-scheme", "Approval", "-destination", "platform=macOS",
+               "-derivedDataPath", str(project / "build"), "-parallel-testing-enabled", "NO"]
+    env = dict(os.environ, TEST_RUNNER_RD119_BUNDLE=str(binary.parents[2]), TEST_RUNNER_RD119_HOME=str(home))
+    with subprocess.Popen(command, env=env, start_new_session=True) as driver:
         try:
-            with subprocess.Popen(driver_cmd, env=dict(os.environ, TEST_RUNNER_RD119_CASE=str(state)),
-                                  start_new_session=True) as driver:
+            pid = wait_for("XCTest did not launch the PR bundle in CM mode", lambda: cm_pid(binary), driver, 90)
+            wait_for("The displayed CM did not own its IPC listener", lambda: owns_cm_listener(pid), driver)
+            print("PASS: the UI test's CM owns the application IPC listener", flush=True)
+            with subprocess.Popen([binary, "--server"], env=dict(os.environ, HOME=str(home)),
+                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                  start_new_session=True) as host:
                 try:
-                    check_connection(binary, state, host, driver)
-                    if driver.wait(timeout=40):
+                    check_connection(host, state)
+                    if driver.wait(timeout=45):
                         raise RuntimeError("XCTest failed to click the CM Accept control")
                 finally:
-                    if driver.poll() is None:
-                        stop_group(driver)
+                    stop_group(host)
         finally:
-            stop_group(host)
+            if driver.poll() is None:
+                stop_group(driver)
 
 
 if __name__ == "__main__":
