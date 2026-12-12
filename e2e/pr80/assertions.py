@@ -101,8 +101,9 @@ def styled_scene(viewer, window, style, *, source_size=HOST_SIZE):
 
 def assert_view_style(snapshot, style, *, source_size=HOST_SIZE):
     width, height = snapshot.image.size
-    targets = {"original": 1, "custom75": 0.75,
-               "adaptive": min(width / source_size[0], height / source_size[1])}
+    targets = {"original": 1, "adaptive": min(width / source_size[0], height / source_size[1])}
+    if style.startswith("custom"):
+        targets[style] = int(style.removeprefix("custom")) / 100
     ratio = snapshot.ratio
     close(ratio, targets[style], GEOMETRY_ERROR, f"Effective {style} view scale")
     if source_size[0] * ratio <= width:

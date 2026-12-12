@@ -201,12 +201,13 @@ class Desktop:
         peers = self.config / "peers"
         peers.mkdir(exist_ok=True)
         name = "base64_" + base64.b64encode(address.encode()).decode() + ".toml"
-        style = "custom" if case.view == "custom75" else case.view
+        style = "custom" if case.view.startswith("custom") else case.view
+        percent = case.view.removeprefix("custom") if style == "custom" else "75"
         zoom = "Y" if case.zoom else ""
         remote = "true" if show else "false"
         (peers / name).write_text(f"view_style = '{style}'\nscroll_style = '{scroll_style}'\n"
                                   f"show_remote_cursor = {remote}\n[options]\n"
-                                  f"zoom-cursor = '{zoom}'\n[ui_flutter]\ncustom_scale_percent = '75'\n"
+                                  f"zoom-cursor = '{zoom}'\n[ui_flutter]\ncustom_scale_percent = '{percent}'\n"
                                   "[info]\nplatform = 'Linux'\n")
         if style != "custom":
             (self.config / "RustDesk_default.toml").write_text(f"[options]\nview_style = '{style}'\n")
