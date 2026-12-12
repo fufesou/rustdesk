@@ -21,8 +21,8 @@ jobs:
     outputs:
       source: ${{ steps.inputs.outputs.source }}
     env:
-      RD_SOURCE: c6f3654278479ab663d9128764276b042f4ed276
-      RD_BRIDGE_RUN: '48687588749'
+      RD_SOURCE: 1f06363b43307e1ea13c67e6606725c6fa5b2a2a
+      RD_BRIDGE_RUN: '48988638472'
       VCPKG_DEFAULT_HOST_TRIPLET: x64-windows-static
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
@@ -40,6 +40,18 @@ jobs:
           run="repos/$GITHUB_REPOSITORY/actions/runs/$RD_BRIDGE_RUN"
           test "$(gh api "$run" --jq 'select(.path == ".github/workflows/flutter-ci.yml") | .head_sha')" = "$RD_SOURCE"
           echo "source=$RD_SOURCE" >> "$GITHUB_OUTPUT"
+      - name: Trace successful SYSTEM host PID verification in the test build
+        shell: python
+        run: |
+          from pathlib import Path
+
+          path = Path("src/ipc/windows_cm.rs")
+          source = path.read_text(encoding="utf-8")
+          check = '        server_pid(pipe)? == client_pid,\n        "Connection manager client is not the SYSTEM host"\n    );\n'
+          if source.count(check) != 1:
+              raise RuntimeError("Expected one CM host PID check")
+          trace = '    hbb_common::throttled_log!(AUTH_LOG_INTERVAL, info, "PR119_CM_SYSTEM_PID_OK");\n'
+          path.write_text(source.replace(check, check + trace), encoding="utf-8")
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
           github-token: ${{ github.token }}

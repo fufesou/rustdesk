@@ -100,6 +100,16 @@ jobs:
             "Scenario: $env:RD_SCENARIO", "rustdesk.exe SHA-256: $hash") | Set-Content -LiteralPath $evidence
           & ./e2e/pr119/windows_desktop.ps1 -Mode Runner -CaseRoot $case -Bundle $bundle -Scenario $env:RD_SCENARIO |
             Tee-Object -FilePath $evidence -Append
+          if ($env:RD_SCENARIO -eq 'InstalledFlutter') {
+            $sid = (Get-LocalUser -Name 'Rd119Desktop').SID.Value
+            $desktop = (Get-CimInstance Win32_UserProfile -Filter "SID='$sid'").LocalPath
+            $logs = Join-Path $desktop 'AppData\Roaming\RustDesk\log\cm\*.log'
+            if (!(Select-String -Path $logs -SimpleMatch 'PR119_CM_SYSTEM_PID_OK' -Quiet)) {
+              throw 'The installed CM did not record successful SYSTEM host PID verification'
+            }
+            'PASS: the installed Flutter CM verified the SYSTEM host PID on the main pipe.' |
+              Tee-Object -FilePath $evidence -Append
+          }
           Get-Content -LiteralPath $evidence >> $env:GITHUB_STEP_SUMMARY
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         if: always()
