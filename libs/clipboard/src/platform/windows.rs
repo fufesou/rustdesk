@@ -588,6 +588,10 @@ impl CliprdrClientContext {
 
 impl Drop for CliprdrClientContext {
     fn drop(&mut self) {
+        // Native initialization publishes Custom only on success and rolls back on failure.
+        if self.Custom.is_null() {
+            return;
+        }
         unsafe {
             if FALSE == uninit_cliprdr(&mut *self) {
                 println!("Failed to uninit cliprdr");
