@@ -5,6 +5,7 @@ on:
     branches: [e2e/pr80-cursor]
     paths-ignore:
       - .github/workflows/pr80-cursor-windows.yml
+      - .github/workflows/pr80-cursor-windows-session.yml
 
 permissions:
   actions: read
