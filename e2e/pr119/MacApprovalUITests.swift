@@ -17,13 +17,13 @@ final class MacApprovalUITests: XCTestCase {
         let pid = try XCTUnwrap(Int32(try String(contentsOf: cmFile, encoding: .utf8)))
         let running = try XCTUnwrap(NSRunningApplication(processIdentifier: pid))
         let cm = XCUIApplication(bundleIdentifier: try XCTUnwrap(running.bundleIdentifier))
-        XCTAssertEqual(cm.processID, pid, "The UI driver must control the actual --cm process")
         cm.activate()
 
         let accept = cm.descendants(matching: .any).matching(
             NSPredicate(format: "label == %@ OR title == %@ OR value == %@", "Accept", "Accept", "Accept")
         ).firstMatch
         XCTAssertTrue(accept.waitForExistence(timeout: 20), "The CM did not display Accept")
+        XCTAssertEqual(NSWorkspace.shared.frontmostApplication, running, "The actual --cm must be frontmost")
         XCTAssertTrue(accept.isHittable, "The displayed Accept control cannot be clicked")
         accept.click()
     }
