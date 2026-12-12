@@ -1,4 +1,4 @@
-"""Approve an incoming connection in the real macOS Flutter CM and receive its desktop frame."""
+"""Approve a real incoming macOS Flutter connection and receive its desktop keyframe."""
 
 import argparse
 import os
@@ -7,6 +7,7 @@ import socket
 import subprocess
 import tempfile
 import time
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
 from pathlib import Path
 
@@ -27,10 +28,9 @@ def wait_for(description, probe, process, timeout=40):
 
 def cm_pid(binary):
     rows = subprocess.check_output(["ps", "-axww", "-o", "pid=,command="], text=True)
-    prefix = f"{binary} --cm"
     for row in rows.splitlines():
         pid, _, command = row.strip().partition(" ")
-        if command.lstrip() == prefix or command.lstrip().startswith(prefix + " "):
+        if command.lstrip() == f"{binary} --cm":
             return pid
 
 
@@ -53,25 +53,34 @@ def stop_group(process):
     process.wait(timeout=15)
 
 
-def check_connection(host, state):
-    wait_for("The PR host did not own the direct listener", lambda: listening(host.pid), host)
-    with socket.create_connection(ADDRESS, timeout=10) as sock:
+def check_connection(host, click, state):
+    wait_for("The PR host did not own its direct listener", lambda: listening(host.pid), host)
+    with socket.create_connection(ADDRESS, timeout=10) as sock, ThreadPoolExecutor(1) as pool:
         session = Session(sock)
         pending = state / "pending"
+        login = pool.submit(approve, session, pending)
         try:
-            approve(session, pending)
-        finally:
-            if pending.exists():
-                print("PASS: the host required click approval for the incoming request", flush=True)
-        print("PASS: the real CM click produced an authenticated desktop login", flush=True)
-        session.send(proto.Message(misc=proto.Misc(refresh_video=True)))
-        session.wait_for("a nonempty desktop keyframe after approval",
-                         lambda m: any(f.key and f.data for f in m.video_frame.vp8s.frames))
-        print("PASS: the controller received a nonempty VP8 desktop keyframe", flush=True)
-        session.send(proto.Message(misc=proto.Misc(close_reason="Desktop check complete")))
+            wait_for("The host did not request click approval", pending.is_file, host)
+            pid = wait_for("The host did not launch its CM", lambda: cm_pid(host.args[0]), host)
+            wait_for("The host-launched CM did not own its IPC listener", lambda: owns_cm_listener(pid), host)
+            print("PASS: the host required click approval and launched the listening CM", flush=True)
+            subprocess.run([click, pid], check=True, timeout=40)
+            login.result()
+            print("PASS: the real CM click produced an authenticated desktop login", flush=True)
+            session.send(proto.Message(misc=proto.Misc(refresh_video=True)))
+            session.wait_for("a nonempty desktop keyframe after approval",
+                             lambda m: any(f.key and f.data for f in m.video_frame.vp8s.frames))
+            print("PASS: the controller received a nonempty VP8 desktop keyframe", flush=True)
+            session.send(proto.Message(misc=proto.Misc(close_reason="Desktop check complete")))
+        except Exception:
+            if not pending.is_file() and login.done():
+                login.result()
+            with suppress(OSError):
+                sock.shutdown(socket.SHUT_RDWR)
+            raise
 
 
-def run(binary, project, state):
+def run(binary, click, state):
     home = state / "home"
     prefs = home / "Library/Preferences/com.carriez.RustDesk"
     prefs.mkdir(parents=True)
@@ -80,33 +89,19 @@ def run(binary, project, state):
         "custom-rendezvous-server = '127.0.0.1'\nenable-lan-discovery = 'N'\n"
         "whitelist = '127.0.0.1'\n"
     )
-    command = ["xcodebuild", "test-without-building", "-project", str(project / "Approval.xcodeproj"),
-               "-scheme", "Approval", "-destination", "platform=macOS",
-               "-derivedDataPath", str(project / "build"), "-parallel-testing-enabled", "NO"]
-    env = dict(os.environ, TEST_RUNNER_RD119_BUNDLE=str(binary.parents[2]), TEST_RUNNER_RD119_HOME=str(home))
-    with subprocess.Popen(command, env=env, start_new_session=True) as driver:
+    with subprocess.Popen([binary, "--server"], env=dict(os.environ, HOME=str(home)),
+                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                          start_new_session=True) as host:
         try:
-            pid = wait_for("XCTest did not launch the PR bundle in CM mode", lambda: cm_pid(binary), driver, 90)
-            wait_for("The displayed CM did not own its IPC listener", lambda: owns_cm_listener(pid), driver)
-            print("PASS: the UI test's CM owns the application IPC listener", flush=True)
-            with subprocess.Popen([binary, "--server"], env=dict(os.environ, HOME=str(home)),
-                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                                  start_new_session=True) as host:
-                try:
-                    check_connection(host, state)
-                    if driver.wait(timeout=45):
-                        raise RuntimeError("XCTest failed to click the CM Accept control")
-                finally:
-                    stop_group(host)
+            check_connection(host, click, state)
         finally:
-            if driver.poll() is None:
-                stop_group(driver)
+            stop_group(host)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("binary", type=Path)
-    parser.add_argument("project", type=Path)
+    parser.add_argument("click", type=Path)
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="pr119-mac-approval-") as directory:
-        run(args.binary.resolve(strict=True), args.project.resolve(strict=True), Path(directory))
+        run(args.binary.resolve(strict=True), args.click.resolve(strict=True), Path(directory))
