@@ -88,26 +88,58 @@ class ScrollTarget {
     }
   }
 
-  Future<void> checkInstalledWayland(
-      Directory guest, bool highResolution) async {
-    if (highResolution) {
-      final wheel = File('${guest.path}/wheel.json');
-      final deadline = time.elapsed + capabilityWait;
-      while (!wheel.existsSync() && time.elapsed < deadline) {
-        await Future<void>.delayed(capabilityPoll);
-      }
-      expect(wheel.existsSync(), isTrue, reason: 'The evdev wheel is ready');
+  Future<File> eventLog(Directory guest, String device) async {
+    final log = File('${guest.path}/$device-events.txt');
+    final deadline = time.elapsed + capabilityWait;
+    while (!log.existsSync() && time.elapsed < deadline) {
+      await Future<void>.delayed(capabilityPoll);
     }
+    expect(log.existsSync(), isTrue, reason: 'The evdev $device is ready');
+    return log;
+  }
+
+  void checkPreciseGesture(Iterable<String> events, String code, int sign) {
+    final motion = events.where((line) => line.contains('_HI_RES '));
+    expect(motion, isNotEmpty);
+    for (final line in motion) {
+      final parts = line.split(' ');
+      expect(parts.first, '${code}_HI_RES');
+      expect(int.parse(parts.last).sign, sign);
+    }
+  }
+
+  Future<void> checkInstalledWayland(Directory guest, bool precise) async {
+    File('${guest.path}/observe-mouse').createSync();
+    final mouse = await eventLog(guest, 'mouse');
+    final wheel = Platform.environment['PR118_MODE'] == 'high-resolution'
+        ? await eventLog(guest, 'wheel')
+        : null;
     for (final (axis, unit) in [(0, Offset(1, 0)), (1, Offset(0, 1))]) {
+      final code = axis == 0 ? 'REL_HWHEEL' : 'REL_WHEEL';
       for (final direction in [-1, 1]) {
         final step = unit * direction.toDouble();
+        final sign = axis == 0 ? direction : -direction;
+        final before = mouse.readAsLinesSync().length;
+        final start = wheel?.readAsLinesSync().length ?? 0;
         final pixels = await motion(axis, () {
           listener.onPointerSignal!(PointerScrollEvent(scrollDelta: step));
         });
+        expect(mouse.readAsLinesSync().skip(before), ['$code $sign']);
+        expect(wheel?.readAsLinesSync().length ?? 0, start);
+        await gesture(step * detentGesturePoints);
+        final steps = mouse.readAsLinesSync().skip(before + 1);
+        final events = wheel?.readAsLinesSync().skip(start) ?? <String>[];
+        if (precise) {
+          expect(steps, isEmpty);
+          checkPreciseGesture(events, code, -sign);
+        } else {
+          expect(events, isEmpty);
+          expect(steps, isNotEmpty);
+          expect(steps, everyElement('$code ${-sign}'));
+        }
         // The ordinary wheel's GTK offset is zero in both GNOME 46 guests.
-        print('Installed Wayland ordinary wheel axis $axis, '
-            'direction $direction: GTK moved $pixels px');
-        if (highResolution) await gesture(step * detentGesturePoints);
+        print('$code wheel $sign, GTK moved $pixels px, '
+            'trackpad ${steps.length} regular and ${events.length} wheel events');
       }
     }
   }

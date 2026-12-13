@@ -1,4 +1,4 @@
-"""Observe the installed guest's RustDesk high-resolution wheel."""
+"""Observe the installed guest's regular mouse and high-resolution wheel."""
 
 from contextlib import closing
 import json
@@ -10,6 +10,7 @@ import sys
 import time
 
 WHEEL_NAME = "RustDesk High Resolution Scroll "
+MOUSE_NAME = "mouce-library-fake-mouse"
 BUS_VIRTUAL = 0x06
 UNITS_PER_DETENT = 120
 READY_SECONDS = 45
@@ -18,16 +19,16 @@ MOBILE_EVENT_TIMEOUT = 25
 AXES = ("REL_WHEEL", "REL_HWHEEL", "REL_WHEEL_HI_RES", "REL_HWHEEL_HI_RES")
 
 
-def wait_for_wheel(evdev):
+def wait_for_device(evdev, name):
     deadline = time.monotonic() + READY_SECONDS
     while time.monotonic() < deadline:
         for path in evdev.list_devices():
             device = evdev.InputDevice(path)
-            if device.name.startswith(WHEEL_NAME):
+            if device.name.startswith(name):
                 return device
             device.close()
         time.sleep(POLL_SECONDS)
-    raise TimeoutError("The installed guest did not expose the RustDesk high-resolution wheel")
+    raise TimeoutError(f"The installed guest did not expose {name}")
 
 
 def xinput(*args):
@@ -47,7 +48,7 @@ def assert_libinput(wheel):
 def observe(directory):
     import evdev
 
-    with closing(wait_for_wheel(evdev)) as wheel:
+    with closing(wait_for_device(evdev, WHEEL_NAME)) as wheel:
         if wheel.info.bustype != BUS_VIRTUAL:
             raise RuntimeError(f"Expected BUS_VIRTUAL, got bus {wheel.info.bustype:#x}")
         assert_libinput(wheel)
@@ -55,11 +56,25 @@ def observe(directory):
         observe_values(evdev.ecodes, wheel, directory)
 
 
+def observe_mouse(directory):
+    import evdev
+
+    # Login can recreate the mouse with a new coordinate range.
+    deadline = time.monotonic() + READY_SECONDS
+    while not (directory / "observe-mouse").exists():
+        if time.monotonic() >= deadline:
+            raise TimeoutError("The controller never requested mouse observation")
+        time.sleep(POLL_SECONDS)
+    with closing(wait_for_device(evdev, MOUSE_NAME)) as mouse:
+        observe_values(evdev.ecodes, mouse, directory)
+
+
 def observe_values(codes, wheel, directory):
     wanted_codes = {getattr(codes, axis): axis for axis in AXES}
     request = directory / "disable-wheel"
     disabled = directory / "wheel-disabled"
-    with (directory / "wheel-events.txt").open("w", buffering=1) as log:
+    filename = "mouse-events.txt" if wheel.name == MOUSE_NAME else "wheel-events.txt"
+    with (directory / filename).open("w", buffering=1) as log:
         while True:
             if request.exists() and not disabled.exists():
                 xinput("disable", wheel.name)
@@ -121,4 +136,6 @@ def verify_mobile(directory):
 
 if __name__ == "__main__":
     command, directory = sys.argv[1:]
-    {"observe": observe, "verify": verify, "verify-mobile": verify_mobile}[command](Path(directory))
+    handlers = {"observe": observe, "observe-mouse": observe_mouse,
+                "verify": verify, "verify-mobile": verify_mobile}
+    handlers[command](Path(directory))

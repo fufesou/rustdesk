@@ -127,6 +127,10 @@ if [[ "$desktop" == wayland ]]; then prepare_screen_cast; fi
 install_rustdesk
 nohup /usr/bin/python3 "$share/portable.py" --target-only "$share/position" \
     > "$share/guest-target.log" 2>&1 </dev/null &
+if [[ "$desktop" == wayland ]]; then
+    nohup /usr/bin/python3 "$share/wheel_probe.py" observe-mouse "$share" \
+        > "$share/guest-mouse.log" 2>&1 </dev/null &
+fi
 if [[ "$mode" == high-resolution ]]; then
     nohup /usr/bin/python3 "$share/wheel_probe.py" observe "$share" \
         > "$share/guest-wheel.log" 2>&1 </dev/null &
