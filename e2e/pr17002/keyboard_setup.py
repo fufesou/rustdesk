@@ -7,6 +7,7 @@ from ime import GBOARD, HEIGHT, WIDTH, screen, shell, tap, wait_for
 GBOARD_PACKAGE = GBOARD.split("/")[0]
 GBOARD_SETTINGS = f"{GBOARD_PACKAGE}/com.google.android.apps.inputmethod.latin.preference.SettingsActivity"
 ANDROID_SETTINGS = "com.android.settings"
+PIXEL_LAUNCHER_ROOT = "./node[@package='com.google.android.apps.nexuslauncher']"
 EDITABLE_LABEL_CLASSES = {"android.widget.EditText", "android.widget.AutoCompleteTextView"}
 HARDWARE_KEYBOARD = "AT Translated Set 2 keyboard"
 LAYOUT_SCROLL_START = HEIGHT * 13 // 16
@@ -93,12 +94,20 @@ def enable_korean():
     wait_for("Gboard did not enable the Korean 2-Bulsik layout", lambda: gboard_bounds("Korean, 2-Bulsik"))
 
 
+def open_physical_keyboard_settings():
+    shell("am", "start", "-W", "--activity-clear-task", "-a", "android.settings.HARD_KEYBOARD_SETTINGS")
+
+
 def tap_android_setting(label):
-    bounds = wait_for(
-        f"Android Settings did not show {label!r}",
-        lambda: label_bounds(ANDROID_SETTINGS, label, clickable=True),
-    )
-    tap_center(bounds)
+    def locate():
+        if bounds := label_bounds(ANDROID_SETTINGS, label, clickable=True):
+            return bounds
+        # Pixel Launcher can resume over Settings during cold boot.
+        if label == HARDWARE_KEYBOARD and screen().find(PIXEL_LAUNCHER_ROOT) is not None:
+            print("Pixel Launcher took focus. Reopening physical keyboard settings.", flush=True)
+            open_physical_keyboard_settings()
+
+    tap_center(wait_for(f"Android Settings did not show {label!r}", locate))
 
 
 def find_german_layout():
@@ -110,7 +119,7 @@ def find_german_layout():
 
 
 def enable_german_hardware():
-    shell("am", "start", "-W", "--activity-clear-task", "-a", "android.settings.HARD_KEYBOARD_SETTINGS")
+    open_physical_keyboard_settings()
     tap_android_setting(HARDWARE_KEYBOARD)
     tap_android_setting("Multilingual typing")
     wait_for(
