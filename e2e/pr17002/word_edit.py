@@ -18,7 +18,7 @@ FINGER_CONTACT_SECONDS = 0.12
 TAP_INTERVAL_SECONDS = 0.25
 DELETION_TEXTS = ("go hom.", "go ho.", "go h.", "go .", "go.")
 INSERTION_TEXTS = ("go .", "go n.", "go no.", "go now.")
-KEYBAR_BOTTOM_PADDING = 12  # 8 logical pixels at the fixture's density.
+X11_BACKGROUND = b"\x00\x00\x00"
 
 
 def prepare_direct_touch():
@@ -42,7 +42,27 @@ def tap_canvas(x, y):
             raise RuntimeError(f"The emulator rejected the touchscreen event: {reply}")
 
 
-def editor_tap_point(target, keyboard_open):
+def desktop_top(path, sample_x):
+    import gi
+
+    gi.require_version("GdkPixbuf", "2.0")
+    from gi.repository import GdkPixbuf
+
+    frame = GdkPixbuf.Pixbuf.new_from_file(str(path))
+    pixels = frame.get_pixels()
+    column = sample_x * frame.get_n_channels()
+    middle = frame.get_height() // 2
+    # Follow the black X11 margin left of the editor up to the visible desktop edge.
+    for row in range(middle, -1, -1):
+        start = row * frame.get_rowstride() + column
+        if pixels[start:start + len(X11_BACKGROUND)] != X11_BACKGROUND:
+            if row == middle:
+                break
+            return row + 1
+    raise AssertionError(f"Could not locate the X11 desktop in {path.name}")
+
+
+def editor_tap_point(target, label):
     ui = screen()
     content = ui.find(f".//node[@package='{APP}'][@resource-id='android:id/content']")
     if content is None:
@@ -50,23 +70,18 @@ def editor_tap_point(target, keyboard_open):
     left, top, right, bottom = map(int, re.findall(r"-?\d+", content.attrib["bounds"]))
     x, y, width, height = target
     scale = min((right - left) / width, (bottom - top) / height)
-    canvas_top = (top + bottom - height * scale) / 2
-    if keyboard_open:
-        # With the initial pointer at the top left the desktop starts below the key bar.
-        last_row = next((node for node in ui.iter("node") if node.get("package") == APP
-                         and node.get("content-desc", "").strip() == "Ctrl+S"), None)
-        if last_row is None:
-            return None
-        canvas_top = int(re.findall(r"\d+", last_row.attrib["bounds"])[-1]) + KEYBAR_BOTTOM_PADDING
-    return (left + right - width * scale) / 2 + x * scale, canvas_top + y * scale
+    target_x = (left + right - width * scale) / 2 + x * scale
+    # Dismissing Gboard restores a saved canvas offset that can differ from the window center.
+    screenshot(label)
+    canvas_top = desktop_top(EVIDENCE / f"{label}.png", round((left + target_x) / 2))
+    return target_x, canvas_top + y * scale
 
 
 def tap_editor(target, expected, *, keyboard_open):
     wait_for("GTK did not locate the editor target", target.is_file)
     location = json.loads(target.read_text())
-    point = wait_for("RustDesk did not expose the expected canvas and toolbar",
-                     lambda: editor_tap_point(location, keyboard_open))
-    screenshot("before-open-tap" if keyboard_open else "before-canvas-tap")
+    label = "before-open-tap" if keyboard_open else "before-canvas-tap"
+    point = wait_for("RustDesk did not expose its app window", lambda: editor_tap_point(location, label))
     previous = TAP_OFFSET.read_text() if TAP_OFFSET.exists() else None
     tap_canvas(*point)
 
