@@ -203,6 +203,37 @@ def send_click(channel, fixture, *, target, path):
         raise AssertionError(f"{error}; {pointer_state(fixture, target)}; input: {recorded_clicks(path)}") from error
 
 
+def system_cursor(channel, name):
+    message = channel.until(f"system cursor {name}", lambda m: m.HasField("cursor_data") or m.HasField("cursor_id"))
+    if message.HasField("cursor_id"):
+        cursor_id = message.cursor_id
+        channel.send(misc=proto.Misc(request_cursor_data=cursor_id))
+        message = channel.until(f"cached {name}", lambda m: m.HasField("cursor_data") and m.cursor_data.id == cursor_id)
+    cursor = message.cursor_data
+    if not any(pixels(cursor)[3::4]):
+        raise AssertionError(f"Invisible Windows {name} cursor")
+    return variant(cursor)
+
+
+def check_system_cursors(channel, fixture, *, target, directory):
+    shapes = []
+    for index, name in enumerate(("arrow", "text", "hand", "resize", "arrow")):
+        shape = system_cursor(channel, name)
+        line = (directory / "system.txt").read_text().splitlines()[index]
+        width, height, x, y = map(int, line.split(","))
+        # Monochrome inversion adds a one-pixel outline on all sides.
+        border = shape["hotspot"][0] - x
+        if (border not in (0, 1) or shape["hotspot"][1] != y + border or shape["density"] != 1
+                or shape["size"] != [width + 2 * border, height + 2 * border]):
+            raise AssertionError(f"{name} differs from the 100% Win32 cursor {line}: {shape}")
+        clicks = send_click(channel, fixture, target=target, path=directory / "clicks.txt")
+        shapes.append({"name": name, "cursor": shape, "click_offset": click_offset(clicks, target)})
+        print(f"{name} {shape['size']} hotspot {shape['hotspot']} click {shapes[-1]['click_offset']}", flush=True)
+    if shapes[0]["cursor"] != shapes[-1]["cursor"] or len({s["cursor"]["pixels_sha256"] for s in shapes}) != 4:
+        raise AssertionError("Expected four different Windows cursor images and a matching final arrow")
+    return shapes
+
+
 def observe_session(channel, fixture, *, password, directory):
     peer = login(channel, password, codec=proto.SupportedDecoding.VP8)
     print("Authenticated on the Windows direct session", flush=True)
@@ -222,6 +253,8 @@ def observe_session(channel, fixture, *, password, directory):
         from windows_display_modes import round_trip
         result["display_modes"] = round_trip(channel, fixture, peer=peer, directory=directory,
                                              expected=expected, cursor=cursor)
+    if os.environ.get("PR80_WINDOWS_SCENARIO") == "system":
+        result["system"] = check_system_cursors(channel, fixture, target=target, directory=directory)
     channel.send(misc=proto.Misc(close_reason="Windows cursor checks complete"))
     return result
 

@@ -25,6 +25,28 @@ internal static class XorFixture
     [DllImport("user32.dll", SetLastError = true)]
     private static extern bool SetProcessDPIAware();
 
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern IntPtr LoadCursorW(IntPtr instance, IntPtr name);
+
+    private static void CycleSystemCursors(Form window, string directory)
+    {
+        const int arrow = 32512, text = 32513, hand = 32649, resize = 32644;
+        int[] resources = { arrow, text, hand, resize, arrow };
+        int next = 0;
+        window.MouseUp += (sender, args) => {
+            if (args.Button != MouseButtons.Left || next == resources.Length)
+                return;
+            var handle = LoadCursorW(IntPtr.Zero, new IntPtr(resources[next++]));
+            if (handle == IntPtr.Zero)
+                throw new Win32Exception(Marshal.GetLastWin32Error());
+            var cursor = new Cursor(handle);
+            File.AppendAllText(Path.Combine(directory, "system.txt"),
+                string.Format("{0},{1},{2},{3}\n", cursor.Size.Width, cursor.Size.Height,
+                              cursor.HotSpot.X, cursor.HotSpot.Y));
+            window.Cursor = cursor;
+        };
+    }
+
     private static IntPtr MakeCursor()
     {
         const int stride = CursorSide / BitsPerByte;
@@ -68,6 +90,8 @@ internal static class XorFixture
                 if (args.Button == MouseButtons.Left)
                     RecordClick(clicks, "release", window.PointToScreen(args.Location));
             };
+            if (Environment.GetEnvironmentVariable("PR80_WINDOWS_SCENARIO") == "system")
+                CycleSystemCursors(window, directory);
             window.Shown += (sender, args) => {
                 Cursor.Position = window.PointToScreen(new Point(-PointerClearance, 0));
                 window.Update();

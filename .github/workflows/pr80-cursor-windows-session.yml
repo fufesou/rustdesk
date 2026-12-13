@@ -22,7 +22,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        scenario: [xor, display-modes]
+        scenario: [xor, display-modes, system]
     env:
       PR80_SOURCE: d09e6034aa6bc6707ec6fd01cab5b183195eef32
       PR80_WINDOWS_RUN: '48975301155'
@@ -77,7 +77,7 @@ jobs:
           $fixture = (Resolve-Path 'e2e/pr80/windows_xor_fixture.cs').Path
           & $compiler /nologo /target:winexe /reference:System.Drawing.dll /reference:System.Windows.Forms.dll `
             "/out:$(Join-Path $env:RUNNER_TEMP 'pr80-xor-fixture.exe')" $fixture
-      - name: Verify the received XOR bitmap and the receiver click
+      - name: Verify Windows cursor images, hotspots and clicks
         env:
           PYTHONPATH: ${{ runner.temp }}/pr80-proto
         run: |
