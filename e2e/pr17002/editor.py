@@ -6,7 +6,7 @@ import time
 import gi
 
 from ime import BUFFER, EDITOR, EVIDENCE, LEFT_ARROW_EVENTS, TAB_EVENTS
-from word_edit import PERIOD_TARGET, START_TEXT, TAP_OFFSET
+from word_edit import PERIOD_TARGET, START_TEXT, TAP_OFFSET, WORD_TARGET
 
 gi.require_version("Gdk", "3.0")
 gi.require_version("Gtk", "3.0")
@@ -30,15 +30,13 @@ def record_left_arrow(_, event):
     return False
 
 
-def locate_period(view):
-    period = view.get_buffer().get_end_iter()
-    period.backward_char()
-    rect = view.get_iter_location(period)
+def locate_target(view, offset, target):
+    rect = view.get_iter_location(view.get_buffer().get_iter_at_offset(offset))
     window_type = Gtk.TextWindowType.TEXT
     x, y = view.buffer_to_window_coords(window_type, rect.x, rect.y + rect.height // 2)
     _, left, top = view.get_window(window_type).get_origin()
     screen = view.get_screen()
-    PERIOD_TARGET.write_text(json.dumps([left + x, top + y, screen.get_width(), screen.get_height()]))
+    target.write_text(json.dumps([left + x, top + y, screen.get_width(), screen.get_height()]))
 
 
 def record_canvas_tap(view, event):
@@ -50,7 +48,8 @@ def record_canvas_tap(view, event):
 def save_buffer(buffer, view):
     content = buffer.get_text(buffer.get_start_iter(), buffer.get_end_iter(), True)
     if content == START_TEXT:
-        locate_period(view)
+        locate_target(view, START_TEXT.index("home"), WORD_TARGET)
+        locate_target(view, START_TEXT.index("."), PERIOD_TARGET)
     change = {"monotonic_ns": time.monotonic_ns(), "text": content}
     with (EVIDENCE / "x11-buffer-changes.jsonl").open("a") as history:
         print(json.dumps(change, ensure_ascii=False), file=history)
