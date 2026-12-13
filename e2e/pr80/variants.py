@@ -45,7 +45,8 @@ def dual_image(run):
             raise AssertionError("Legacy macOS must send only the logical cursor, without density")
         snapshot, cursor = check_cursor(viewer, case, window, source=source, shape=shape, evidence=run.evidence)
         if modern:
-            cursor["controller_dpr"] = measured_dpr(viewer, DUAL_CURSOR_ID)
+            # The viewer replaces a 1.4.9 handle with a content ID.
+            cursor["controller_dpr"] = measured_dpr(viewer, None if legacy else DUAL_CURSOR_ID)
         return {"cursor": cursor, "wire": wire, "input": protocol_click(viewer, peer, snapshot)}
 
 
