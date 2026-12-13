@@ -40,21 +40,25 @@ class Keyboard:
         with urllib.request.urlopen(request, timeout=TIMEOUT) as response:
             return json.load(response)["value"]
 
-    def locate(self, kind, label):
+    def locate(self, kind, label, *, first=False):
         def probe():
             root = ET.fromstring(self.request("/source"))
             # UIKit exposes the candidate bar beside the keyboard on iPad.
             areas = (root.iterfind(".//*[@name='SystemInputAssistantView']")
                      if kind == "Cell" else root.iter("XCUIElementTypeKeyboard"))
-            matches = [
+            visible = [
                 node for area in areas for node in area.iter("XCUIElementType" + kind)
-                if node.get("visible") == "true" and node.get("name", "").casefold() == label.casefold()
+                if node.get("visible") == "true"
             ]
+            if first:
+                visible = sorted(visible, key=lambda node: float(node.get("x")))[:1]
+            matches = [node for node in visible if node.get("name", "").casefold() == label.casefold()]
             if len(matches) > 1:
                 raise AssertionError(f"Multiple visible keyboard {kind} elements named {label!r}")
             return matches[0].attrib if matches else None
 
-        return wait_for(f"Native keyboard {kind} {label!r} did not appear", probe)
+        position = " first" if first else ""
+        return wait_for(f"Native keyboard {kind} {label!r} did not appear{position}", probe)
 
     def reopen(self):
         self.tap(self.locate("Button", "Hide keyboard"))
@@ -111,14 +115,14 @@ def receiver(directory):
             editor.wait(timeout=TIMEOUT)
 
 
-def pending_candidate(keyboard, history, spelling, *, candidate):
+def pending_candidate(keyboard, history, spelling, *, candidate, first=False):
     before = history()
     for letter in spelling:
         key = keyboard.locate("Key", letter)
         if history() != before:
             raise AssertionError(f"Unconfirmed {spelling!r} changed the receiver: {history()!r}")
         keyboard.tap(key)
-    cell = keyboard.locate("Cell", candidate)
+    cell = keyboard.locate("Cell", candidate, first=first)
     if history() != before:
         raise AssertionError(f"Receiver changed before selecting {candidate!r}: {history()!r}")
     return cell
@@ -145,19 +149,25 @@ def check_text(history, expected):
         raise AssertionError(f"{error}. Receiver edits: {history()!r}") from error
 
 
-def pinyin_question(keyboard, history, spelling, *, partial=False):
+def pinyin_question(keyboard, history, spelling, *, via):
     before = history()
     prefix = before[-1]
     greeting = prefix + "你好"
     question = greeting + "吗"
-    if partial:
+    if via == "Space":
+        pending_candidate(keyboard, history, spelling, candidate="你好", first=True)
+        space = keyboard.locate("Key", "space")
+        if history() != before:
+            raise AssertionError(f"Receiver changed before pressing Space: {history()!r}")
+        keyboard.tap(space)
+    elif via == "你":
         compose(keyboard, history, spelling, "你")
         remaining = keyboard.locate("Cell", "好")
         if history() != before:
             raise AssertionError(f"Partially selected {spelling!r} changed the receiver: {history()!r}")
         keyboard.tap(remaining)
     else:
-        compose(keyboard, history, spelling, "你好")
+        compose(keyboard, history, spelling, via)
     check_text(history, greeting)
     compose(keyboard, history, "ma", "吗")
     check_text(history, question)
@@ -167,8 +177,8 @@ def pinyin_question(keyboard, history, spelling, *, partial=False):
     expected = [greeting, question, question + "\n"]
     if edits not in (expected, [prefix + "你", *expected]):
         raise AssertionError(f"Unexpected receiver edits during {spelling!r}: {edits!r}")
-    choice = "你 followed by 好" if partial else "你好"
-    print(f"PASS: selecting {choice} for {spelling} committed 你好 once and typing continued to 你好吗")
+    choice = "你 followed by 好" if via == "你" else via
+    print(f"PASS: using {choice} for {spelling} committed 你好 once and typing continued to 你好吗")
 
 
 def run(keyboard, history):
@@ -196,8 +206,9 @@ def run(keyboard, history):
     if observed not in (expected, expected[:1] + ["\n你"] + expected[1:]):
         raise AssertionError(f"Unexpected receiver edit during Pinyin input: {observed!r}")
     print("PASS: cancelling Pinyin preserved the remote text; candidate selection and Backspace after reopening worked")
-    pinyin_question(keyboard, history, "nh")
-    pinyin_question(keyboard, history, "nihao", partial=True)
+    pinyin_question(keyboard, history, "nh", via="你好")
+    pinyin_question(keyboard, history, "nihao", via="你")
+    pinyin_question(keyboard, history, "nihao", via="Space")
 
 
 if __name__ == "__main__":
