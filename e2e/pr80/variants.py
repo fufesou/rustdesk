@@ -6,6 +6,7 @@ import math
 from assertions import PIXEL_ERROR, check_cursor, measured_dpr, resize_default
 from desktop import wait_for
 from fixture import MARKERS, make_cursor
+from matrix import LEGACY_MAC
 from protocol import DUAL_CURSOR_ID, REPLAY_DENSITY, replay_peer
 
 
@@ -31,10 +32,17 @@ def dual_image(run):
     outer, physical = dual_sources()
     modern = case.controller == "pr"
     shape, source = (PHYSICAL_SHAPE, physical) if modern else (OUTER_SHAPE, outer)
-    with replay_peer(run.password, capture_mouse=True) as peer:
+    legacy = case.host == LEGACY_MAC
+    if legacy:
+        # 1.4.9 sends points. Original and zoomed views follow the 2x backing pixels.
+        shape = OUTER_SHAPE
+        source = make_cursor(shape, REPLAY_DENSITY) if case.view == "original" or case.zoom else outer
+    with replay_peer(run.password, capture_mouse=True, legacy_mac=legacy) as peer:
         window = run.start_viewer(case)
         resize_default(viewer, window, case)
         wire = peer.show_variants(outer=outer, physical=physical)
+        if legacy and (wire["outer"]["density"] or wire["high_resolution"] is not None):
+            raise AssertionError("Legacy macOS must send only the logical cursor, without density")
         snapshot, cursor = check_cursor(viewer, case, window, source=source, shape=shape, evidence=run.evidence)
         if modern:
             cursor["controller_dpr"] = measured_dpr(viewer, DUAL_CURSOR_ID)

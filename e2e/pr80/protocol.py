@@ -67,9 +67,10 @@ def video_frame():
 
 
 class Replay:
-    def __init__(self, password, *, capture_mouse):
+    def __init__(self, password, *, capture_mouse, legacy_mac):
         self.password = password
         self.capture_mouse = capture_mouse
+        self.legacy_mac = legacy_mac
         self.mouse_events = []
         self.ready = queue.Queue()
         self.writes = []
@@ -95,6 +96,10 @@ class Replay:
         display = proto.DisplayInfo(width=HOST_SIZE[0], height=HOST_SIZE[1], name="Fixture", online=True, scale=1)
         peer = proto.PeerInfo(username="fixture", hostname="cursor-replay", platform="Linux", displays=[display],
                               version=VERSION, encoding=proto.SupportedEncoding(vp8=True))
+        if self.legacy_mac:
+            peer.platform = "Mac OS"
+            peer.version = "1.4.9"
+            peer.displays[0].scale = REPLAY_DENSITY
         channel.send(login_response=proto.LoginResponse(peer_info=peer))
 
     def stream(self, channel):
@@ -132,9 +137,11 @@ class Replay:
 
     def show_variants(self, *, outer, physical):
         data = cursor_data(DUAL_CURSOR_ID, outer, 0)
-        data.high_resolution.CopyFrom(cursor_data(DUAL_CURSOR_ID, physical, REPLAY_DENSITY))
+        if not self.legacy_mac:
+            data.high_resolution.CopyFrom(cursor_data(DUAL_CURSOR_ID, physical, REPLAY_DENSITY))
         self.connection().send(cursor_data=data)
-        measurement = {"id": data.id, "outer": variant(data), "high_resolution": variant(data.high_resolution)}
+        measurement = {"id": data.id, "outer": variant(data),
+                       "high_resolution": variant(data.high_resolution) if data.HasField("high_resolution") else None}
         self.writes.append({"message": "CursorData", **measurement})
         return measurement
 
@@ -145,8 +152,8 @@ def socket_ready(sock, timeout):
 
 
 @contextmanager
-def replay_peer(password, *, capture_mouse=False):
-    fixture = Replay(password, capture_mouse=capture_mouse)
+def replay_peer(password, *, capture_mouse=False, legacy_mac=False):
+    fixture = Replay(password, capture_mouse=capture_mouse, legacy_mac=legacy_mac)
     with socket.socket() as listener:
         listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         listener.bind((LOOPBACK, PORT))

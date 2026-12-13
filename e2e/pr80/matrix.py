@@ -20,6 +20,7 @@ PEERS = (("pr", "pr"), ("master", "master"), ("pr", "master"),
          ("master", "pr"), ("pr", "1.4.9"), ("1.4.9", "pr"))
 HIGH_DPI_COMPAT_HOST = 200
 PROTOCOL_FIXTURE = "protocol-fixture"
+LEGACY_MAC = "macos-1.4.9-protocol-fixture"
 DUAL_DPI = 200
 OVERLAY_TARGETS = ((334, 291), (739, 463))
 OVERLAY_TOLERANCE = 5
@@ -84,6 +85,8 @@ def first_phase():
         shape = "custom64" if controller == "pr" else "custom32"
         yield Case(f"x11-dual-{controller}", "dual", controller=controller, host=PROTOCOL_FIXTURE,
                    host_dpi=DUAL_DPI, zoom=True, cursor=shape)
+    for view, zoom in (("original", False), ("adaptive", False), ("custom75", True)):
+        yield Case(f"x11-legacy-mac-{view}", "dual", host=LEGACY_MAC, host_dpi=DUAL_DPI, view=view, zoom=zoom)
     for suite in ("overlay", "drag"):
         yield Case(f"x11-{suite}", suite)
     for renderer, view in product(("texture", "software"), ("custom150", "custom200")):
@@ -101,7 +104,7 @@ def first_phase():
 
 
 def package_versions(controller, host):
-    return {controller} if host == PROTOCOL_FIXTURE else {controller, host}
+    return {controller} if host in (PROTOCOL_FIXTURE, LEGACY_MAC) else {controller, host}
 
 
 def rows_for_pair(pair, dpi_pairs, reason):
