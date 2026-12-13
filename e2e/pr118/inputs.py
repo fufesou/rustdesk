@@ -1,4 +1,4 @@
-"""Fetch artifacts from an exact Full Flutter CI dispatch."""
+"""Fetch artifacts from a pinned Full Flutter CI build."""
 
 import hashlib
 import json
@@ -27,12 +27,20 @@ def api(path):
     return json.loads(output)
 
 
-def matching_build(run_id, ref, sha, artifact):
+def matching_build(source, artifact):
+    run_id, ref, sha = source["run"], source["ref"], source["sha"]
+    event = source.get("event", "workflow_dispatch")
+    head = sha
+    if event == "pull_request":
+        head = source["head"]
+        parents = api(f"git/commits/{sha}")["parents"]
+        if [parent["sha"] for parent in parents] != [BUILDS["base"]["sha"], head]:
+            raise RuntimeError(f"{sha} does not merge {head} into the pinned master")
     deadline = time.monotonic() + BUILD_WAIT_SECONDS
     while time.monotonic() < deadline:
         run = api(f"actions/runs/{run_id}")
-        if (run["head_sha"], run["head_branch"], run["event"]) != (sha, ref, "workflow_dispatch"):
-            raise RuntimeError(f"Run {run_id} is not the dispatch of {ref} at {sha}")
+        if (run["head_sha"], run["head_branch"], run["event"]) != (head, ref, event):
+            raise RuntimeError(f"Run {run_id} does not match {event} of {ref} at {head}")
         if run["path"].split("@", 1)[0] != ".github/workflows/flutter-ci.yml":
             raise RuntimeError(f"Run {run_id} did not use the Full Flutter CI workflow")
         items = api(f"actions/runs/{run_id}/artifacts?per_page=100")["artifacts"]
@@ -49,7 +57,7 @@ def download(role, kind, dest):
     source = BUILDS[role]
     ref, sha, version = source["ref"], source["sha"], source["version"]
     artifact = f"rustdesk-{version}-x86_64.deb" if kind == "deb" else ARTIFACTS[kind]
-    run = matching_build(source["run"], ref, sha, artifact)
+    run = matching_build(source, artifact)
     subprocess.run(
         ["gh", "run", "download", str(run["id"]), "-R", REPO, "-n", artifact, "-D", dest],
         check=True,
