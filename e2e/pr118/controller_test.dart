@@ -318,10 +318,13 @@ Future<void> checkTarget(ScrollTarget target, String backend) async {
         Directory(setting('GUEST_DIR')), setting('CHECKS') == 'kernel');
     return;
   }
-  if (portalBackends.contains(backend) && setting('MODE') == 'legacy') {
+  if (portalBackends.contains(backend) &&
+      (setting('MODE') == 'legacy' || setting('CHECKS') == 'compatibility')) {
     await checkPortalSteps(target, backend);
     if (legacyPortalBackends.contains(backend)) return;
-    await target.checkDiscreteFlick(Directory(setting('PORTAL_DIR')));
+    if (setting('CHECKS') == 'portal') {
+      await target.checkDiscreteFlick(Directory(setting('PORTAL_DIR')));
+    }
     await checkPortalWheel(target);
     return;
   }
@@ -334,8 +337,9 @@ void main() {
     isTest = true;
     final library = DynamicLibrary.open(setting('LIBRARY'));
     final backend = setting('BACKEND');
-    final smoothPortal =
-        backend == 'gnome-portal' && setting('MODE') == 'smooth';
+    final smoothPortal = backend == 'gnome-portal' &&
+        setting('MODE') == 'smooth' &&
+        setting('CHECKS') == 'portal';
     final regressions = setting('CHECKS') == 'regressions';
     final native =
         smoothPortal || regressions ? NativeController(library) : null;
@@ -365,6 +369,7 @@ void main() {
         if (smoothPortal) {
           await checkPortalGesture(target, native!, interrupted);
           if (interrupted) return;
+          await checkPortalWheel(target);
         }
         if (regressions) {
           await target.checkRelease(Directory(setting('GUEST_DIR')));

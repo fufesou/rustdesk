@@ -78,10 +78,21 @@ jobs:
           - { backend: installed, controller: PR, host: PR, mode: high-resolution, checks: scrollbar, view: custom }
           - { backend: installed, controller: PR, host: RELEASE, mode: legacy, checks: compatibility }
           - { backend: installed, controller: RELEASE, host: PR, mode: high-resolution, checks: compatibility }
-          - { backend: installed-wayland, controller: PR, host: PR, mode: high-resolution, checks: kernel }
+          # HEAD is the PR merge build and BASE is its master parent. The earlier
+          # X11 matrix above keeps its original PR and MASTER builds.
+          # mode is the host capability. A legacy controller still sends steps.
+          - { backend: installed-wayland, controller: HEAD, host: HEAD, mode: high-resolution, checks: kernel }
+          - { backend: installed-wayland, controller: HEAD, host: BASE, mode: legacy, checks: compatibility }
+          - { backend: installed-wayland, controller: BASE, host: HEAD, mode: high-resolution, checks: compatibility }
+          - { backend: installed-wayland, controller: HEAD, host: RELEASE, mode: legacy, checks: compatibility }
+          - { backend: installed-wayland, controller: RELEASE, host: HEAD, mode: high-resolution, checks: compatibility }
           - { backend: installed-wayland, controller: MASTER, host: MASTER, mode: legacy, checks: compatibility }
           - { backend: gnome-portal, controller: PR, host: PR, mode: legacy, checks: portal }
-          - { backend: gnome-portal, controller: PR, host: PR, mode: smooth, checks: portal, runner: ubuntu-26.04 }
+          - { backend: gnome-portal, controller: HEAD, host: HEAD, mode: smooth, checks: portal, runner: ubuntu-26.04 }
+          - { backend: gnome-portal, controller: HEAD, host: BASE, mode: legacy, checks: compatibility, runner: ubuntu-26.04 }
+          - { backend: gnome-portal, controller: BASE, host: HEAD, mode: smooth, checks: compatibility, runner: ubuntu-26.04 }
+          - { backend: gnome-portal, controller: HEAD, host: RELEASE, mode: legacy, checks: compatibility, runner: ubuntu-26.04 }
+          - { backend: gnome-portal, controller: RELEASE, host: HEAD, mode: smooth, checks: compatibility, runner: ubuntu-26.04 }
           - { backend: kde-portal, controller: PR, host: PR, mode: legacy, checks: portal }
           - { backend: cosmic-portal, controller: PR, host: PR, mode: legacy, checks: portal }
     steps:

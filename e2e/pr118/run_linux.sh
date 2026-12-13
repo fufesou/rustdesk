@@ -149,7 +149,7 @@ case "$PR118_BACKEND" in
     installed|installed-wayland|cosmic-portal) start_installed ;;
     *) echo "Unknown Linux backend: $PR118_BACKEND" >&2; exit 1 ;;
 esac
-if [[ "$PR118_BACKEND" == gnome-portal && "$PR118_MODE" == smooth ]]; then
+if [[ "$PR118_BACKEND" == gnome-portal && "$PR118_MODE" == smooth && "$PR118_CHECKS" == portal ]]; then
     run_portal
 elif [[ "$PR118_BACKEND" == cosmic-portal ]]; then
     export PR118_PORTAL_DIR="$PR118_GUEST_DIR"
