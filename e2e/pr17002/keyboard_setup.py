@@ -25,8 +25,8 @@ def matching_labels(ui, package, label, *, selected):
             yield node
 
 
-def label_bounds(package, label, *, clickable=False, selected=False):
-    ui = screen()
+def label_bounds(package, label, *, clickable=False, selected=False, root=None):
+    ui = screen() if root is None else root
     parents = {child: parent for parent in ui.iter("node") for child in parent}
     for node in matching_labels(ui, package, label, selected=selected):
         while clickable and node is not None and node.get("clickable") != "true":
@@ -98,16 +98,21 @@ def open_physical_keyboard_settings():
     shell("am", "start", "-W", "--activity-clear-task", "-a", "android.settings.HARD_KEYBOARD_SETTINGS")
 
 
-def tap_android_setting(label):
-    def locate():
-        if bounds := label_bounds(ANDROID_SETTINGS, label, clickable=True):
-            return bounds
+def open_android_setting(label, next_label):
+    def advance():
+        ui = screen()
+        if label_bounds(ANDROID_SETTINGS, next_label, root=ui):
+            return True
+        if bounds := label_bounds(ANDROID_SETTINGS, label, clickable=True, root=ui):
+            print(f"Opening Android setting {label!r}", flush=True)
+            tap_center(bounds)
         # Pixel Launcher can resume over Settings during cold boot.
-        if label == HARDWARE_KEYBOARD and screen().find(PIXEL_LAUNCHER_ROOT) is not None:
+        elif label == HARDWARE_KEYBOARD and ui.find(PIXEL_LAUNCHER_ROOT) is not None:
             print("Pixel Launcher took focus. Reopening physical keyboard settings.", flush=True)
             open_physical_keyboard_settings()
+        return False
 
-    tap_center(wait_for(f"Android Settings did not show {label!r}", locate))
+    wait_for(f"Android Settings did not open {next_label!r} from {label!r}", advance)
 
 
 def find_german_layout():
@@ -120,12 +125,8 @@ def find_german_layout():
 
 def enable_german_hardware():
     open_physical_keyboard_settings()
-    tap_android_setting(HARDWARE_KEYBOARD)
-    tap_android_setting("Multilingual typing")
-    wait_for(
-        "Android did not open the physical keyboard layout list",
-        lambda: label_bounds(ANDROID_SETTINGS, "Physical keyboard layouts"),
-    )
+    open_android_setting(HARDWARE_KEYBOARD, "Multilingual typing")
+    open_android_setting("Multilingual typing", "Physical keyboard layouts")
     tap_center(wait_for("Android did not list the German physical keyboard layout", find_german_layout))
     shell("input", "keyevent", "KEYCODE_BACK")
     wait_for(
