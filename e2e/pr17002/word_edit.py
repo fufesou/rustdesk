@@ -5,6 +5,7 @@ from io import SEEK_END
 import re
 import time
 
+from keyboard_setup import label_bounds, tap_center
 from ime import (
     APP, EVIDENCE, HEIGHT, WIDTH, adb, choose_tomorrow, expect_text, key, keyboard_bounds, keyboard_is_visible,
     open_keyboard, remote_keybar_is_visible, screen, screenshot, shell, wait_for, write_phone_options,
@@ -104,6 +105,57 @@ def tap_at_typing_pace(buttons, bounds):
         time.sleep(TAP_INTERVAL_SECONDS)
 
 
+def gboard_cursor():
+    state = shell("dumpsys", "input_method")
+    fields = re.findall(r"\bmCursor((?:Sel|Cand)(?:Start|End))=(-?\d+)", state)
+    if not fields:
+        raise RuntimeError("Android did not report the Gboard selection or composing range")
+    return {name: int(value) for name, value in fields}
+
+
+def type_before_period(bounds):
+    with (EVIDENCE / "x11-buffer-changes.jsonl").open() as history:
+        history.seek(0, SEEK_END)
+        tap_at_typing_pace(" or", bounds)
+        # The GTK editor uses the same monotonic clock for buffer changes.
+        trace = {"monotonic_ns": time.monotonic_ns(), "tap": key(" ", bounds)}
+        next_tap = time.monotonic() + TAP_INTERVAL_SECONDS
+        trace["after_space"] = gboard_cursor()
+        time.sleep(max(0, next_tap - time.monotonic()))
+        tap_at_typing_pace("tomorow", bounds)
+        trace["after_word"] = gboard_cursor()
+        try:
+            expect_text("go now or tomorow.", "The misspelling appeared before the existing period")
+        finally:
+            trace["edits"] = [json.loads(line) for line in history]
+            (EVIDENCE / "space-before-word.json").write_text(json.dumps(trace, indent=2) + "\n")
+
+
+def toggle_toolbar_ctrl():
+    button = wait_for("RustDesk did not show the Ctrl button", lambda: label_bounds(APP, "Ctrl ", clickable=True))
+    tap_center(button)
+    time.sleep(TAP_INTERVAL_SECONDS)
+
+
+def replace_all_from_toolbar(previous):
+    tap_at_typing_pace(("Return", *"hello world"), keyboard_bounds())
+    original = previous + "\nhello world"
+    expect_text(original, "Gboard typed hello world before the toolbar shortcut")
+    toggle_toolbar_ctrl()
+    key("a")
+    toggle_toolbar_ctrl()
+    expect_text(original, "Toolbar Ctrl+A did not insert a literal letter")
+    bounds = keyboard_bounds()
+    key("t", bounds)
+    expect_text("t", "The first letter replaced the entire selection after releasing toolbar Ctrl")
+    tap_at_typing_pace("omorow", bounds)
+    expect_text("tomorow", "Gboard resumed ordinary typing after toolbar Ctrl+A")
+    choose_tomorrow("toolbar-candidates")
+    expect_text(("tomorrow", "tomorrow "), "Gboard candidate correction worked after toolbar Ctrl+A")
+    tap_at_typing_pace("works", keyboard_bounds())
+    expect_text("tomorrow works", "Typing continued after the toolbar shortcut and correction")
+
+
 def continuous_replacement(dismiss_keyboard):
     prefix = "go now or tomorrow a\n"
     tap_at_typing_pace(("Return", *"go home"), keyboard_bounds())
@@ -164,8 +216,7 @@ def replace_word(dismiss_keyboard):
         expect_text(expected, f"Backspace {press} removed one character before the period")
     tap_at_typing_pace(" now", bounds)
     expect_text("go now.", "Gboard inserted the replacement word before the period")
-    tap_at_typing_pace(" or tomorow", bounds)
-    expect_text("go now or tomorow.", "The misspelling appeared before the existing period")
+    type_before_period(bounds)
     choose_tomorrow()
     expect_text(("go now or tomorrow.", "go now or tomorrow ."),
                 "The Gboard candidate corrected the word before the period")

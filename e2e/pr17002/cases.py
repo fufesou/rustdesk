@@ -32,7 +32,7 @@ from hardware import (
     expect_shift_tab, send_hardware_chord, send_hardware_events, verify_german_altgr, verify_korean_shift_tab,
 )
 from keyboard_setup import enable_german_hardware, enable_korean, gboard_bounds, tap_gboard_label
-from word_edit import prepare_direct_touch, replace_word
+from word_edit import prepare_direct_touch, replace_all_from_toolbar, replace_word
 
 RGBA_8888 = 1
 BYTES_PER_PIXEL = 4
@@ -183,6 +183,7 @@ def native_keyboard():
     select_gboard_layout("QWERTY")
     key("a")
     expect_text(prefix + "a", "Gboard resumed English input after Korean")
+    replace_all_from_toolbar(prefix + "a")
 
 
 def legacy_toolbar_visible():

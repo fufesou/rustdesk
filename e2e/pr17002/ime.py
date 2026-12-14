@@ -170,7 +170,9 @@ def screenshot(label):
 
 
 def tap(x, y):
-    shell("input", "tap", str(round(x)), str(round(y)))
+    point = round(x), round(y)
+    shell("input", "tap", *map(str, point))
+    return point
 
 
 def toolbar():
@@ -219,18 +221,16 @@ def keyboard_bounds():
 def key(letter, bounds=None):
     left, top, right = keyboard_bounds() if bounds is None else bounds
     if letter in BOTTOM_COLUMNS:
-        tap(left + BOTTOM_COLUMNS[letter] * (right - left), top + BOTTOM_ROW)
-        return
+        return tap(left + BOTTOM_COLUMNS[letter] * (right - left), top + BOTTOM_ROW)
     for row, start, offset in KEY_ROWS:
         if letter in row:
-            tap(left + (start + KEY_SPACING * row.index(letter)) * (right - left), top + offset)
-            return
-    tap(left + ACTION_COLUMN * (right - left), top + ACTION_ROWS[letter])
+            return tap(left + (start + KEY_SPACING * row.index(letter)) * (right - left), top + offset)
+    return tap(left + ACTION_COLUMN * (right - left), top + ACTION_ROWS[letter])
 
 
-def choose_tomorrow():
+def choose_tomorrow(label="candidates"):
     left, top, right = keyboard_bounds()
-    screenshot("candidates")
+    screenshot(label)
     # The English Gboard offers "tomorrow" in the middle slot for "tomorow".
     tap((left + right) / 2, top + SUGGESTION_ROW)
 
