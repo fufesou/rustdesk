@@ -13,6 +13,7 @@ import 'package:flutter_hbb/models/platform_model.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'scroll_target.dart';
+import 'wayland_speed.dart';
 
 String setting(String name) => Platform.environment['PR118_$name']!;
 
@@ -377,6 +378,11 @@ void main() {
         }
         await checkTarget(target, backend);
         if (smoothPortal) await checkNativeInertia(target, native!);
+        if (smoothPortal || setting('CHECKS') == 'kernel') {
+          final logs =
+              Directory(setting(smoothPortal ? 'PORTAL_DIR' : 'GUEST_DIR'));
+          await checkWaylandSpeed(target, gFFI, logs, portal: smoothPortal);
+        }
         if (regressions) {
           await target.checkControls(gFFI);
           await target.checkCapabilityWithdrawal(
