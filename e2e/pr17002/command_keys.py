@@ -1,0 +1,152 @@
+"""Compare physical keys with the Android keyboard hidden, open and predicting a word."""
+
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+
+from cases import dismiss_keyboard, ensure_english_gboard, open_keyboard_in_editor
+from hardware import KEY_DOWN, KEY_UP, send_hardware_events
+from ime import BUFFER, EVIDENCE, TEMP, key, keyboard_bounds, keyboard_is_visible, run_test, screenshot, shell, wait_for
+from word_edit import tap_at_typing_pace
+
+# Linux input-event codes from the emulator's AT keyboard.
+FUNCTION_KEYS = dict(zip((f"F{i}" for i in range(1, 13)), (*range(59, 69), 87, 88)))
+COMMANDS = {"Tab": 15, "Delete": 111, "Home": 102, "End": 107, "Insert": 110,
+            "Page_Up": 104, "Page_Down": 109, **FUNCTION_KEYS, "Escape": 1}
+EXTRA_KEYS = {"Menu": 127, "Pause": 119, "Scroll_Lock": 70, "KP_Left": 75, "KP_Up": 72,
+              "KP_Right": 77, "KP_Down": 80}
+EVENTS = EVIDENCE / "command-events.jsonl"
+RESULTS = EVIDENCE / "commands.jsonl"
+KEY_SETTLE_SECONDS = 0.5
+NO_COMPOSITION = [-1, -1]
+WORD = "hello"
+
+
+def read_events():
+    return [json.loads(line) for line in EVENTS.read_text().splitlines()] if EVENTS.exists() else []
+
+
+def snapshot():
+    state = shell("dumpsys", "input_method")
+    shown = re.search(r"\bmInputShown=(true|false)", state)
+    bounds = re.search(r"\bmCursorCandStart=(-?\d+) mCursorCandEnd=(-?\d+)", state)
+    if not shown or not bounds:
+        raise RuntimeError("Android did not report both IME visibility and composing range")
+    return {"shown": shown[1] == "true", "range": list(map(int, bounds.groups()))}
+
+
+def probe(mode, name, code):
+    before = snapshot()
+    if before["shown"] != (mode != "hidden"):
+        raise AssertionError(f"{mode} {name} started with unexpected keyboard visibility: {before}")
+    start, end = before["range"]
+    if mode == "predicting" and (start < 0 or end - start != len(WORD)):
+        raise AssertionError(f"{name} has no composing {WORD!r}: {before}")
+    if mode == "open" and before["range"] != NO_COMPOSITION:
+        raise AssertionError(f"{name} started with unexpected composition: {before}")
+    text = BUFFER.read_text()
+    offset = len(read_events())
+    send_hardware_events(((str(code), KEY_DOWN), (str(code), KEY_UP)))
+    time.sleep(KEY_SETTLE_SECONDS)
+    after = snapshot()
+    result = {"mode": mode, "key": name, "before": before, "after": after,
+              "text": text, "result": BUFFER.read_text()}
+    if mode == "predicting":
+        if not after["shown"]:
+            open_keyboard_in_editor()
+        key("x")
+        time.sleep(KEY_SETTLE_SECONDS)
+        result["continued"] = BUFFER.read_text()
+        key("Return")
+        time.sleep(KEY_SETTLE_SECONDS)
+    result["events"] = [event for event in read_events()[offset:] if event[0] not in ("x", "Return")]
+    with RESULTS.open("a") as output:
+        print(json.dumps(result, ensure_ascii=False), file=output)
+    print(mode, name, before, result["events"], after, flush=True)
+
+
+def exercise():
+    open_keyboard_in_editor()
+    ensure_english_gboard()
+    dismiss_keyboard()
+    for mode in ("hidden", "open"):
+        if mode == "open":
+            open_keyboard_in_editor()
+        for name, code in (EXTRA_KEYS | COMMANDS).items():
+            probe(mode, name, code)
+    if not keyboard_is_visible():
+        open_keyboard_in_editor()
+    # On master the first word after the digit padding is outside Gboard's composing range.
+    key("Return")
+    wait_for("Gboard Return did not start a line", lambda: BUFFER.read_text().endswith("\n"))
+    for name, code in COMMANDS.items():
+        previous = BUFFER.read_text()
+        tap_at_typing_pace(WORD, keyboard_bounds())
+        wait_for(f"Did not receive the word before {name}", lambda: BUFFER.read_text() == previous + WORD)
+        if name == "Tab":
+            screenshot("before-command")
+        probe("predicting", name, code)
+
+
+def run_controller(role, apk):
+    work = TEMP / f"probe-{role}"
+    work.mkdir()
+    evidence = EVIDENCE / role
+    evidence.mkdir()
+    (work / "ime-evidence").symlink_to(evidence)
+    (work / "desktop").symlink_to(TEMP / "desktop")
+    (work / "rustdesk.apk").symlink_to(TEMP / apk)
+    print(f"Running {role} with Android 14 Gboard", flush=True)
+    env = dict(os.environ, RUNNER_TEMP=str(work), PR17002_COMMANDS=role)
+    subprocess.run([sys.executable, "-u", __file__, "--controller"], env=env, check=True)
+    return [json.loads(line) for line in (evidence / RESULTS.name).read_text().splitlines()]
+
+
+def validate(row):
+    name = row["key"]
+    shown = row["mode"] != "hidden"
+    dismisses = name == "Escape" and shown
+    expected = [] if dismisses else [[name, "down"], [name, "up"]]
+    actual = [event[:2] for event in row["events"]]
+    issues = []
+    if actual != expected:
+        issues.append(f"expected {expected}, received {actual}")
+    if row["after"]["shown"] != (shown and not dismisses):
+        issues.append("unexpected IME visibility after key")
+    if row["text"] != row["result"]:
+        issues.append("command changed the editor text")
+    if row["mode"] == "predicting" and row["continued"] != row["text"] + "x":
+        issues.append("typing did not resume at the same caret")
+    return issues
+
+
+def compare(master, pr):
+    cases = [(mode, name) for mode in ("hidden", "open") for name in EXTRA_KEYS | COMMANDS]
+    cases += [("predicting", name) for name in COMMANDS]
+    failures = []
+    for case, old, new in zip(cases, master, pr, strict=True):
+        if any((entry["mode"], entry["key"]) != case for entry in (old, new)):
+            raise AssertionError(f"Missing or reordered probe at {case}")
+        previous, current = validate(old), validate(new)
+        if previous or current:
+            detail = f"{' '.join(case)} — master {previous or 'OK'}, PR {current or 'OK'}"
+            failures.append(detail)
+            print(f"FAIL {detail}", flush=True)
+    with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
+        summary.write(f"Compared {len(cases)} pairs. {len(failures)} failed.\n")
+        for failure in failures:
+            summary.write(f"- {failure}\n")
+    if failures:
+        raise AssertionError(f"{len(failures)} physical command comparisons failed")
+
+
+if __name__ == "__main__":
+    if sys.argv[1:] == ["--controller"]:
+        run_test(exercise)
+    elif sys.argv[1:] == ["34", "--compare"] and shell("getprop", "ro.build.version.sdk") == "34":
+        compare(run_controller("master", "master.apk"), run_controller("pr", "rustdesk.apk"))
+    else:
+        raise SystemExit("Run command_keys.py 34 --compare on the API 34 emulator")

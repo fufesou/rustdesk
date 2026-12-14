@@ -1,6 +1,7 @@
 """Record the X11 editor buffer and shortcut events in the IME fixture."""
 
 import json
+import os
 import time
 
 import gi
@@ -11,6 +12,16 @@ from word_edit import PERIOD_TARGET, START_TEXT, TAP_OFFSET, WORD_TARGET
 gi.require_version("Gdk", "3.0")
 gi.require_version("Gtk", "3.0")
 from gi.repository import Gdk, Gtk
+
+
+def record_command(_, event):
+    name = Gdk.keyval_name(event.keyval)
+    phase = "down" if event.type == Gdk.EventType.KEY_PRESS else "up"
+    with (EVIDENCE / "command-events.jsonl").open("a") as events:
+        print(json.dumps([name, phase, event.hardware_keycode]), file=events)
+    # Handle navigation as editor shortcuts so each probe starts at the same caret.
+    return name in {"Menu", "Pause", "Scroll_Lock", "Insert", "Delete", "Home", "End", "Page_Up",
+                    "Page_Down", "Left", "Right", "Up", "Down", "Escape", "KP_Left", "KP_Right", "KP_Up", "KP_Down"}
 
 
 def record_tab_chord(_, event):
@@ -67,6 +78,8 @@ def editor():
     buffer.connect("changed", save_buffer, view)
     view.connect("button-release-event", record_canvas_tap)
     for signal in ("key-press-event", "key-release-event"):
+        if os.environ.get("PR17002_COMMANDS"):
+            view.connect(signal, record_command)
         view.connect(signal, record_tab_chord)
         view.connect(signal, record_left_arrow)
     save_buffer(buffer, view)

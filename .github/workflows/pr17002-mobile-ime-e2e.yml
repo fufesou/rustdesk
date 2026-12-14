@@ -34,7 +34,7 @@ jobs:
           - { android: 10, api: 29, scenario: native keyboard }
           - { android: 14, api: 34, scenario: German AltGr, arguments: --german-altgr }
           - { android: 14, api: 34, scenario: Gboard word replacement, arguments: --edit-word }
-    steps:
+    steps: &android-steps
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
         with:
           persist-credentials: false
@@ -45,6 +45,15 @@ jobs:
           path: app
           persist-credentials: false
           submodules: recursive
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        if: matrix.compare
+        with:
+          ref: ${{ matrix.compare }}
+          path: baseline
+          persist-credentials: false
+          sparse-checkout: |
+            flutter/android/app/src/main/kotlin
+            flutter/lib
       - name: Fetch the matching native build and generated bridge
         env:
           GH_TOKEN: ${{ github.token }}
@@ -103,6 +112,20 @@ jobs:
           flutter build apk --release --target-platform android-x64 --split-per-abi
           cp build/app/outputs/flutter-apk/app-x86_64-release.apk "$RUNNER_TEMP/rustdesk.apk"
           sha256sum "$RUNNER_TEMP/rustdesk.apk" "$RUNNER_TEMP"/desktop-deb/*.deb | tee "$RUNNER_TEMP/ime-evidence/SHA256SUMS"
+          if [[ -n "${{ matrix.compare }}" ]]; then
+            # Hold the native runtime and generated bridge constant across both controllers.
+            base=../../baseline
+            [[ $(git -C "$base" rev-parse HEAD) == "${{ matrix.compare }}" ]]
+            git -C "$base" archive HEAD:flutter lib/mobile/pages/remote_page.dart lib/models/input_model.dart \
+              lib/web/bridge.dart android/app/src/main/kotlin/com/carriez/flutter_hbb/MainActivity.kt | tar -xf -
+            flutter build apk --no-pub --release --target-platform android-x64 --split-per-abi
+            cp build/app/outputs/flutter-apk/app-x86_64-release.apk "$RUNNER_TEMP/master.apk"
+            apk_hash() { unzip -p "$RUNNER_TEMP/$1.apk" "lib/x86_64/$2.so" | sha256sum; }
+            [[ $(apk_hash master libapp) != "$(apk_hash rustdesk libapp)" ]]
+            [[ $(apk_hash master librustdesk) == "$(apk_hash rustdesk librustdesk)" ]]
+            sha256sum "$RUNNER_TEMP/master.apk" | tee -a "$RUNNER_TEMP/ime-evidence/SHA256SUMS"
+            echo "Controller baseline \`${{ matrix.compare }}\` with the same native runtime" >> "$GITHUB_STEP_SUMMARY"
+          fi
       - name: Install the receiver runtime
         run: |
           deb=("$RUNNER_TEMP"/desktop-deb/*.deb)
@@ -131,7 +154,7 @@ jobs:
           ram-size: 3072M
           disk-size: 4096M
           emulator-options: -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -camera-back none
-          script: dbus-run-session -- xvfb-run -a -s '-screen 0 1280x800x24 -nolisten tcp' /usr/bin/python3 -u e2e/pr17002/cases.py ${{ matrix.api }} ${{ matrix.arguments }}
+          script: dbus-run-session -- xvfb-run -a -s '-screen 0 1280x800x24 -nolisten tcp' /usr/bin/python3 -u e2e/pr17002/${{ matrix.program || 'cases.py' }} ${{ matrix.api }} ${{ matrix.arguments }}
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         if: always()
         with:
@@ -140,3 +163,17 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
           overwrite: true
+
+  physical-commands:
+    name: Android 14 Gboard physical commands to Linux X11
+    if: github.repository == 'fufesou/rustdesk' && contains(github.event.head_commit.message, '[ime-commands]')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      matrix:
+        include:
+          - api: 34
+            program: command_keys.py
+            arguments: --compare
+            compare: '16509d16a2f7c971c04293d6b27d62432e744387'
+    steps: *android-steps
