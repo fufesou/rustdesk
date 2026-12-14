@@ -101,6 +101,9 @@ def tap_editor(target, expected, *, keyboard_open):
 
 def tap_at_typing_pace(buttons, bounds):
     for button in buttons:
+        if button == " ":
+            tap_space(bounds)
+            continue
         key(button, bounds)
         time.sleep(TAP_INTERVAL_SECONDS)
 
@@ -113,15 +116,22 @@ def gboard_cursor():
     return {name: int(value) for name, value in fields}
 
 
+def tap_space(bounds):
+    # Use the GTK editor's clock so each Space can be matched to the receiver log.
+    trace = {"monotonic_ns": time.monotonic_ns(), "tap": key(" ", bounds)}
+    next_tap = time.monotonic() + TAP_INTERVAL_SECONDS
+    trace["after_space"] = gboard_cursor()
+    with (EVIDENCE / "space-taps.jsonl").open("a") as log:
+        print(json.dumps(trace), file=log)
+    time.sleep(max(0, next_tap - time.monotonic()))
+    return trace
+
+
 def type_before_period(bounds):
     with (EVIDENCE / "x11-buffer-changes.jsonl").open() as history:
         history.seek(0, SEEK_END)
         tap_at_typing_pace(" or", bounds)
-        # The GTK editor uses the same monotonic clock for buffer changes.
-        trace = {"monotonic_ns": time.monotonic_ns(), "tap": key(" ", bounds)}
-        next_tap = time.monotonic() + TAP_INTERVAL_SECONDS
-        trace["after_space"] = gboard_cursor()
-        time.sleep(max(0, next_tap - time.monotonic()))
+        trace = tap_space(bounds)
         tap_at_typing_pace("tomorow", bounds)
         trace["after_word"] = gboard_cursor()
         try:
@@ -189,7 +199,7 @@ def edit_before_word(bounds):
         expect_text("gohome.", "One more Backspace removed the original space before home")
         if not keyboard_is_visible() or not remote_keybar_is_visible():
             raise AssertionError("Gboard or the remote keyboard toolbar closed during deletion")
-        key(" ", bounds)
+        tap_space(bounds)
         expect_text(START_TEXT, "Gboard restored the space at the same caret without reopening")
         edits = [json.loads(line)["text"] for line in history]
     if edits[-2:] != ["gohome.", START_TEXT] or any(
