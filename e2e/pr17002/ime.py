@@ -11,6 +11,8 @@ import sys
 import time
 import xml.etree.ElementTree as ET
 
+from report import report_pass
+
 TEMP = Path(os.environ["RUNNER_TEMP"])
 EVIDENCE = TEMP / "ime-evidence"
 HOST_LOG = EVIDENCE / "receiver-process.log"
@@ -246,9 +248,7 @@ def expect_text(expected, case):
         wait_for(case, lambda: BUFFER.read_text() in accepted)
     except AssertionError as error:
         raise AssertionError(f"{case}: expected {expected!r}, got {BUFFER.read_text()!r}") from error
-    print(f"PASS {case}: {BUFFER.read_text()!r}", flush=True)
-    with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
-        summary.write(f"- PASS {case}.\n")
+    report_pass(case, text=BUFFER.read_text())
 
 
 def run(exercise, setup_keyboard, resources):

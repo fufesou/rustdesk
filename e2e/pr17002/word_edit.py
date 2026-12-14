@@ -9,6 +9,7 @@ from ime import (
     APP, EVIDENCE, HEIGHT, WIDTH, adb, choose_tomorrow, expect_text, key, keyboard_bounds, keyboard_is_visible,
     open_keyboard, remote_keybar_is_visible, screen, screenshot, shell, wait_for, write_phone_options,
 )
+from report import report_pass
 
 START_TEXT = "go home."
 WORD_TARGET = EVIDENCE / "word-target.json"
@@ -94,7 +95,7 @@ def tap_editor(target, expected, *, keyboard_open):
         raise AssertionError(f"The canvas tap placed the caret at {offset}, expected {expected}")
     if keyboard_is_visible() != keyboard_open or remote_keybar_is_visible() != keyboard_open:
         raise AssertionError("Tapping the remote editor changed keyboard visibility")
-    print(f"PASS Canvas tap placed the caret at {offset} with Gboard {'open' if keyboard_open else 'hidden'}", flush=True)
+    report_pass(f"Canvas tap placed the caret at {offset} with Gboard {'open' if keyboard_open else 'hidden'}")
 
 
 def tap_at_typing_pace(buttons, bounds):
@@ -122,7 +123,7 @@ def continuous_replacement(dismiss_keyboard):
     if (edits[:len(expected)] != expected or inserted[-1:] != [prefix + INSERTION_TEXTS[-1]]
             or any(text not in steps for text in inserted)):
         raise AssertionError(f"Unexpected receiver edits during continuous replacement: {edits!r}")
-    print("PASS Five Backspaces and the replacement preserved the surrounding text throughout", flush=True)
+    report_pass("Five Backspaces and the replacement preserved the surrounding text throughout")
 
 
 def replace_word(dismiss_keyboard):

@@ -93,7 +93,7 @@ def english_keyboard():
         key(letter)
     expect_text(ENGLISH_TEXT, "Native typing continued after the correction")
     # The editor consumes Tab, so a late duplicate would not change its text.
-    expect_shift_tab()
+    expect_shift_tab(after_typing=True)
 
 
 def select_gboard_layout(label):

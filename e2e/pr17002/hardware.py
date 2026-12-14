@@ -6,6 +6,7 @@ import time
 
 from ime import TAB_EVENTS, command, expect_text, key, keyboard_is_visible, screenshot, shell, wait_for
 from keyboard_setup import HARDWARE_KEYBOARD
+from report import report_pass
 
 EMULATOR_KEYBOARD = rf'(/dev/input/event\d+)\n\s+name:\s+"{re.escape(HARDWARE_KEYBOARD)}"'
 EV_KEY = "1"
@@ -54,7 +55,7 @@ def tab_events():
     return TAB_EVENTS.read_text().splitlines() if TAB_EVENTS.exists() else []
 
 
-def expect_shift_tab():
+def expect_shift_tab(*, after_typing=False):
     try:
         events = wait_for(
             "X11 did not receive a complete Shift+Tab chord",
@@ -64,7 +65,10 @@ def expect_shift_tab():
         raise AssertionError(f"{error}, got {tab_events()!r}") from error
     if events != SHIFT_TAB_EVENTS:
         raise AssertionError(f"Expected one shifted Tab press and one Tab release, got {events!r}")
-    print("PASS X11 received exactly one shifted Tab press and one Tab release", flush=True)
+    if after_typing:
+        report_pass("Continued typing did not produce a delayed duplicate Shift+Tab")
+    else:
+        report_pass("X11 received exactly one shifted Tab press and one Tab release")
 
 
 def wait_for_korean_composition(*, active):
