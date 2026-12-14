@@ -178,7 +178,8 @@ def pinyin_question(keyboard, history, spelling, *, via):
     if edits not in (expected, [prefix + "你", *expected]):
         raise AssertionError(f"Unexpected receiver edits during {spelling!r}: {edits!r}")
     choice = "你 followed by 好" if via == "你" else via
-    print(f"PASS: using {choice} for {spelling} committed 你好 once and typing continued to 你好吗")
+    keys = spelling if isinstance(spelling, str) else " ".join(spelling)
+    print(f"PASS: using {choice} for {keys} committed 你好 once and typing continued to 你好吗")
 
 
 def run(keyboard, history):
@@ -209,6 +210,7 @@ def run(keyboard, history):
     pinyin_question(keyboard, history, "nh", via="你好")
     pinyin_question(keyboard, history, "nihao", via="你")
     pinyin_question(keyboard, history, "nihao", via="Space")
+    pinyin_question(keyboard, history, (*"nihap", "delete", "o"), via="你好")
 
 
 if __name__ == "__main__":

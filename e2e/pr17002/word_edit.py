@@ -126,15 +126,33 @@ def continuous_replacement(dismiss_keyboard):
     report_pass("Five Backspaces and the replacement preserved the surrounding text throughout")
 
 
+def edit_before_word(bounds):
+    with (EVIDENCE / "x11-buffer-changes.jsonl").open() as history:
+        history.seek(0, SEEK_END)
+        tap_at_typing_pace("back ", bounds)
+        expect_text("go back home.", "Gboard inserted a word at the new caret without reopening")
+        tap_at_typing_pace(("Backspace",) * len("back "), bounds)
+        expect_text(START_TEXT, "Deleting the inserted word preserved the surrounding text")
+        key("Backspace", bounds)
+        expect_text("gohome.", "One more Backspace removed the original space before home")
+        if not keyboard_is_visible() or not remote_keybar_is_visible():
+            raise AssertionError("Gboard or the remote keyboard toolbar closed during deletion")
+        key(" ", bounds)
+        expect_text(START_TEXT, "Gboard restored the space at the same caret without reopening")
+        edits = [json.loads(line)["text"] for line in history]
+    if edits[-2:] != ["gohome.", START_TEXT] or any(
+        not (text.startswith("go") and text.endswith("home.")) for text in edits
+    ):
+        raise AssertionError(f"Editing before home changed the surrounding text: {edits!r}")
+    report_pass("Every edit preserved 'go' on the left and 'home.' on the right")
+
+
 def replace_word(dismiss_keyboard):
     bounds = keyboard_bounds()
     tap_at_typing_pace(START_TEXT, bounds)
     expect_text(START_TEXT, "Gboard typed the original sentence")
     tap_editor(WORD_TARGET, START_TEXT.index("home"), keyboard_open=True)
-    tap_at_typing_pace("back ", bounds)
-    expect_text("go back home.", "Gboard inserted a word at the new caret without reopening")
-    tap_at_typing_pace(("Backspace",) * len("back "), bounds)
-    expect_text(START_TEXT, "Deleting the inserted word preserved the surrounding text")
+    edit_before_word(bounds)
     dismiss_keyboard()
     tap_editor(PERIOD_TARGET, START_TEXT.index("."), keyboard_open=False)
     open_keyboard()
