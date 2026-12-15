@@ -13,8 +13,8 @@ BASE = Path("baseline")
 SUMMARY = Path(os.environ["RUNNER_TEMP"]) / "lan-results.md"
 TIMEOUT = 60
 EXPECTED = {
-    "discovery::tests::receiving_a_peer_does_not_extend_the_scan",
-    "discovery::tests::changing_ips_leave_room_for_a_second_wake_on_lan_mac",
+    "runner::receiving_a_peer_does_not_extend_the_scan",
+    "runner::changing_ips_leave_room_for_a_second_wake_on_lan_mac",
     "discovery::tests::full_cache_only_refreshes_existing_peers",
     "runner::legacy_and_pr_share_loopback_replies_and_saved_peers",
     "runner::exact_username_wins_when_legacy_ids_repeat",

@@ -159,6 +159,36 @@ async fn incremental_updates_and_final_save_reach_disk() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn receiving_a_peer_does_not_extend_the_scan() {
+    isolate_cache("Deadline");
+    let (tx, rx) = mpsc::channel(1);
+    let deadline = Instant::now() + WINDOW;
+    tokio::time::advance(WINDOW / 2).await;
+    tx.try_send(peer(PEER, IP, MAC)).unwrap();
+    let collect = handle_received_peers(rx, deadline, Vec::new());
+    tokio::time::timeout_at(deadline + Duration::from_millis(10), collect)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(Instant::now() >= deadline);
+    assert_eq!(LanPeers::load().peers[0].id, PEER);
+}
+
+#[test]
+fn changing_ips_leave_room_for_a_second_wake_on_lan_mac() {
+    let saved = peer(PEER, IP, MAC);
+    let wifi = peer(PEER, "192.0.2.2", MAC);
+    let ethernet = peer(PEER, IP, ETHERNET);
+    for (first, second) in [(wifi.clone(), ethernet.clone()), (ethernet, wifi)] {
+        let updated = discovery::merge(first, Some(saved.clone()), 1).unwrap();
+        assert_eq!(updated.ip_mac.len(), 1);
+        let saved = discovery::merge(second, Some(updated), 1).unwrap();
+        assert_eq!(saved.ip_mac[IP], ETHERNET);
+        assert_eq!(saved.ip_mac["192.0.2.2"], MAC);
+    }
+}
+
+#[tokio::test(start_paused = true)]
 async fn existing_cache_is_retained_at_and_above_capacity() {
     isolate_cache("Capacity");
     let mut cached: Vec<_> = (1..DEVICES)
