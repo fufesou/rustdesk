@@ -295,9 +295,10 @@ fn shared_receive_budget_and_queue_are_finite() {
 #[cfg(windows)]
 #[test]
 fn windows_datagram_error_allows_the_next_reply() {
+    const WSAEMSGSIZE: i32 = 10040;
     let (tx, _rx) = mpsc::channel(1);
     let scan = discovery::Scan::new(Instant::now() + WINDOW, tx);
-    let error = io::Error::from_raw_os_error(winapi::shared::winerror::WSAEMSGSIZE as i32);
+    let error = io::Error::from_raw_os_error(WSAEMSGSIZE);
     assert!(scan.accept(Err(error)).unwrap().is_none());
     let packet = (1, "192.0.2.1:10001".parse().unwrap());
     assert_eq!(scan.accept(Ok(packet)).unwrap(), Some(packet));

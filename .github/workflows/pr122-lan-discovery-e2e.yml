@@ -13,7 +13,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  PR_SOURCE: '5bc67599cbab9a606b9a28a6df6bdbe614a473d2'
+  PR_SOURCE: '2fbd9b57119e6aeb7985a5025ff131c17198079f'
   BASE_SOURCE: '8405eaedbe4d817a3bd7dc1defe109944f9cd64c'
   COMMON_SOURCE: '4aa4ed26519b15ede45ca3fa5b955c687b4cd3ae'
   # src/lan.rs at both the base and 1.5.5 (c8fcee54fa).
