@@ -4181,21 +4181,21 @@ BOOL wf_cliprdr_init(wfClipboard *clipboard, CliprdrClientContext *cliprdr)
 
 	if (!(clipboard->format_mappings =
 			  (formatMapping *)calloc(clipboard->map_capacity, sizeof(formatMapping))))
-		goto error;
+		goto release_user32;
 
 	if (!(clipboard->formatDataRespEvent = CreateEvent(NULL, TRUE, FALSE, NULL)))
-		goto error;
+		goto free_mappings;
 	clipboard->formatDataRespReceived = FALSE;
 
 	if (!(clipboard->data_obj_mutex = CreateMutex(NULL, FALSE, "data_obj_mutex")))
-		goto error;
+		goto close_format_event;
 
 	if (!(clipboard->req_fevent = CreateEvent(NULL, TRUE, FALSE, NULL)))
-		goto error;
+		goto close_mutex;
 	clipboard->req_f_received = FALSE;
 
 	if (!(clipboard->thread = CreateThread(NULL, 0, cliprdr_thread_func, clipboard, 0, NULL)))
-		goto error;
+		goto close_file_event;
 
 	cliprdr->MonitorReady = wf_cliprdr_monitor_ready;
 	cliprdr->ServerCapabilities = wf_cliprdr_server_capabilities;
@@ -4209,8 +4209,19 @@ BOOL wf_cliprdr_init(wfClipboard *clipboard, CliprdrClientContext *cliprdr)
 	cliprdr->ServerFileContentsResponse = wf_cliprdr_server_file_contents_response;
 	cliprdr->Custom = (void *)clipboard;
 	return TRUE;
-error:
-	wf_cliprdr_uninit(clipboard, cliprdr);
+
+	/* The shared clipboard can still hold closed handles from a previous session. */
+close_file_event:
+	CloseHandle(clipboard->req_fevent);
+close_mutex:
+	CloseHandle(clipboard->data_obj_mutex);
+close_format_event:
+	CloseHandle(clipboard->formatDataRespEvent);
+free_mappings:
+	free(clipboard->format_mappings);
+release_user32:
+	if (clipboard->hUser32)
+		FreeLibrary(clipboard->hUser32);
 	return FALSE;
 }
 
