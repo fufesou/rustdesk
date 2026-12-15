@@ -21,6 +21,7 @@ const DEVICES: usize = 1024;
 const ADDRESSES: usize = 16;
 const PER_SOURCE: usize = 16;
 const MAC: &str = "02:00:00:00:00:01";
+const ETHERNET: &str = "02:00:00:00:00:02";
 const PEER: &str = "123456";
 const OTHER: &str = "654321";
 const IP: &str = "192.0.2.1";
@@ -110,6 +111,28 @@ async fn legacy_and_pr_share_loopback_replies_and_saved_peers() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn exact_username_wins_when_legacy_ids_repeat() {
+    isolate_cache("Users");
+    let mut first = peer(PEER, IP, MAC);
+    first.username = "Bob".into();
+    let mut reply = peer(PEER, "192.0.2.2", ETHERNET);
+    reply.username = "Alice".into();
+    let cached = vec![first, reply.clone()];
+    let (tx, rx) = mpsc::channel(1);
+    tx.try_send(reply).unwrap();
+    drop(tx);
+    handle_received_peers(rx, Instant::now() + WINDOW, cached)
+        .await
+        .unwrap();
+    let saved = LanPeers::load().peers;
+    assert_eq!(saved.len(), 2);
+    assert!(saved[0].online && saved[0].username == "Alice");
+    assert_eq!(saved[0].ip_mac["192.0.2.2"], ETHERNET);
+    assert!(!saved[1].online && saved[1].username == "Bob");
+    assert_eq!(saved[1].ip_mac[IP], MAC);
+}
+
+#[tokio::test(start_paused = true)]
 async fn incremental_updates_and_final_save_reach_disk() {
     isolate_cache("Save");
     let (tx, rx) = mpsc::channel(2);
@@ -122,16 +145,16 @@ async fn incremental_updates_and_final_save_reach_disk() {
         tx.try_send(peer(OTHER, IP, MAC)).unwrap();
         sleep(Duration::from_millis(350)).await;
         assert_eq!(LanPeers::load().peers.len(), 1);
-        tx.try_send(peer(PEER, "192.0.2.2", MAC)).unwrap();
+        tx.try_send(peer(PEER, "192.0.2.2", ETHERNET)).unwrap();
         sleep(Duration::from_millis(50)).await;
         let saved = LanPeers::load().peers;
         assert_eq!(saved.len(), 2);
         assert_eq!(saved[0].ip_mac.len(), 2);
-        tx.try_send(peer(OTHER, "192.0.2.3", MAC)).unwrap();
+        tx.try_send(peer(OTHER, "192.0.2.3", ETHERNET)).unwrap();
     };
     let (result, ()) = tokio::join!(collect, check);
     result.unwrap();
-    assert_eq!(LanPeers::load().peers[0].ip_mac["192.0.2.3"], MAC);
+    assert_eq!(LanPeers::load().peers[0].ip_mac["192.0.2.3"], ETHERNET);
 }
 
 #[tokio::test(start_paused = true)]
@@ -144,7 +167,7 @@ async fn existing_cache_is_retained_at_and_above_capacity() {
         cached.push(peer(&size.to_string(), IP, MAC));
         let (tx, rx) = mpsc::channel(2);
         tx.try_send(peer(OTHER, IP, MAC)).unwrap();
-        tx.try_send(peer("1", "192.0.2.2", MAC)).unwrap();
+        tx.try_send(peer("1", "192.0.2.2", ETHERNET)).unwrap();
         drop(tx);
         handle_received_peers(rx, Instant::now() + WINDOW, cached)
             .await
@@ -163,7 +186,8 @@ fn interface_limit_and_usable_macs_survive_refresh() {
     let mut saved = peer(PEER, IP, MAC);
     saved.username.clear();
     for index in 2..=ADDRESSES + 1 {
-        let new = peer(PEER, &format!("192.0.2.{index}"), MAC);
+        let mac = format!("02:00:00:00:00:{index:02x}");
+        let new = peer(PEER, &format!("192.0.2.{index}"), &mac);
         saved = discovery::merge(new, Some(saved), DEVICES).unwrap();
     }
     assert_eq!(saved.username, "测试");
@@ -175,7 +199,7 @@ fn interface_limit_and_usable_macs_survive_refresh() {
         saved = discovery::merge(peer(PEER, IP, mac), Some(saved), DEVICES).unwrap();
         assert_eq!(saved.ip_mac[IP], MAC);
     }
-    let extra = peer(PEER, "192.0.2.18", MAC);
+    let extra = peer(PEER, "192.0.2.18", "02:00:00:00:00:fe");
     let updated = discovery::merge(extra, Some(saved), DEVICES).unwrap();
     assert_eq!(updated.ip_mac.len(), ADDRESSES + 1);
     assert_eq!(updated.ip_mac["192.0.2.17"], MAC);
