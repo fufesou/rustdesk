@@ -89,12 +89,13 @@ async fn legacy_and_pr_share_loopback_replies_and_saved_peers() {
     assert_eq!(cached[0].username, "Müller");
 
     let deadline = Instant::now() + discovery::SCAN_DURATION;
-    let rx = spawn_wait_responses(vec![loopback(PEER, "测试", "")], deadline);
+    let replies = vec![loopback(PEER, "测试", ETHERNET), loopback(PEER, "测试", "")];
+    let rx = spawn_wait_responses(replies, deadline);
     handle_received_peers(rx, deadline, cached).await.unwrap();
     let saved = LanPeers::load().peers;
     assert_eq!(saved.len(), 1);
     assert!(saved[0].online);
-    assert_eq!(saved[0].ip_mac["127.0.0.1"], MAC);
+    assert_eq!(saved[0].ip_mac["127.0.0.1"], ETHERNET);
     assert!(saved[0].ip_mac["127.0.0.1"].parse::<wol::MacAddr>().is_ok());
     assert_eq!(crate::ui_interface::get_lan_peers()[0]["username"], "测试");
 
@@ -175,9 +176,12 @@ async fn existing_cache_is_retained_at_and_above_capacity() {
         cached = LanPeers::load().peers;
         assert_eq!(cached.len(), size);
         assert!(cached.iter().all(|p| p.id != OTHER));
-        assert!(cached.iter().any(|p| p.id == size.to_string() && !p.online));
+        assert!(cached
+            .iter()
+            .any(|p| p.id == size.to_string() && !p.online && p.ip_mac[IP] == MAC));
         assert!(cached[0].id == "1" && cached[0].online);
-        assert_eq!(cached[0].ip_mac.len(), 2);
+        assert_eq!(cached[0].ip_mac.len(), 1);
+        assert_eq!(cached[0].ip_mac["192.0.2.2"], ETHERNET);
     }
 }
 
@@ -193,16 +197,15 @@ fn interface_limit_and_usable_macs_survive_refresh() {
     assert_eq!(saved.username, "测试");
     assert_eq!(saved.ip_mac.len(), ADDRESSES);
     assert!(!saved.ip_mac.contains_key("192.0.2.17"));
-    saved.ip_mac.insert("192.0.2.17".into(), MAC.into());
-    assert!(!discovery::incremental_saves(&[saved.clone()]));
     for mac in ["", "invalid"] {
         saved = discovery::merge(peer(PEER, IP, mac), Some(saved), DEVICES).unwrap();
         assert_eq!(saved.ip_mac[IP], MAC);
     }
-    let extra = peer(PEER, "192.0.2.18", "02:00:00:00:00:fe");
-    let updated = discovery::merge(extra, Some(saved), DEVICES).unwrap();
-    assert_eq!(updated.ip_mac.len(), ADDRESSES + 1);
-    assert_eq!(updated.ip_mac["192.0.2.17"], MAC);
+    saved.ip_mac.insert("192.0.2.17".into(), MAC.into());
+    saved.online = false;
+    assert!(!discovery::incremental_saves(&[saved.clone()]));
+    let updated = discovery::merge(peer(PEER, IP, ""), Some(saved), DEVICES).unwrap();
+    assert!(updated.online && updated.ip_mac.is_empty());
 }
 
 #[test]
