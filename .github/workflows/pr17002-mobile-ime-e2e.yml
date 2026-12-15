@@ -10,7 +10,7 @@ permissions:
 
 env:
   # Build the matching Full Flutter CI artifacts when advancing this SHA.
-  PR17002_SOURCE: '3168361f37a04435e8936222eea320569f0a6562'
+  PR17002_SOURCE: 'e3ccca8487e5d59cc788742624aad0d0c7e5439e'
 
 concurrency:
   group: pr17002-mobile-ime-e2e
@@ -175,5 +175,5 @@ jobs:
           - api: 34
             program: command_keys.py
             arguments: --compare
-            compare: '16509d16a2f7c971c04293d6b27d62432e744387'
+            compare: '16475187ef00bc60dd5424bf8fd08f3f539fb587'
     steps: *android-steps

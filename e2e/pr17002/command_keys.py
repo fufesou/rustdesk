@@ -46,6 +46,18 @@ def press(code):
     time.sleep(KEY_SETTLE_SECONDS)
 
 
+def verify_initial_num_lock():
+    open_keyboard_in_editor()
+    ensure_english_gboard()
+    tap_at_typing_pace(WORD, keyboard_bounds())
+    expect_text(WORD, "Gboard typed the word before keypad input")
+    press(KEYPAD_EDITING["KP_Home"])
+    press(KEYPAD_EDITING["KP_Delete"])
+    expect_text(WORD + "7.", "Num Lock on before launch preserves the word and inserts 7.")
+    press(EXTRA_KEYS["KP_Down"])
+    expect_text(WORD + "7.2", "Keypad 2 inserts a digit after the decimal point")
+
+
 def verify_keypad_numbers():
     previous = BUFFER.read_text()
     press(NUM_LOCK)
@@ -166,6 +178,9 @@ if __name__ == "__main__":
     if sys.argv[1:] == ["--controller"]:
         run_test(exercise)
     elif sys.argv[1:] == ["34", "--compare"] and shell("getprop", "ro.build.version.sdk") == "34":
+        # Use the ordinary editor so a misrouted Home/Delete actually edits the word.
+        run_test(verify_initial_num_lock, setup_keyboard=lambda: press(NUM_LOCK))
+        press(NUM_LOCK)
         compare(run_controller("master", "master.apk"), run_controller("pr", "rustdesk.apk"))
     else:
         raise SystemExit("Run command_keys.py 34 --compare on the API 34 emulator")
