@@ -21,7 +21,8 @@ def record_command(_, event):
         print(json.dumps([name, phase, event.hardware_keycode]), file=events)
     # Handle navigation as editor shortcuts so each probe starts at the same caret.
     return name in {"Menu", "Pause", "Scroll_Lock", "Insert", "Delete", "Home", "End", "Page_Up",
-                    "Page_Down", "Left", "Right", "Up", "Down", "Escape", "KP_Left", "KP_Right", "KP_Up", "KP_Down"}
+                    "Page_Down", "Left", "Right", "Up", "Down", "Escape", "KP_Left", "KP_Right", "KP_Up", "KP_Down",
+                    "KP_Home", "KP_End", "KP_Page_Up", "KP_Next", "KP_Insert", "KP_Delete"}
 
 
 def record_tab_chord(_, event):

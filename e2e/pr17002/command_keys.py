@@ -9,13 +9,16 @@ import time
 
 from cases import dismiss_keyboard, ensure_english_gboard, open_keyboard_in_editor
 from hardware import KEY_DOWN, KEY_UP, send_hardware_events
-from ime import BUFFER, EVIDENCE, TEMP, key, keyboard_bounds, keyboard_is_visible, run_test, screenshot, shell, wait_for
+from ime import BUFFER, EVIDENCE, TEMP, expect_text, key, keyboard_bounds, keyboard_is_visible, run_test, screenshot, shell, wait_for
 from word_edit import tap_at_typing_pace
 
 # Linux input-event codes from the emulator's AT keyboard.
 FUNCTION_KEYS = dict(zip((f"F{i}" for i in range(1, 13)), (*range(59, 69), 87, 88)))
+NUM_LOCK = 69
+# GDK reports keypad Page Down as KP_Next.
+KEYPAD_EDITING = {"KP_Home": 71, "KP_End": 79, "KP_Page_Up": 73, "KP_Next": 81, "KP_Insert": 82, "KP_Delete": 83}
 COMMANDS = {"Tab": 15, "Delete": 111, "Home": 102, "End": 107, "Insert": 110,
-            "Page_Up": 104, "Page_Down": 109, **FUNCTION_KEYS, "Escape": 1}
+            "Page_Up": 104, "Page_Down": 109, **KEYPAD_EDITING, **FUNCTION_KEYS, "Escape": 1}
 EXTRA_KEYS = {"Menu": 127, "Pause": 119, "Scroll_Lock": 70, "KP_Left": 75, "KP_Up": 72,
               "KP_Right": 77, "KP_Down": 80}
 EVENTS = EVIDENCE / "command-events.jsonl"
@@ -38,6 +41,22 @@ def snapshot():
     return {"shown": shown[1] == "true", "range": list(map(int, bounds.groups()))}
 
 
+def press(code):
+    send_hardware_events(((str(code), KEY_DOWN), (str(code), KEY_UP)))
+    time.sleep(KEY_SETTLE_SECONDS)
+
+
+def verify_keypad_numbers():
+    previous = BUFFER.read_text()
+    press(NUM_LOCK)
+    try:
+        for code in KEYPAD_EDITING.values():
+            press(code)
+        expect_text(previous + "71930.", "Num Lock enabled keypad digits and decimal with Gboard open")
+    finally:
+        press(NUM_LOCK)
+
+
 def probe(mode, name, code):
     before = snapshot()
     if before["shown"] != (mode != "hidden"):
@@ -49,8 +68,7 @@ def probe(mode, name, code):
         raise AssertionError(f"{name} started with unexpected composition: {before}")
     text = BUFFER.read_text()
     offset = len(read_events())
-    send_hardware_events(((str(code), KEY_DOWN), (str(code), KEY_UP)))
-    time.sleep(KEY_SETTLE_SECONDS)
+    press(code)
     after = snapshot()
     result = {"mode": mode, "key": name, "before": before, "after": after,
               "text": text, "result": BUFFER.read_text()}
@@ -79,6 +97,7 @@ def exercise():
             probe(mode, name, code)
     if not keyboard_is_visible():
         open_keyboard_in_editor()
+    verify_keypad_numbers()
     # On master the first word after the digit padding is outside Gboard's composing range.
     key("Return")
     wait_for("Gboard Return did not start a line", lambda: BUFFER.read_text().endswith("\n"))
