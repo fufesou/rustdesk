@@ -1,0 +1,250 @@
+use super::{discovery, handle_received_peers, spawn_wait_responses};
+use hbb_common::{
+    config::{DiscoveryPeer, LanPeers, APP_NAME},
+    protobuf::Message as _,
+    rendezvous_proto::{PeerDiscovery, RendezvousMessage},
+    tokio::{
+        self,
+        sync::mpsc,
+        time::{sleep, Instant},
+    },
+};
+#[cfg(windows)]
+use std::io;
+use std::{
+    collections::HashMap,
+    net::{Ipv4Addr, UdpSocket},
+    time::Duration,
+};
+
+const DEVICES: usize = 1024;
+const ADDRESSES: usize = 16;
+const PER_SOURCE: usize = 16;
+const MAC: &str = "02:00:00:00:00:01";
+const PEER: &str = "123456";
+const OTHER: &str = "654321";
+const IP: &str = "192.0.2.1";
+const WINDOW: Duration = Duration::from_secs(3);
+
+// The pinned baseline compiles against the same hbb_common revision as the PR.
+mod baseline {
+    include!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../baseline/src/lan.rs"
+    ));
+
+    pub(super) async fn receive(socket: UdpSocket) {
+        let rx = spawn_wait_responses(vec![socket]);
+        handle_received_peers(rx).await.unwrap();
+    }
+}
+
+fn isolate_cache(case: &str) {
+    let name = format!("RustDeskLanTest{}{}", std::process::id(), case);
+    *APP_NAME.write().unwrap() = name;
+    assert!(LanPeers::modify_time().is_err());
+}
+
+fn peer(id: &str, ip: &str, mac: &str) -> DiscoveryPeer {
+    DiscoveryPeer {
+        id: id.into(),
+        username: "测试".into(),
+        hostname: "desktop".into(),
+        platform: "Linux".into(),
+        online: true,
+        ip_mac: HashMap::from([(ip.into(), mac.into())]),
+    }
+}
+
+fn loopback(id: &str, name: &str, mac: &str) -> UdpSocket {
+    let receiver = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let sender = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let mut msg = RendezvousMessage::new();
+    msg.set_peer_discovery(PeerDiscovery {
+        cmd: "pong".into(),
+        id: id.into(),
+        username: name.into(),
+        hostname: "desktop".into(),
+        platform: "Linux".into(),
+        mac: mac.into(),
+        ..Default::default()
+    });
+    let bytes = msg.write_to_bytes().unwrap();
+    assert_eq!(
+        sender
+            .send_to(&bytes, receiver.local_addr().unwrap())
+            .unwrap(),
+        bytes.len()
+    );
+    receiver
+}
+
+#[tokio::test]
+async fn legacy_and_pr_share_loopback_replies_and_saved_peers() {
+    isolate_cache("Compat");
+    baseline::receive(loopback(PEER, "Müller", MAC)).await;
+    let cached = LanPeers::load().peers;
+    assert_eq!(cached.len(), 1);
+    assert_eq!(cached[0].username, "Müller");
+
+    let deadline = Instant::now() + discovery::SCAN_DURATION;
+    let rx = spawn_wait_responses(vec![loopback(PEER, "测试", "")], deadline);
+    handle_received_peers(rx, deadline, cached).await.unwrap();
+    let saved = LanPeers::load().peers;
+    assert_eq!(saved.len(), 1);
+    assert!(saved[0].online);
+    assert_eq!(saved[0].ip_mac["127.0.0.1"], MAC);
+    assert!(saved[0].ip_mac["127.0.0.1"].parse::<wol::MacAddr>().is_ok());
+    assert_eq!(crate::ui_interface::get_lan_peers()[0]["username"], "测试");
+
+    baseline::receive(loopback(OTHER, "guest", MAC)).await;
+    let restored = LanPeers::load().peers;
+    assert_eq!(restored.len(), 2);
+    assert!(restored
+        .iter()
+        .any(|p| p.id == PEER && p.username == "测试" && !p.online));
+    crate::ui_interface::remove_discovered(OTHER.into());
+    let remaining = crate::ui_interface::get_lan_peers();
+    assert_eq!(remaining.len(), 1);
+    assert_eq!(remaining[0]["id"], PEER);
+}
+
+#[tokio::test(start_paused = true)]
+async fn incremental_updates_and_final_save_reach_disk() {
+    isolate_cache("Save");
+    let (tx, rx) = mpsc::channel(2);
+    let deadline = Instant::now() + WINDOW;
+    let collect = handle_received_peers(rx, deadline, Vec::new());
+    let check = async move {
+        tx.try_send(peer(PEER, IP, MAC)).unwrap();
+        sleep(Duration::from_millis(50)).await;
+        assert_eq!(LanPeers::load().peers.len(), 1);
+        tx.try_send(peer(OTHER, IP, MAC)).unwrap();
+        sleep(Duration::from_millis(350)).await;
+        assert_eq!(LanPeers::load().peers.len(), 1);
+        tx.try_send(peer(PEER, "192.0.2.2", MAC)).unwrap();
+        sleep(Duration::from_millis(50)).await;
+        let saved = LanPeers::load().peers;
+        assert_eq!(saved.len(), 2);
+        assert_eq!(saved[0].ip_mac.len(), 2);
+        tx.try_send(peer(OTHER, "192.0.2.3", MAC)).unwrap();
+    };
+    let (result, ()) = tokio::join!(collect, check);
+    result.unwrap();
+    assert_eq!(LanPeers::load().peers[0].ip_mac["192.0.2.3"], MAC);
+}
+
+#[tokio::test(start_paused = true)]
+async fn existing_cache_is_retained_at_and_above_capacity() {
+    isolate_cache("Capacity");
+    let mut cached: Vec<_> = (1..DEVICES)
+        .map(|i| peer(&i.to_string(), IP, MAC))
+        .collect();
+    for size in [DEVICES, DEVICES + 1] {
+        cached.push(peer(&size.to_string(), IP, MAC));
+        let (tx, rx) = mpsc::channel(2);
+        tx.try_send(peer(OTHER, IP, MAC)).unwrap();
+        tx.try_send(peer("1", "192.0.2.2", MAC)).unwrap();
+        drop(tx);
+        handle_received_peers(rx, Instant::now() + WINDOW, cached)
+            .await
+            .unwrap();
+        cached = LanPeers::load().peers;
+        assert_eq!(cached.len(), size);
+        assert!(cached.iter().all(|p| p.id != OTHER));
+        assert!(cached.iter().any(|p| p.id == size.to_string() && !p.online));
+        assert!(cached[0].id == "1" && cached[0].online);
+        assert_eq!(cached[0].ip_mac.len(), 2);
+    }
+}
+
+#[test]
+fn interface_limit_and_usable_macs_survive_refresh() {
+    let mut saved = peer(PEER, IP, MAC);
+    saved.username.clear();
+    for index in 2..=ADDRESSES + 1 {
+        let new = peer(PEER, &format!("192.0.2.{index}"), MAC);
+        saved = discovery::merge(new, Some(saved), DEVICES).unwrap();
+    }
+    assert_eq!(saved.username, "测试");
+    assert_eq!(saved.ip_mac.len(), ADDRESSES);
+    assert!(!saved.ip_mac.contains_key("192.0.2.17"));
+    saved.ip_mac.insert("192.0.2.17".into(), MAC.into());
+    assert!(!discovery::incremental_saves(&[saved.clone()]));
+    for mac in ["", "invalid"] {
+        saved = discovery::merge(peer(PEER, IP, mac), Some(saved), DEVICES).unwrap();
+        assert_eq!(saved.ip_mac[IP], MAC);
+    }
+    let extra = peer(PEER, "192.0.2.18", MAC);
+    let updated = discovery::merge(extra, Some(saved), DEVICES).unwrap();
+    assert_eq!(updated.ip_mac.len(), ADDRESSES + 1);
+    assert_eq!(updated.ip_mac["192.0.2.17"], MAC);
+}
+
+#[test]
+fn field_limits_are_in_bytes() {
+    let valid = PeerDiscovery {
+        id: PEER.into(),
+        cmd: "pong".into(),
+        username: "é".repeat(256),
+        hostname: "h".repeat(512),
+        platform: "p".repeat(64),
+        mac: "m".repeat(32),
+        ..Default::default()
+    };
+    assert!(discovery::valid_peer(&valid));
+    for field in ["username", "hostname", "platform", "mac", "id"] {
+        let mut invalid = valid.clone();
+        match field {
+            "username" => invalid.username.push('x'),
+            "hostname" => invalid.hostname.push('x'),
+            "platform" => invalid.platform.push('x'),
+            "mac" => invalid.mac.push('x'),
+            _ => invalid.id.clear(),
+        }
+        assert!(!discovery::valid_peer(&invalid));
+    }
+}
+
+#[test]
+fn shared_receive_budget_and_queue_are_finite() {
+    let deadline = Instant::now() + WINDOW;
+    assert_eq!(discovery::SCAN_DURATION, WINDOW);
+    assert_eq!(
+        spawn_wait_responses(vec![], deadline).max_capacity(),
+        DEVICES
+    );
+    let (tx, mut rx) = mpsc::channel(1);
+    let scan = discovery::Scan::new(deadline, tx);
+    let first = "192.0.2.1:10001".parse().unwrap();
+    let second = "192.0.2.2:10001".parse().unwrap();
+    for _ in 0..PER_SOURCE {
+        assert!(scan.accept(Ok((1, first))).unwrap().is_some());
+    }
+    assert!(scan.accept(Ok((1, first))).unwrap().is_none());
+    assert!(scan.accept(Ok((1, second))).unwrap().is_some());
+    for _ in PER_SOURCE + 2..DEVICES * ADDRESSES {
+        scan.accept(Ok((1, first))).unwrap();
+    }
+    assert!(scan.accept(Ok((1, second))).is_err());
+    scan.submit(peer(PEER, IP, MAC));
+    scan.submit(peer(OTHER, IP, MAC));
+    assert_eq!(rx.try_recv().unwrap().id, PEER);
+    assert!(rx.try_recv().is_err());
+    drop(rx);
+    assert!(!scan.is_open());
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_datagram_error_allows_the_next_reply() {
+    let (tx, _rx) = mpsc::channel(1);
+    let scan = discovery::Scan::new(Instant::now() + WINDOW, tx);
+    let error = io::Error::from_raw_os_error(winapi::shared::winerror::WSAEMSGSIZE as i32);
+    assert!(scan.accept(Err(error)).unwrap().is_none());
+    let packet = (1, "192.0.2.1:10001".parse().unwrap());
+    assert_eq!(scan.accept(Ok(packet)).unwrap(), Some(packet));
+    assert!(scan
+        .accept(Err(io::ErrorKind::PermissionDenied.into()))
+        .is_err());
+}

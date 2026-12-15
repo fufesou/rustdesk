@@ -1,0 +1,139 @@
+name: PR 122 LAN discovery E2E
+
+on:
+  push:
+    branches: [e2e/pr122-lan-discovery]
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: pr122-lan-discovery
+  cancel-in-progress: true
+
+env:
+  PR_SOURCE: '5d16aac87e295dbdd04afd7ec22f457217ee88b7'
+  BASE_SOURCE: '8405eaedbe4d817a3bd7dc1defe109944f9cd64c'
+  COMMON_SOURCE: '4aa4ed26519b15ede45ca3fa5b955c687b4cd3ae'
+  # src/lan.rs at both the base and 1.5.5 (c8fcee54fa).
+  LEGACY_LAN: '2a648aab04ba2bbd909b4710cdb736929408547b'
+  VCPKG_COMMIT: '9e593bb18ea69cc5095e012465dcd675a822ed0d'
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  native:
+    if: github.repository == 'fufesou/rustdesk'
+    name: LAN compatibility and regression on ${{ matrix.runner }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: ubuntu-24.04, target: x86_64-unknown-linux-gnu, triplet: x64-linux }
+          - { runner: windows-2022, target: x86_64-pc-windows-msvc, triplet: x64-windows-static }
+          - { runner: macos-26-intel, target: x86_64-apple-darwin, triplet: x64-osx }
+    env:
+      RUNNER_LABEL: ${{ matrix.runner }}
+      VCPKG_DEFAULT_HOST_TRIPLET: ${{ matrix.triplet }}
+      CARGO_PROFILE_TEST_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          persist-credentials: false
+          sparse-checkout: e2e/pr122
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          ref: ${{ env.PR_SOURCE }}
+          path: app
+          submodules: recursive
+          persist-credentials: false
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          ref: ${{ env.BASE_SOURCE }}
+          path: baseline
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: /src/lan.rs
+
+      - name: Install Linux build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            clang dbus-daemon dbus-x11 libappindicator3-1 libasound2-dev libglib2.0-dev \
+            libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev libgtk-3-dev libpulse-dev \
+            libunwind-dev libva-dev libvdpau-dev libxcb-randr0-dev libxcb-shape0-dev \
+            libxcb-xfixes0-dev libxdo-dev libxfixes-dev nasm xauth xvfb
+
+      - name: Install NASM 2 for the macOS vcpkg build
+        if: runner.os == 'macOS'
+        run: |
+          cd "$RUNNER_TEMP"
+          curl --fail --silent --show-error --location --retry 2 \
+            https://www.nasm.us/pub/nasm/releasebuilds/2.16.03/macosx/nasm-2.16.03-macosx.zip \
+            -o nasm-2.16.03-macosx.zip
+          printf '%s  %s\n' '0d29bcd8a5fc617333f4549c7c1f93d1866a4a0915c40359e0a8585bb1a5aa75' nasm-2.16.03-macosx.zip | shasum -a 256 -c -
+          unzip -q nasm-2.16.03-macosx.zip
+          printf '%s\n' "$RUNNER_TEMP/nasm-2.16.03" >> "$GITHUB_PATH"
+
+      - name: Set up Windows LLVM
+        if: runner.os == 'Windows'
+        uses: KyleMayes/install-llvm-action@ebc0426251bc40c7cd31162802432c68818ab8f0 # v2.0.9
+        with:
+          version: '15.0.6'
+
+      - uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9 # v1
+        with:
+          toolchain: stable
+          targets: ${{ matrix.target }}
+
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: '3.12'
+
+      - name: Set up vcpkg
+        uses: lukka/run-vcpkg@b1a0dd252f06b9e25b3c022a9a03bd7a427fb6a2 # v11
+        with:
+          vcpkgDirectory: ${{ runner.temp }}/pr122-vcpkg
+          vcpkgGitCommitId: ${{ env.VCPKG_COMMIT }}
+
+      - name: Restore build dependency cache
+        id: vcpkg-cache
+        uses: ./app/.github/actions/vcpkg-cache-restore
+        with:
+          name: ${{ matrix.target }}
+
+      - name: Install vcpkg dependencies
+        id: install-dependencies
+        shell: bash
+        working-directory: app
+        env:
+          VCPKG_BINARY_SOURCES: ${{ steps.vcpkg-cache.outputs.binary-sources }}
+        run: |
+          "$VCPKG_ROOT/vcpkg" install --triplet '${{ matrix.triplet }}' --x-install-root="$VCPKG_ROOT/installed"
+
+
+      - name: Build the PR and exercise both LAN receivers
+        run: python e2e/pr122/native.py
+
+      - name: Summarize test results
+        if: always()
+        run: |
+          if [[ ! -s "$RUNNER_TEMP/lan-results.md" ]]; then
+            printf 'LAN tests did not start on %s.\n' "$RUNNER_LABEL" > "$RUNNER_TEMP/lan-results.md"
+          fi
+          printf '\nJob status %s\n' '${{ job.status }}' >> "$RUNNER_TEMP/lan-results.md"
+          cat "$RUNNER_TEMP/lan-results.md" >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        if: always()
+        with:
+          name: lan-results-${{ matrix.runner }}
+          path: ${{ runner.temp }}/lan-results.md
+          retention-days: 7
+          if-no-files-found: error
