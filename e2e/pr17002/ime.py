@@ -128,8 +128,9 @@ def configure_phone(setup_keyboard):
         raise RuntimeError("The Google APIs emulator did not activate Gboard")
     shell("input", "keyevent", "KEYCODE_WAKEUP")
     shell("wm", "dismiss-keyguard")
-    if setup_keyboard is not None:
+    if setup_keyboard is not None or os.environ.get("PR17002_COMMANDS"):
         shell("am", "force-stop", "com.google.android.apps.nexuslauncher")  # Its cold-boot ANR can cover the test UI.
+    if setup_keyboard is not None:
         setup_keyboard()
     shell("am", "start", "-W", "-a", "android.intent.action.MAIN", "-n", f"{APP}/.MainActivity")
 
