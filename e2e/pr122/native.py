@@ -20,6 +20,7 @@ EXPECTED = {
     "runner::exact_username_wins_when_legacy_ids_repeat",
     "runner::incremental_updates_and_final_save_reach_disk",
     "runner::existing_cache_is_retained_at_and_above_capacity",
+    "runner::rediscovery_replaces_interfaces_but_offline_scans_keep_wake_targets",
     "runner::interface_limit_and_usable_macs_survive_refresh",
     "runner::field_limits_are_in_bytes",
     "runner::shared_receive_budget_and_queue_are_finite",

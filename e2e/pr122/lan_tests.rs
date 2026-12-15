@@ -57,39 +57,37 @@ fn peer(id: &str, ip: &str, mac: &str) -> DiscoveryPeer {
     }
 }
 
-fn loopback(id: &str, name: &str, mac: &str) -> UdpSocket {
+fn loopback(id: &str, name: &str, macs: &[&str]) -> UdpSocket {
     let receiver = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
     let sender = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
-    let mut msg = RendezvousMessage::new();
-    msg.set_peer_discovery(PeerDiscovery {
-        cmd: "pong".into(),
-        id: id.into(),
-        username: name.into(),
-        hostname: "desktop".into(),
-        platform: "Linux".into(),
-        mac: mac.into(),
-        ..Default::default()
-    });
-    let bytes = msg.write_to_bytes().unwrap();
-    assert_eq!(
-        sender
-            .send_to(&bytes, receiver.local_addr().unwrap())
-            .unwrap(),
-        bytes.len()
-    );
+    let target = receiver.local_addr().unwrap();
+    for &mac in macs {
+        let mut msg = RendezvousMessage::new();
+        msg.set_peer_discovery(PeerDiscovery {
+            cmd: "pong".into(),
+            id: id.into(),
+            username: name.into(),
+            hostname: "desktop".into(),
+            platform: "Linux".into(),
+            mac: mac.into(),
+            ..Default::default()
+        });
+        let bytes = msg.write_to_bytes().unwrap();
+        assert_eq!(sender.send_to(&bytes, target).unwrap(), bytes.len());
+    }
     receiver
 }
 
 #[tokio::test]
 async fn legacy_and_pr_share_loopback_replies_and_saved_peers() {
     isolate_cache("Compat");
-    baseline::receive(loopback(PEER, "Müller", MAC)).await;
+    baseline::receive(loopback(PEER, "Müller", &[MAC])).await;
     let cached = LanPeers::load().peers;
     assert_eq!(cached.len(), 1);
     assert_eq!(cached[0].username, "Müller");
 
+    let replies = vec![loopback(PEER, "测试", &[ETHERNET, ""])];
     let deadline = Instant::now() + discovery::SCAN_DURATION;
-    let replies = vec![loopback(PEER, "测试", ETHERNET), loopback(PEER, "测试", "")];
     let rx = spawn_wait_responses(replies, deadline);
     handle_received_peers(rx, deadline, cached).await.unwrap();
     let saved = LanPeers::load().peers;
@@ -99,12 +97,12 @@ async fn legacy_and_pr_share_loopback_replies_and_saved_peers() {
     assert!(saved[0].ip_mac["127.0.0.1"].parse::<wol::MacAddr>().is_ok());
     assert_eq!(crate::ui_interface::get_lan_peers()[0]["username"], "测试");
 
-    baseline::receive(loopback(OTHER, "guest", MAC)).await;
+    baseline::receive(loopback(OTHER, "guest", &[MAC])).await;
     let restored = LanPeers::load().peers;
     assert_eq!(restored.len(), 2);
-    assert!(restored
-        .iter()
-        .any(|p| p.id == PEER && p.username == "测试" && !p.online));
+    let previous = restored.iter().find(|p| p.id == PEER).unwrap();
+    assert!(!previous.online && previous.username == "测试");
+    assert_eq!(previous.ip_mac, saved[0].ip_mac);
     crate::ui_interface::remove_discovered(OTHER.into());
     let remaining = crate::ui_interface::get_lan_peers();
     assert_eq!(remaining.len(), 1);
@@ -188,32 +186,7 @@ fn changing_ips_leave_room_for_a_second_wake_on_lan_mac() {
     }
 }
 
-#[tokio::test(start_paused = true)]
-async fn existing_cache_is_retained_at_and_above_capacity() {
-    isolate_cache("Capacity");
-    let mut cached: Vec<_> = (1..DEVICES)
-        .map(|i| peer(&i.to_string(), IP, MAC))
-        .collect();
-    for size in [DEVICES, DEVICES + 1] {
-        cached.push(peer(&size.to_string(), IP, MAC));
-        let (tx, rx) = mpsc::channel(2);
-        tx.try_send(peer(OTHER, IP, MAC)).unwrap();
-        tx.try_send(peer("1", "192.0.2.2", ETHERNET)).unwrap();
-        drop(tx);
-        handle_received_peers(rx, Instant::now() + WINDOW, cached)
-            .await
-            .unwrap();
-        cached = LanPeers::load().peers;
-        assert_eq!(cached.len(), size);
-        assert!(cached.iter().all(|p| p.id != OTHER));
-        assert!(cached
-            .iter()
-            .any(|p| p.id == size.to_string() && !p.online && p.ip_mac[IP] == MAC));
-        assert!(cached[0].id == "1" && cached[0].online);
-        assert_eq!(cached[0].ip_mac.len(), 1);
-        assert_eq!(cached[0].ip_mac["192.0.2.2"], ETHERNET);
-    }
-}
+include!("cache_tests.rs");
 
 #[test]
 fn interface_limit_and_usable_macs_survive_refresh() {
@@ -263,16 +236,33 @@ fn field_limits_are_in_bytes() {
     }
 }
 
-#[test]
-fn shared_receive_budget_and_queue_are_finite() {
-    let deadline = Instant::now() + WINDOW;
+#[tokio::test]
+async fn shared_receive_budget_and_queue_are_finite() {
+    const PER_SOCKET: usize = PER_SOURCE / 2 + 1;
+    const EXIT_GRACE: Duration = Duration::from_secs(1);
     assert_eq!(discovery::SCAN_DURATION, WINDOW);
-    assert_eq!(
-        spawn_wait_responses(vec![], deadline).max_capacity(),
-        DEVICES
-    );
+    let sockets = vec![
+        loopback(PEER, "first", &[MAC; PER_SOCKET]),
+        loopback(OTHER, "second", &[ETHERNET; PER_SOCKET]),
+    ];
+    let deadline = Instant::now() + WINDOW;
+    let mut replies = spawn_wait_responses(sockets, deadline);
+    assert_eq!(replies.max_capacity(), DEVICES);
+    let mut ids = Vec::new();
+    let exit_by = deadline + EXIT_GRACE;
+    while let Some(reply) = tokio::time::timeout_at(exit_by, replies.recv())
+        .await
+        .unwrap()
+    {
+        ids.push(reply.id);
+    }
+    assert!(Instant::now() >= deadline);
+    assert_eq!(ids.len(), PER_SOURCE);
+    assert!(ids.iter().any(|id| id == PEER));
+    assert!(ids.iter().any(|id| id == OTHER));
+
     let (tx, mut rx) = mpsc::channel(1);
-    let scan = discovery::Scan::new(deadline, tx);
+    let scan = discovery::Scan::new(Instant::now() + WINDOW, tx);
     let first = "192.0.2.1:10001".parse().unwrap();
     let second = "192.0.2.2:10001".parse().unwrap();
     for _ in 0..PER_SOURCE {
