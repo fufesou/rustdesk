@@ -47,22 +47,25 @@ function Assert-FileSignature($Path, $Expected) {
     Write-Observation "$name signature $Expected $($signature.SignerCertificate.Thumbprint)"
 }
 
-function Get-MsiRow($Database, $Query) {
+function Get-MsiValue($Database, $Query) {
     $view = $Database.OpenView($Query)
     $view.Execute()
     $row = $view.Fetch()
     if (!$row) { throw "MSI row missing for $Query" }
-    return $row
+    return $row.StringData(1)
 }
 
 function Read-ActionLibrary($Package, $Label, $Expected) {
     $installer = New-Object -ComObject WindowsInstaller.Installer
     $db = $installer.OpenDatabase((Resolve-Path -LiteralPath $Package).Path, 0)
-    $action = Get-MsiRow $db 'SELECT `Source`, `Target` FROM `CustomAction` WHERE `Action` = ''CreateStartService'''
-    if ($action.StringData(1) -cne 'Custom_Actions_Dll' -or $action.StringData(2) -cne 'CreateStartService') {
+    $action = Get-MsiValue $db 'SELECT `Source` FROM `CustomAction` WHERE `Action` = ''CreateStartService'' AND `Target` = ''CreateStartService'''
+    if ($action -cne 'Custom_Actions_Dll') {
         throw "$Label has an unexpected service custom action"
     }
-    $row = Get-MsiRow $db "SELECT Data FROM Binary WHERE Name = 'Custom_Actions_Dll'"
+    $view = $db.OpenView("SELECT Data FROM Binary WHERE Name = 'Custom_Actions_Dll'")
+    $view.Execute()
+    $row = $view.Fetch()
+    if (!$row) { throw "$Label is missing the service DLL" }
     $bytes = [Text.Encoding]::Latin1.GetBytes($row.ReadStream(1, $row.DataSize(1), 1))
     $machines = @{ x86_64 = 0x8664; aarch64 = 0xaa64 }
     $peOffset = [BitConverter]::ToInt32($bytes, 0x3c)
