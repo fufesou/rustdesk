@@ -1,8 +1,11 @@
 import 'dart:convert';
+import 'dart:io' show Platform;
+import 'dart:ui' as ui;
 
 import 'package:fake_async/fake_async.dart';
 import 'package:flutter/gestures.dart';
-import 'package:flutter_hbb/common.dart' show SessionID;
+import 'package:flutter_hbb/common.dart'
+    show SessionID, getWindowsWheelScrollLines;
 import 'package:flutter_hbb/consts.dart';
 import 'package:flutter_hbb/generated_bridge.dart';
 import 'package:flutter_hbb/models/input_model.dart';
@@ -52,6 +55,15 @@ const fractionalDrag = Offset(0, 3);
 const highResolutionFlick = Offset(0, 32);
 const windowsDrag = Offset(0, 32);
 const pinchScale = 1.2;
+
+// The Windows embedder sends a line-scaled physical delta per wheel notch.
+double wheelNotch() {
+  if (!Platform.isWindows) return 1;
+  const pixelsPerThreeLines = 100;
+  final lines = getWindowsWheelScrollLines();
+  final ratio = ui.PlatformDispatcher.instance.implicitView!.devicePixelRatio;
+  return (lines * pixelsPerThreeLines / 3).truncate() / ratio;
+}
 
 Session sessionWith(String platform, Map<String, dynamic> capabilities) {
   final session = Session();
@@ -129,14 +141,17 @@ void main() {
     });
   });
 
+  checkFlicks(() => capture);
+
   test('non-Linux peer retains wheel detents and legacy trackpad input', () {
     fakeAsync((clock) {
       final session = sessionWith(kPeerPlatformWindows, {});
       final input = session.inputModel;
+      final notch = wheelNotch();
       input.onPointerSignalImage(
-          const PointerScrollEvent(scrollDelta: Offset(1, 0)));
+          PointerScrollEvent(scrollDelta: Offset(notch, 0)));
       input.onPointerSignalImage(
-          const PointerScrollEvent(scrollDelta: Offset(0, -1)));
+          PointerScrollEvent(scrollDelta: Offset(0, -notch)));
       expect(capture.scroll, [('wheel', -1, 0), ('wheel', 0, 1)]);
       drag(input, clock, windowsDrag);
       expect(capture.scroll.last.$1, 'trackpad');
@@ -224,6 +239,57 @@ void main() {
               PointerPanZoomEndEvent(timeStamp: clock.elapsed));
         }
         expectAfterInterruption(clock, before);
+      });
+    });
+  }
+}
+
+void checkFlicks(ScrollCapture Function() capture) {
+  const high = kPlatformAdditionsSupportsHighResolutionScroll;
+  InputModel flick(FakeAsync clock, double points, {bool enhanced = true}) {
+    final session = sessionWith(kPeerPlatformLinux, {if (enhanced) high: true});
+    final input = session.inputModel;
+    drag(input, clock, Offset(0, points));
+    clock.elapse(frame);
+    input.onPointerPanZoomEnd(PointerPanZoomEndEvent(timeStamp: clock.elapsed));
+    return input;
+  }
+
+  // Totals include the initial movement. Each sample starts with zero remainder.
+  for (final (points, steps, units) in const [
+    (18.0, 3, 377),
+    (24.0, 12, 1763),
+    (32.0, 22, 3750),
+    (48.0, 47, 7552),
+  ]) {
+    test('quick flick of $points points at default speed', () {
+      for (final enhanced in [false, true]) {
+        final events = capture().scroll..clear();
+        fakeAsync((clock) {
+          flick(clock, points, enhanced: enhanced);
+          clock.elapse(timeForFling);
+        });
+        final type = enhanced ? 'trackpad_high_resolution' : 'trackpad';
+        expect(events.map((e) => e.$1), everyElement(type));
+        expect(events.fold<int>(0, (total, e) => total + e.$3),
+            enhanced ? units : steps);
+        expect(events.where((e) => e.$3 == 0), hasLength(enhanced ? 1 : 0));
+      }
+    });
+  }
+
+  for (final delay in [frame * 3, frame * 30]) {
+    test('cancel active inertia after ${delay.inMilliseconds} ms', () {
+      fakeAsync((clock) {
+        final input = flick(clock, highResolutionFlick.dy);
+        clock.elapse(delay);
+        final events = capture().scroll;
+        expect(events.length, greaterThan(1));
+        expect(events.map((e) => e.$3), everyElement(isPositive));
+        final count = events.length;
+        input.onPointerSignalImage(const PointerScrollInertiaCancelEvent());
+        clock.elapse(timeForFling);
+        expect(events.skip(count), [('trackpad_high_resolution', 0, 0)]);
       });
     });
   }
