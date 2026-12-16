@@ -78,7 +78,7 @@ jobs:
           - { backend: installed, controller: PR, host: PR, mode: high-resolution, checks: scrollbar, view: custom }
           - { backend: installed, controller: PR, host: RELEASE, mode: legacy, checks: compatibility }
           - { backend: installed, controller: RELEASE, host: PR, mode: high-resolution, checks: compatibility }
-          # HEAD is the PR merge build and BASE is its master parent. The earlier
+          # HEAD is the PR branch build and BASE is the reviewed master. The earlier
           # X11 matrix above keeps its original PR and MASTER builds.
           # mode is the host capability. A legacy controller still sends steps.
           - { backend: installed-wayland, controller: HEAD, host: HEAD, mode: high-resolution, checks: kernel }
@@ -191,7 +191,7 @@ jobs:
       - name: Read the PR source pin
         id: peer
         run: |
-          sha=$(python3 e2e/pr118/inputs.py sha pr)
+          sha=$(python3 e2e/pr118/inputs.py sha head)
           printf 'sha=%s\n' "$sha" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
         with:
@@ -209,7 +209,7 @@ jobs:
           mkdir -p "$PR118_EVIDENCE"
           printf 'source=%s\nrunner=%s %s %s\n' "$PR118_PR_SHA" "$ImageOS" "$ImageVersion" "$RUNNER_ARCH" \
             | tee "$PR118_EVIDENCE/environment.txt" >> "$GITHUB_STEP_SUMMARY"
-          python3 e2e/pr118/inputs.py pr "${{ matrix.bridge }}" app
+          python3 e2e/pr118/inputs.py head "${{ matrix.bridge }}" app
       - name: Set up the pinned Flutter SDK on Windows
         if: runner.os == 'Windows'
         shell: pwsh
