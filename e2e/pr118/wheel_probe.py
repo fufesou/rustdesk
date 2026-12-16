@@ -13,6 +13,7 @@ WHEEL_NAME = "RustDesk High Resolution Scroll "
 MOUSE_NAME = "mouce-library-fake-mouse"
 BUS_VIRTUAL = 0x06
 UNITS_PER_DETENT = 120
+MICROSECONDS_PER_SECOND = 1_000_000
 READY_SECONDS = 45
 POLL_SECONDS = 0.1
 MOBILE_EVENT_TIMEOUT = 25
@@ -73,8 +74,9 @@ def observe_values(codes, wheel, directory):
     wanted_codes = {getattr(codes, axis): axis for axis in AXES}
     request = directory / "disable-wheel"
     disabled = directory / "wheel-disabled"
-    filename = "mouse-events.txt" if wheel.name == MOUSE_NAME else "wheel-events.txt"
-    with (directory / filename).open("w", buffering=1) as log:
+    device = "mouse" if wheel.name == MOUSE_NAME else "wheel"
+    with (directory / f"{device}-events.txt").open("w", buffering=1) as log, \
+            (directory / f"{device}-order.txt").open("w", buffering=1) as order:
         while True:
             if request.exists() and not disabled.exists():
                 xinput("disable", wheel.name)
@@ -82,8 +84,23 @@ def observe_values(codes, wheel, directory):
             readable, _, _ = select.select([wheel.fd], [], [], POLL_SECONDS)
             if readable:
                 for event in wheel.read():
+                    record_order(codes, event, order)
                     if event.type == codes.EV_REL and event.code in wanted_codes:
                         log.write(f"{wanted_codes[event.code]} {event.value}\n")
+
+
+def record_order(codes, event, order):
+    if event.type == codes.EV_REL and event.code == codes.REL_WHEEL_HI_RES:
+        kind = "scroll"
+    elif event.type == codes.EV_ABS and event.code == codes.ABS_X:
+        kind = "move"
+    elif event.type == codes.EV_KEY and event.code == codes.BTN_LEFT:
+        kind = "down" if event.value else "up"
+    else:
+        return
+    # The two readers run independently. Compare the guest kernel timestamps.
+    micros = event.sec * MICROSECONDS_PER_SECOND + event.usec
+    order.write(f"{kind} {micros}\n")
 
 
 def verify(directory):

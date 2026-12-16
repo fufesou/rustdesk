@@ -343,8 +343,10 @@ void main() {
         setting('MODE') == 'smooth' &&
         setting('CHECKS') == 'portal';
     final regressions = setting('CHECKS') == 'regressions';
-    final native =
-        smoothPortal || regressions ? NativeController(library) : null;
+    final kernel = setting('CHECKS') == 'kernel';
+    final native = smoothPortal || regressions || kernel
+        ? NativeController(library)
+        : null;
     platformFFI.setBindingForTesting(native ?? RustdeskImpl(library));
     await initGlobalFFI();
     await tester.pumpWidget(RawPointerMouseRegion(
@@ -379,11 +381,15 @@ void main() {
         }
         await checkTarget(target, backend);
         if (smoothPortal) await checkNativeInertia(target, native!);
-        if (smoothPortal || setting('CHECKS') == 'kernel') {
+        if (smoothPortal || kernel) {
           final logs =
               Directory(setting(smoothPortal ? 'PORTAL_DIR' : 'GUEST_DIR'));
           await checkWaylandSpeed(target, gFFI, logs, portal: smoothPortal);
           if (smoothPortal) await checkPortalPinch(target, logs);
+          if (kernel) {
+            await checkWheelOrder(
+                target, logs, () => native!.highResolutionMotion);
+          }
         }
         if (regressions) {
           await target.checkControls(gFFI);
