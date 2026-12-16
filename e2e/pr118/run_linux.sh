@@ -81,6 +81,7 @@ start_installed() {
 run_controller() {
     local test_file=pr118_controller_test.dart
     if [[ "$PR118_CHECKS" == scrollbar ]]; then test_file=pr118_scrollbar_test.dart; fi
+    if [[ "$PR118_CHECKS" == viewers ]]; then test_file=pr118_viewers_test.dart; fi
     cd "$GITHUB_WORKSPACE/app/flutter"
     PUB_CACHE="${PUB_CACHE:-$HOME/.pub-cache}" HOME="$PR118_HOME" \
         NO_PROXY=127.0.0.1,localhost no_proxy=127.0.0.1,localhost \
