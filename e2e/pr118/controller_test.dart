@@ -12,6 +12,7 @@ import 'package:flutter_hbb/models/model.dart';
 import 'package:flutter_hbb/models/platform_model.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'gesture_boundaries.dart';
 import 'scroll_target.dart';
 import 'wayland_speed.dart';
 
@@ -382,6 +383,7 @@ void main() {
           final logs =
               Directory(setting(smoothPortal ? 'PORTAL_DIR' : 'GUEST_DIR'));
           await checkWaylandSpeed(target, gFFI, logs, portal: smoothPortal);
+          if (smoothPortal) await checkPortalPinch(target, logs);
         }
         if (regressions) {
           await target.checkControls(gFFI);
