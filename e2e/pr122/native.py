@@ -17,6 +17,7 @@ EXPECTED = {
     "runner::changing_ips_leave_room_for_a_second_wake_on_lan_mac",
     "discovery::tests::full_cache_only_refreshes_existing_peers",
     "runner::legacy_and_pr_share_loopback_replies_and_saved_peers",
+    "runner::slow_interface_enumeration_keeps_immediate_replies",
     "runner::exact_username_wins_when_legacy_ids_repeat",
     "runner::incremental_updates_and_final_save_reach_disk",
     "runner::existing_cache_is_retained_at_and_above_capacity",
@@ -63,10 +64,11 @@ def check_sources():
 
 
 def build():
-    # Only register a test module in the disposable copy. Both receivers run unchanged.
+    # Only the disposable PR build can select the slow interface provider.
     with (APP / "src/lan.rs").open("a", encoding="utf-8") as source:
         source.write(
-            '\n#[cfg(test)]\nmod runner {\n'
+            '\n#[cfg(test)]\nuse runner::test_net as default_net;\n'
+            '#[cfg(test)]\nmod runner {\n'
             '    include!(concat!(env!("CARGO_MANIFEST_DIR"), "/../e2e/pr122/lan_tests.rs"));\n'
             '}\n'
         )

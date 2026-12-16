@@ -1,4 +1,4 @@
-use super::{discovery, handle_received_peers, spawn_wait_responses};
+use super::{discovery, handle_received_peers, spawn_wait_responses, BroadcastSockets};
 use hbb_common::{
     config::{DiscoveryPeer, LanPeers, APP_NAME},
     protobuf::Message as _,
@@ -14,6 +14,7 @@ use std::io;
 use std::{
     collections::HashMap,
     net::{Ipv4Addr, UdpSocket},
+    sync::atomic::{AtomicBool, Ordering},
     time::Duration,
 };
 
@@ -26,6 +27,28 @@ const PEER: &str = "123456";
 const OTHER: &str = "654321";
 const IP: &str = "192.0.2.1";
 const WINDOW: Duration = Duration::from_secs(3);
+
+// The runner serializes tests. Only the slow-enumeration case uses a synthetic interface.
+static SLOW_INTERFACE: AtomicBool = AtomicBool::new(false);
+
+pub(super) mod test_net {
+    use super::{Duration, Ipv4Addr, Ordering, MAC, SLOW_INTERFACE, WINDOW};
+    use ::default_net::{ip::Ipv4Net, mac::MacAddr, Interface};
+
+    pub fn get_interfaces() -> Vec<Interface> {
+        if !SLOW_INTERFACE.load(Ordering::Relaxed) {
+            return ::default_net::get_interfaces();
+        }
+        const LOOPBACK_PREFIX: u8 = 8;
+        std::thread::sleep(WINDOW + Duration::from_millis(400));
+        let mut interface = Interface::dummy();
+        interface
+            .ipv4
+            .push(Ipv4Net::new(Ipv4Addr::LOCALHOST, LOOPBACK_PREFIX));
+        interface.mac_addr = Some(MacAddr::from_hex_format(MAC));
+        vec![interface]
+    }
+}
 
 // The pinned baseline compiles against the same hbb_common revision as the PR.
 mod baseline {
@@ -59,8 +82,13 @@ fn peer(id: &str, ip: &str, mac: &str) -> DiscoveryPeer {
 
 fn loopback(id: &str, name: &str, macs: &[&str]) -> UdpSocket {
     let receiver = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    queue_replies(&receiver, (id, name), macs);
+    receiver
+}
+
+fn queue_replies(receiver: &UdpSocket, (id, name): (&str, &str), macs: &[&str]) {
     let sender = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
-    let target = receiver.local_addr().unwrap();
+    let target = (Ipv4Addr::LOCALHOST, receiver.local_addr().unwrap().port());
     for &mac in macs {
         let mut msg = RendezvousMessage::new();
         msg.set_peer_discovery(PeerDiscovery {
@@ -75,7 +103,34 @@ fn loopback(id: &str, name: &str, macs: &[&str]) -> UdpSocket {
         let bytes = msg.write_to_bytes().unwrap();
         assert_eq!(sender.send_to(&bytes, target).unwrap(), bytes.len());
     }
-    receiver
+}
+
+#[tokio::test]
+async fn slow_interface_enumeration_keeps_immediate_replies() {
+    const LOCAL_ID: &str = "987654";
+    isolate_cache("SlowEnumeration");
+    SLOW_INTERFACE.store(true, Ordering::Relaxed);
+    let broadcast = tokio::task::spawn_blocking(super::create_broadcast_sockets)
+        .await
+        .unwrap();
+    assert_eq!(broadcast.sockets.len(), 2);
+    for socket in &broadcast.sockets {
+        let wildcard = socket.local_addr().unwrap().ip().is_unspecified();
+        let id = if wildcard { OTHER } else { PEER };
+        queue_replies(socket, (id, "remote"), &[ETHERNET]);
+        queue_replies(socket, (LOCAL_ID, "local"), &[MAC]);
+    }
+    let deadline = Instant::now() + WINDOW;
+    let rx = spawn_wait_responses(broadcast, deadline);
+    handle_received_peers(rx, deadline, Vec::new())
+        .await
+        .unwrap();
+    SLOW_INTERFACE.store(false, Ordering::Relaxed);
+    let saved = LanPeers::load().peers;
+    assert_eq!(saved.len(), 2);
+    for id in [PEER, OTHER] {
+        assert!(saved.iter().any(|p| p.id == id && p.online));
+    }
 }
 
 #[tokio::test]
@@ -86,7 +141,10 @@ async fn legacy_and_pr_share_loopback_replies_and_saved_peers() {
     assert_eq!(cached.len(), 1);
     assert_eq!(cached[0].username, "Müller");
 
-    let replies = vec![loopback(PEER, "测试", &[ETHERNET, ""])];
+    let replies = BroadcastSockets {
+        sockets: vec![loopback(PEER, "测试", &[ETHERNET, ""])],
+        ..Default::default()
+    };
     let deadline = Instant::now() + discovery::SCAN_DURATION;
     let rx = spawn_wait_responses(replies, deadline);
     handle_received_peers(rx, deadline, cached).await.unwrap();
@@ -316,10 +374,13 @@ async fn shared_receive_budget_and_queue_are_finite() {
     const PER_SOCKET: usize = PER_SOURCE / 2 + 1;
     const EXIT_GRACE: Duration = Duration::from_secs(1);
     assert_eq!(discovery::SCAN_DURATION, WINDOW);
-    let sockets = vec![
-        loopback(PEER, "first", &[MAC; PER_SOCKET]),
-        loopback(OTHER, "second", &[ETHERNET; PER_SOCKET]),
-    ];
+    let sockets = BroadcastSockets {
+        sockets: vec![
+            loopback(PEER, "first", &[MAC; PER_SOCKET]),
+            loopback(OTHER, "second", &[ETHERNET; PER_SOCKET]),
+        ],
+        ..Default::default()
+    };
     let deadline = Instant::now() + WINDOW;
     let mut replies = spawn_wait_responses(sockets, deadline);
     assert_eq!(replies.max_capacity(), DEVICES);
@@ -337,7 +398,7 @@ async fn shared_receive_budget_and_queue_are_finite() {
     assert!(ids.iter().any(|id| id == OTHER));
 
     let (tx, mut rx) = mpsc::channel(1);
-    let scan = discovery::Scan::new(Instant::now() + WINDOW, tx);
+    let scan = discovery::Scan::new(Instant::now() + WINDOW, tx, HashMap::new());
     let first = "192.0.2.1:10001".parse().unwrap();
     let second = "192.0.2.2:10001".parse().unwrap();
     for _ in 0..PER_SOURCE {
@@ -362,7 +423,7 @@ async fn shared_receive_budget_and_queue_are_finite() {
 fn windows_datagram_error_allows_the_next_reply() {
     const WSAEMSGSIZE: i32 = 10040;
     let (tx, _rx) = mpsc::channel(1);
-    let scan = discovery::Scan::new(Instant::now() + WINDOW, tx);
+    let scan = discovery::Scan::new(Instant::now() + WINDOW, tx, HashMap::new());
     let error = io::Error::from_raw_os_error(WSAEMSGSIZE);
     assert!(scan.accept(Err(error)).unwrap().is_none());
     let packet = (1, "192.0.2.1:10001".parse().unwrap());
