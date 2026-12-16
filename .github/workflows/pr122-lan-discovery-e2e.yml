@@ -26,7 +26,7 @@ defaults:
 
 jobs:
   native:
-    if: github.repository == 'fufesou/rustdesk'
+    if: github.repository == 'fufesou/rustdesk' && !contains(github.event.head_commit.message, '[android-only]')
     name: LAN compatibility and regression on ${{ matrix.runner }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
@@ -137,3 +137,117 @@ jobs:
           path: ${{ runner.temp }}/lan-results.md
           retention-days: 7
           if-no-files-found: error
+
+  android:
+    name: Android 14 LAN discovery on x86_64
+    if: github.repository == 'fufesou/rustdesk'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          persist-credentials: false
+          sparse-checkout: e2e/pr122
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          ref: ${{ env.PR_SOURCE }}
+          path: app
+          persist-credentials: false
+          submodules: recursive
+      - name: Verify the source and fetch the matching Flutter CI artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [[ $(git -C app rev-parse HEAD) == "$PR_SOURCE" ]]
+          [[ $(git -C app/libs/hbb_common rev-parse HEAD) == "$COMMON_SOURCE" ]]
+          for file in src/lan.rs src/lan/discovery.rs; do
+            [[ $(git rev-parse "HEAD:$file") == $(git -C app rev-parse "HEAD:$file") ]]
+          done
+          source_run=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/flutter-ci.yml/runs?head_sha=$PR_SOURCE" |
+            jq -er '[.workflow_runs[] | select(.head_sha == env.PR_SOURCE and .head_repository.full_name == env.GITHUB_REPOSITORY)][0].id')
+          [[ "$source_run" =~ ^[0-9]+$ ]]
+          gh run download "$source_run" -R "$GITHUB_REPOSITORY" -n librustdesk.so.x86_64-linux-android -D "$RUNNER_TEMP/native"
+          gh run download "$source_run" -R "$GITHUB_REPOSITORY" -n bridge-artifact -D app
+          {
+            echo "## Android 14 LAN discovery on $ImageOS $ImageVersion"
+            echo "Runner $GITHUB_SHA · Source $PR_SOURCE · [Flutter CI](https://github.com/$GITHUB_REPOSITORY/actions/runs/$source_run)"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
+        with:
+          flutter-version: '3.24.5'
+          channel: stable
+      - uses: nttld/setup-ndk@ed92fe6cadad69be94a966a7ee3271275e62f779 # v1
+        id: ndk
+        with:
+          ndk-version: r28c
+          add-to-path: false
+      - name: Package the pinned Android app
+        env:
+          NDK: ${{ steps.ndk.outputs.ndk-path }}
+          CARGO_NET_GIT_FETCH_WITH_CLI: 'true'
+          GRADLE_USER_HOME: ${{ runner.temp }}/pr122-gradle
+          # Set to https://repo.maven.apache.org/maven2/ to restore Gradle's default endpoint.
+          LAN_MAVEN_CENTRAL_URL: https://maven-central.storage-download.googleapis.com/maven2/
+        run: |
+          export JAVA_HOME="$JAVA_HOME_17_X64"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          mkdir -p "$GRADLE_USER_HOME/init.d"
+          cat > "$GRADLE_USER_HOME/init.d/pr122-central.gradle" <<'GRADLE'
+          def central = URI.create(System.getenv('LAN_MAVEN_CENTRAL_URL'))
+          def configureCentral = { repositories ->
+              repositories.withType(MavenArtifactRepository).configureEach { repository ->
+                  if (repository.url?.host == 'repo.maven.apache.org') {
+                      repository.url = central
+                  }
+              }
+          }
+          gradle.settingsEvaluated { settings ->
+              configureCentral(settings.dependencyResolutionManagement.repositories)
+              configureCentral(settings.pluginManagement.repositories)
+          }
+          gradle.beforeProject { project ->
+              configureCentral(project.repositories)
+              configureCentral(project.buildscript.repositories)
+          }
+          GRADLE
+          echo "Maven Central endpoint: $LAN_MAVEN_CENTRAL_URL"
+          cargo metadata --manifest-path app/Cargo.toml --locked --format-version 1 > "$RUNNER_TEMP/cargo-metadata.json"
+          sdk=$(dirname "$(dirname "$(command -v flutter)")")
+          git -C "$sdk" apply "$PWD/app/.github/patches/flutter_3.24.4_dropdown_menu_enableFilter.diff"
+          cd app/flutter
+          flutter pub get --enforce-lockfile
+          sed -i 's/signingConfigs.release/signingConfigs.debug/' android/app/build.gradle
+          sed -i 's/-Xmx1024M/-Xmx2g/' android/gradle.properties
+          jni=android/app/src/main/jniLibs/x86_64
+          mkdir -p "$jni"
+          cp "$RUNNER_TEMP/native/liblibrustdesk.so" "$jni/librustdesk.so"
+          cp "$NDK/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/x86_64-linux-android/libc++_shared.so" "$jni/"
+          flutter build apk --release --target-platform android-x64 --split-per-abi
+          cp build/app/outputs/flutter-apk/app-x86_64-release.apk "$RUNNER_TEMP/rustdesk.apk"
+          sha256sum "$RUNNER_TEMP/rustdesk.apk"
+      - name: Build the on-device test peer
+        env:
+          NDK: ${{ steps.ndk.outputs.ndk-path }}
+        run: |
+          rustup target add x86_64-linux-android
+          rustc --edition 2021 --target x86_64-linux-android \
+            -C linker="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/x86_64-linux-android34-clang" \
+            e2e/pr122/android_peer.rs -o "$RUNNER_TEMP/lan-peer"
+      - name: Enable emulator acceleration
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-rustdesk-kvm.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --settle --name-match=kvm
+          sudo chmod a+rw /dev/kvm
+          stat -c '%A %n' /dev/kvm
+          [[ -c /dev/kvm && -r /dev/kvm && -w /dev/kvm ]]
+      - uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          ram-size: 3072M
+          disk-size: 4096M
+          emulator-options: -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -camera-back none
+          script: python3 -u e2e/pr122/android.py
