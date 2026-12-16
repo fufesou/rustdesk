@@ -95,7 +95,7 @@ jobs:
         run: |
           . ./e2e/msi-custom-actions/packages.ps1
           Write-Observation "Official release control on $env:ImageOS $env:ImageVersion ($env:ARCH)"
-          Get-OfficialPackage '1.5.4'
+          Get-OfficialPackage (Get-UpgradeVersion)
           Get-OfficialPackage '1.5.5'
       - name: Check pre-fix upgrade behavior
         run: |
@@ -113,9 +113,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        host:
-          - { image: windows-11-arm, arch: aarch64 }
-        scenario: [packages, lifecycle, upgrade, outgoing]
+        host: *hosts
+        scenario: [packages, lifecycle, upgrade, same-version, outgoing]
     env:
       ARCH: ${{ matrix.host.arch }}
       SCENARIO: ${{ matrix.scenario }}

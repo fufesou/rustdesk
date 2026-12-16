@@ -19,6 +19,11 @@ function Get-VerifiedDownload($Endpoint, $Digest, $Destination) {
     Write-Observation "Verified $Endpoint SHA-256 $hash"
 }
 
+function Get-UpgradeVersion {
+    if ($env:SCENARIO -in 'reference','upgrade') { return '1.5.4' }
+    if ($env:SCENARIO -eq 'same-version') { return '1.5.5' }
+}
+
 function Get-OfficialPackage($Version) {
     $releases = @{
         '1.5.5' = @{
@@ -121,6 +126,12 @@ function Test-UnsignedBaseline($Kind) {
 
 function Get-PackagePins {
     $pins = @{
+        x86_64 = @{
+            TemplateId = '17022289663'
+            TemplateDigest = 'sha256:fe2f22ec2915020b17fcfb9d2a5a1375b5291f0929202182b1be51ca37159844'
+            StockId = '891461600'
+            StockDigest = 'sha256:46740e381403f02d73c1c1dc0b85dfb2e4a982cdd2fcccb5e3edb5bbd199637c'
+        }
         aarch64 = @{
             TemplateId = '17023762003'
             TemplateDigest = 'sha256:c674449b33deef2dd23db587f495f39667317a7a1eb85d288b171762a8d226a5'
@@ -170,7 +181,8 @@ function Get-FixedPackages($Pins) {
     Expand-Archive -LiteralPath $zip -DestinationPath "$env:RUNNER_TEMP/template"
     $msi = Join-Path $env:RUNNER_TEMP 'stock.msi'
     Get-VerifiedDownload "$repo/releases/assets/$($Pins.StockId)" $Pins.StockDigest $msi
-    if ($env:SCENARIO -eq 'upgrade') { Get-OfficialPackage '1.5.4' }
+    $previous = Get-UpgradeVersion
+    if ($previous) { Get-OfficialPackage $previous }
 }
 
 function Test-TemplateArchive($Template) {

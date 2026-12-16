@@ -63,7 +63,7 @@ function Assert-ProductState($Product, $Installed) {
     if ($entries.Count -ne [int]$Installed) { throw "Unexpected registration count $($entries.Count)" }
     if ($Installed -and $entries[0].PSChildName -ne $Product.Code) { throw 'Wrong installed product code' }
     if ((Test-Path -LiteralPath $Product.Exe -PathType Leaf) -ne $Installed) { throw 'Unexpected installed EXE state' }
-    $requiresService = $Installed -and $env:SCENARIO -notin 'outgoing','custom-outgoing'
+    $requiresService = $Installed -and $env:SCENARIO -ne 'outgoing'
     Assert-ServiceState $Product $requiresService
     Write-Observation "PASS product registration and file state installed=$Installed"
 }
@@ -139,9 +139,13 @@ function Test-InstallScenario($Package, $Library) {
     if (!$enforced) { Write-Observation 'NOT COVERED Windows 11 Smart App Control enforcement' }
     Assert-ProductState $product $false
     Set-LoopbackServer $product.Name
-    if ($env:SCENARIO -in 'upgrade','reference') {
-        $old = Get-ProductInfo (Join-Path $env:RUNNER_TEMP 'official-1.5.4.msi')
+    $previous = Get-UpgradeVersion
+    if ($previous) {
+        $old = Get-ProductInfo (Join-Path $env:RUNNER_TEMP "official-$previous.msi")
         if ($old.Name -ne $product.Name -or $old.Code -eq $product.Code) { throw 'Invalid upgrade pair' }
+        if ($env:SCENARIO -eq 'same-version' -and ([version]$product.Version).ToString(3) -ne $previous) {
+            throw 'Expected the same major, minor and build version'
+        }
         Invoke-Installer $old install
         Assert-ProductState $old $true
     }
