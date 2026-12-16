@@ -30,7 +30,7 @@ function Get-OfficialPackage($Version) {
         }
     }
     $asset, $hash = $releases[$Version][$env:ARCH]
-    $path = "$env:RUNNER_TEMP/official-$Version.msi"
+    $path = Join-Path $env:RUNNER_TEMP "official-$Version.msi"
     Get-VerifiedDownload "repos/rustdesk/rustdesk/releases/assets/$asset" "sha256:$hash" $path
     Assert-FileSignature $path Valid
 }
@@ -77,8 +77,8 @@ function Read-ActionLibrary($Package, $Label, $Expected) {
 }
 
 function New-ControlPayload($Kind) {
-    $source = "$env:RUNNER_TEMP/official-1.5.5.msi"
-    $extract = "$env:RUNNER_TEMP/administrative-image"
+    $source = (Resolve-Path -LiteralPath "$env:RUNNER_TEMP/official-1.5.5.msi").Path
+    $extract = Join-Path $env:RUNNER_TEMP 'administrative-image'
     $argsMsi = "/a ""$source"" /qn /norestart TARGETDIR=""$extract"""
     $process = Start-Process msiexec.exe -ArgumentList $argsMsi -Wait -PassThru -WindowStyle Hidden
     if ($process.ExitCode -ne 0) { throw "Administrative extraction failed ($($process.ExitCode))" }
