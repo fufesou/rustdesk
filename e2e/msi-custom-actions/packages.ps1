@@ -118,6 +118,19 @@ function Test-UnsignedBaseline($Kind) {
     }
 }
 
+function Get-PackagePins {
+    $pins = @{
+        aarch64 = @{
+            TemplateId = '17023762003'
+            TemplateDigest = 'sha256:c674449b33deef2dd23db587f495f39667317a7a1eb85d288b171762a8d226a5'
+            StockId = '891382068'
+            StockDigest = 'sha256:a7c5c7dda2a38c03233d17444391bde789e971fabe55d4b1da4f8248e39600fc'
+        }
+    }
+    if (!$pins.ContainsKey($env:ARCH)) { throw "No signed packages pinned for $env:ARCH" }
+    return $pins[$env:ARCH]
+}
+
 function Assert-SourceBuild {
     $repo = "repos/$env:GITHUB_REPOSITORY"
     $run = gh api "$repo/actions/runs/$env:BUILD_RUN" | ConvertFrom-Json
@@ -134,6 +147,13 @@ function Assert-SourceBuild {
         if ($step -notin $completed) { throw "Required producer step did not pass: $step" }
     }
     Write-Observation "Fix $env:FIX, test build $env:BUILD, run $env:BUILD_RUN, job $($job[0].id)"
+    if ($env:SCENARIO -ne 'packages') { return }
+    $publisher = $jobs.jobs | Where-Object name -like '*/ publish_unsigned'
+    if ($publisher.conclusion -eq 'success') {
+        Add-Content -LiteralPath $env:GITHUB_OUTPUT -Value 'archive=available'
+    } else {
+        Write-Observation "BLOCKED deployment archive comparison. Run $env:BUILD_RUN has no successful publish_unsigned job."
+    }
 }
 
 function Get-FixedPackages($Pins) {
@@ -152,11 +172,15 @@ function Get-FixedPackages($Pins) {
     if ($env:SCENARIO -eq 'upgrade') { Get-OfficialPackage '1.5.4' }
 }
 
-function Test-TemplateArchive($Pins, $Template) {
+function Test-TemplateArchive($Template) {
+    $repo = "repos/$env:GITHUB_REPOSITORY"
+    $release = gh api "$repo/releases/tags/test-sign-msi-custom-actions" | ConvertFrom-Json
+    $asset = $release.assets | Where-Object name -eq 'rustdesk-1.5.5-unsigned.tar.gz'
+    if (!$asset) { throw 'Producer completed but the deployment archive is missing' }
     $archive = Join-Path $env:RUNNER_TEMP 'release.tar.gz'
-    Get-VerifiedDownload "repos/$env:GITHUB_REPOSITORY/releases/assets/$($Pins.ArchiveId)" $Pins.ArchiveDigest $archive
+    Get-VerifiedDownload "$repo/releases/assets/$($asset.id)" $asset.digest $archive
     $member = "msi-template/rustdesk-template-$env:ARCH.msi"
-    tar.exe -xzf $archive -C $env:RUNNER_TEMP $member
+    & "$env:WINDIR\System32\tar.exe" -xzf $archive -C $env:RUNNER_TEMP $member
     $copy = Join-Path $env:RUNNER_TEMP $member
     $hash = (Get-FileHash -LiteralPath $copy).Hash
     if ($hash -ne (Get-FileHash -LiteralPath $Template).Hash) { throw 'Deployment template differs from build artifact' }

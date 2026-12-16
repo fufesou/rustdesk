@@ -104,3 +104,52 @@ jobs:
           $null = Read-ActionLibrary $package reference NotSigned
           Test-InstallScenario $package (Join-Path $env:RUNNER_TEMP 'reference-CustomActions.dll')
       - *evidence
+
+  fixed:
+    name: Signed ${{ matrix.host.arch }} ${{ matrix.scenario }}
+    if: github.repository == 'fufesou/rustdesk'
+    runs-on: ${{ matrix.host.image }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        host:
+          - { image: windows-11-arm, arch: aarch64 }
+        scenario: [packages, lifecycle, upgrade, outgoing]
+    env:
+      ARCH: ${{ matrix.host.arch }}
+      SCENARIO: ${{ matrix.scenario }}
+    steps:
+      - *scripts
+      - name: Verify producer run and download pinned packages
+        id: producer
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          . ./e2e/msi-custom-actions/packages.ps1
+          Write-Observation "Runner $env:ImageOS $env:ImageVersion ($env:ARCH)"
+          Get-FixedPackages (Get-PackagePins)
+      - name: Check embedded DLL and package signatures
+        run: |
+          . ./e2e/msi-custom-actions/packages.ps1
+          Test-FixedPackages
+      - name: Compare packaged EXEs and DLLs
+        if: matrix.scenario == 'packages'
+        run: |
+          . ./e2e/msi-custom-actions/packages.ps1
+          Write-Observation 'NOT COVERED signed custom clients without approved non-customer fixtures'
+          Test-TemplatePayload
+      - name: Compare deployment archive with the build artifact
+        if: matrix.scenario == 'packages' && steps.producer.outputs.archive == 'available'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          . ./e2e/msi-custom-actions/packages.ps1
+          $template = Join-Path $env:RUNNER_TEMP "template/rustdesk-template-$env:ARCH.msi"
+          Test-TemplateArchive $template
+      - name: Exercise the signed Windows installer
+        if: matrix.scenario != 'packages'
+        run: |
+          . ./e2e/msi-custom-actions/install.ps1
+          Test-InstallScenario (Join-Path $env:RUNNER_TEMP 'stock.msi') (Join-Path $env:RUNNER_TEMP 'fixed-CustomActions.dll')
+      - *evidence
