@@ -172,7 +172,13 @@ jobs:
             echo "## Android 14 LAN discovery on $ImageOS $ImageVersion"
             echo "Runner $GITHUB_SHA · Source $PR_SOURCE · [Flutter CI](https://github.com/$GITHUB_REPOSITORY/actions/runs/$source_run)"
           } | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: apk
+        with:
+          path: ${{ runner.temp }}/rustdesk.apk
+          key: pr122-android-x64-v1-${{ env.PR_SOURCE }}
       - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
+        if: steps.apk.outputs.cache-hit != 'true'
         with:
           flutter-version: '3.24.5'
           channel: stable
@@ -182,6 +188,7 @@ jobs:
           ndk-version: r28c
           add-to-path: false
       - name: Package the pinned Android app
+        if: steps.apk.outputs.cache-hit != 'true'
         env:
           NDK: ${{ steps.ndk.outputs.ndk-path }}
           CARGO_NET_GIT_FETCH_WITH_CLI: 'true'
@@ -226,11 +233,16 @@ jobs:
           cp "$NDK/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/x86_64-linux-android/libc++_shared.so" "$jni/"
           flutter build apk --release --target-platform android-x64 --split-per-abi
           cp build/app/outputs/flutter-apk/app-x86_64-release.apk "$RUNNER_TEMP/rustdesk.apk"
-          sha256sum "$RUNNER_TEMP/rustdesk.apk"
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: steps.apk.outputs.cache-hit != 'true'
+        with:
+          path: ${{ runner.temp }}/rustdesk.apk
+          key: ${{ steps.apk.outputs.cache-primary-key }}
       - name: Build the on-device test peer
         env:
           NDK: ${{ steps.ndk.outputs.ndk-path }}
         run: |
+          sha256sum "$RUNNER_TEMP/rustdesk.apk"
           rustup target add x86_64-linux-android
           rustc --edition 2021 --target x86_64-linux-android \
             -C linker="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/x86_64-linux-android34-clang" \

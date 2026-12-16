@@ -65,15 +65,21 @@ def install():
     shell("wm", "density", str(SCREEN_DENSITY))
     shell("input", "keyevent", "KEYCODE_WAKEUP")
     shell("wm", "dismiss-keyguard")
+    # A cold-boot launcher ANR can cover the activity on the Google APIs image.
+    shell("am", "force-stop", "com.google.android.apps.nexuslauncher")
+    shell("settings", "put", "secure", "immersive_mode_confirmations", "confirmed")
 
 
 def launch():
-    shell("am", "start", "-W", "-a", "android.intent.action.MAIN", "-n", f"{APP}/.MainActivity")
+    result = shell("am", "start", "-W", "-a", "android.intent.action.MAIN", "-n", f"{APP}/.MainActivity")
+    if "Status: ok" not in result:
+        raise AssertionError("MainActivity did not start successfully")
 
 
 def screen():
     status = shell(f": > {DUMP} && uiautomator dump {DUMP}")
     if not status.endswith(f"dumped to: {DUMP}"):
+        print("UI hierarchy unavailable while waiting for the app", flush=True)
         return []
     tree = ET.fromstring(adb("exec-out", "cat", DUMP))
     return [n for n in tree.iter("node") if n.get("package") == APP]
@@ -140,6 +146,23 @@ def check_cache(hostname, online):
         raise AssertionError("Unexpected saved online state or wake address")
 
 
+def diagnostics():
+    # Restrict public diagnostics to window ownership, fixed labels and error types.
+    focus = shell("dumpsys", "window", "windows")
+    for line in focus.splitlines():
+        if "mCurrentFocus=" in line:
+            print("Focused package:", re.findall(r"[a-z]+(?:\.[a-z_]+){2,}", line))
+    files = shell("su", "0", "ls", CONFIG).splitlines()
+    print("LAN cache created:", "RustDesk_lan_peers.toml" in files)
+    print("App process running:", APP in shell("ps", "-A", "-o", "NAME").split())
+    logs = shell("logcat", "-d", "-t", "2500", "-v", "brief", "AndroidRuntime:E", "flutter:E", "libc:F", "*:S")
+    causes = re.findall(r"[\w.]+(?:Exception|Error)\b|SIG[A-Z]+|lib[\w.]+\.so\b", logs)
+    print("Error types and library names:", sorted(set(causes))[:24])
+    if shell(f"test -s {DUMP} && echo yes || echo no") == "yes":
+        root = ET.fromstring(adb("exec-out", "cat", DUMP))
+        print("UI packages:", sorted({node.get("package", "") for node in root.iter("node")}))
+
+
 def main():
     install()
     launch()
@@ -166,6 +189,5 @@ if __name__ == "__main__":
     try:
         main()
     except Exception:
-        files = shell("su", "0", "ls", CONFIG).splitlines()
-        print("LAN cache created:", "RustDesk_lan_peers.toml" in files, flush=True)
+        diagnostics()
         raise
