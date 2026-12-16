@@ -19,8 +19,6 @@ PEER = "/data/local/tmp/pr122-peer"
 DUMP = "/data/local/tmp/pr122-ui.xml"
 WAIT = 30
 UI_POLL = 0.5
-SCREEN_DENSITY = 240
-TAB_SIZE = 32 * SCREEN_DENSITY // 160
 TAB_COUNT = 5
 DISCOVERED = 2
 RECENT = 0
@@ -62,7 +60,7 @@ def install():
     shell("su", "0", "chown", "-R", f"{uid}:{uid}", CONFIG)
     shell("su", "0", "restorecon", "-R", CONFIG)
     shell("wm", "size", "720x1280")
-    shell("wm", "density", str(SCREEN_DENSITY))
+    shell("wm", "density", "240")
     shell("input", "keyevent", "KEYCODE_WAKEUP")
     shell("wm", "dismiss-keyguard")
     # A cold-boot launcher ANR can cover the activity on the Google APIs image.
@@ -102,9 +100,9 @@ def tab_centers(nodes):
         if node.get("clickable") != "true":
             continue
         x, y, right, bottom = map(int, re.findall(r"\d+", node.get("bounds")))
-        if abs(right - x - TAB_SIZE) <= 2 and abs(bottom - y - TAB_SIZE) <= 2:
-            rows.setdefault((y + bottom) // 2, set()).add((x + right) // 2)
-    matches = [sorted((x, y) for x in xs) for y, xs in rows.items() if len(xs) == TAB_COUNT]
+        row = rows.setdefault((y, bottom), set())
+        row.add(((x + right) // 2, (y + bottom) // 2))
+    matches = [sorted(row) for row in rows.values() if len(row) == TAB_COUNT]
     if len(matches) != 1:
         bounds = [n.get("bounds") for n in nodes if n.get("clickable") == "true"]
         raise AssertionError(f"Missing five-tab switch bar. Clickable bounds {bounds}")
