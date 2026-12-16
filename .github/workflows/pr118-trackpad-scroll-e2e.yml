@@ -241,10 +241,10 @@ jobs:
           bash .github/patches/apply_flutter_3.44_source_patches.sh
       - name: Test desktop trackpad and wheel handlers
         run: |
-          cp e2e/pr118/desktop_test.dart app/flutter/test/pr118_desktop_test.dart
+          python3 e2e/pr118/prepare_desktop.py app/flutter app/flutter/test
           cd app/flutter
           flutter pub get --enforce-lockfile
-          flutter test --no-pub --reporter expanded test/pr118_desktop_test.dart \
+          flutter test --no-pub --reporter expanded test/pr118_desktop_test.dart test/pr118_image_exit_test.dart \
             | tee "$PR118_EVIDENCE/handlers.log"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         if: always()
