@@ -105,6 +105,46 @@ jobs:
           Test-InstallScenario $package (Join-Path $env:RUNNER_TEMP 'reference-CustomActions.dll')
       - *evidence
 
+  historical:
+    name: Published x64 service DLLs before the fix
+    if: github.repository == 'fufesou/rustdesk'
+    runs-on: windows-2022
+    timeout-minutes: 10
+    env:
+      ARCH: x86_64
+      SCENARIO: historical
+    steps:
+      - *scripts
+      - name: Verify the official 1.5.3 installer and archived template
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          . ./e2e/msi-custom-actions/packages.ps1
+          Write-Observation "Runner $env:ImageOS $env:ImageVersion ($env:ARCH)"
+          $release = 'repos/rustdesk/rustdesk/releases/assets'
+          $stock = Join-Path $env:RUNNER_TEMP 'official-1.5.3.msi'
+          Get-VerifiedDownload "$release/727209108" 'sha256:27f6bfb48a93d524860dd7f4a79e349be14b6dc71295746cf132a060ba4869c8' $stock
+          Assert-FileSignature $stock Valid
+          $null = Read-ActionLibrary $stock official-1.5.3 NotSigned
+          $archive = Join-Path $env:RUNNER_TEMP 'official-1.5.3.tar.gz'
+          Get-VerifiedDownload "$release/727210964" 'sha256:0b76d56602a49fe96219de33245c8cd90a2f1b5297efb1040c4aa96d31f5189b' $archive
+          $member = 'msi-template/rustdesk-template-x86_64.msi'
+          & "$env:WINDIR\System32\tar.exe" -xzf $archive -C $env:RUNNER_TEMP $member
+          $template = Join-Path $env:RUNNER_TEMP $member
+          Assert-FileSignature $template NotSigned
+          $null = Read-ActionLibrary $template template-1.5.3 NotSigned
+      - name: Verify the pinned pre-fix nightly
+        if: ${{ !cancelled() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          . ./e2e/msi-custom-actions/packages.ps1
+          $msi = Join-Path $env:RUNNER_TEMP 'nightly.msi'
+          Get-VerifiedDownload 'repos/fufesou/rustdesk/releases/assets/890216096' 'sha256:b5dd52dfe20247d14807eb63dba2b031401e6605133a8b07418eb534d58e9b3f' $msi
+          Assert-FileSignature $msi Valid
+          $null = Read-ActionLibrary $msi nightly NotSigned
+      - *evidence
+
   fixed:
     name: Signed ${{ matrix.host.arch }} ${{ matrix.scenario }}
     if: github.repository == 'fufesou/rustdesk'
