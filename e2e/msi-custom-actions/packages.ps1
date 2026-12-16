@@ -1,0 +1,116 @@
+$ErrorActionPreference = 'Stop'
+$PSNativeCommandUseErrorActionPreference = $true
+$evidence = Join-Path $env:RUNNER_TEMP 'msi-evidence'
+$null = New-Item -ItemType Directory -Path $evidence -Force
+
+function Write-Observation([string]$Message) {
+    Write-Host $Message
+    Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Value "- $Message"
+    Add-Content -LiteralPath "$evidence/results.md" -Value "- $Message"
+}
+
+function Get-VerifiedDownload($Endpoint, $Digest, $Destination) {
+    if ($Digest -notmatch '^sha256:[a-f0-9]{64}$') { throw 'No SHA-256 pin for download' }
+    # PowerShell 7.4 and newer preserve native stdout bytes when redirecting to a file.
+    gh api $Endpoint -H 'Accept: application/octet-stream' > $Destination
+    $hash = (Get-FileHash -LiteralPath $Destination -Algorithm SHA256).Hash
+    if ("sha256:$hash" -ne $Digest) { throw "Unexpected digest for $Endpoint" }
+    Write-Observation "Verified $Endpoint SHA-256 $hash"
+}
+
+function Get-OfficialPackage($Version) {
+    $releases = @{
+        '1.5.5' = @{
+            x86_64 = @(850526540, 'ce62a2b8a9071c295eb7a8661854005caeca502a27d99fee377ebc5e775efa8b')
+            aarch64 = @(850526538, '4c1484e1903835b13b853a111e0ac7d7a60965d2f5a658c5115d8270f18017c8')
+        }
+        '1.5.4' = @{
+            x86_64 = @(835463147, 'ed73b724f3e35adadf5c8ec424a03fee88729b37b7553379719a50f2b99c65fd')
+            aarch64 = @(835463163, '284a34cd94820fe75474612745d25032bcc1ce056edc0ef4d8e626a17052d77c')
+        }
+    }
+    $asset, $hash = $releases[$Version][$env:ARCH]
+    $path = "$env:RUNNER_TEMP/official-$Version.msi"
+    Get-VerifiedDownload "repos/rustdesk/rustdesk/releases/assets/$asset" "sha256:$hash" $path
+    Assert-FileSignature $path Valid
+}
+
+function Assert-FileSignature($Path, $Expected) {
+    $signature = Get-AuthenticodeSignature -LiteralPath $Path -ErrorAction Stop
+    $name = Split-Path -Leaf $Path
+    if ($signature.Status -ne $Expected) {
+        throw "$name signature $($signature.Status), expected $Expected"
+    }
+    if ($Expected -eq 'Valid' -and $signature.SignatureType -ne 'Authenticode') {
+        throw "$name has no embedded Authenticode signature"
+    }
+    Write-Observation "$name signature $Expected $($signature.SignerCertificate.Thumbprint)"
+}
+
+function Get-MsiRow($Database, $Query) {
+    $view = $Database.OpenView($Query)
+    $view.Execute()
+    $row = $view.Fetch()
+    if (!$row) { throw "MSI row missing for $Query" }
+    return $row
+}
+
+function Read-ActionLibrary($Package, $Label, $Expected) {
+    $installer = New-Object -ComObject WindowsInstaller.Installer
+    $db = $installer.OpenDatabase((Resolve-Path -LiteralPath $Package).Path, 0)
+    $action = Get-MsiRow $db 'SELECT `Source`, `Target` FROM `CustomAction` WHERE `Action` = ''CreateStartService'''
+    if ($action.StringData(1) -cne 'Custom_Actions_Dll' -or $action.StringData(2) -cne 'CreateStartService') {
+        throw "$Label has an unexpected service custom action"
+    }
+    $row = Get-MsiRow $db "SELECT Data FROM Binary WHERE Name = 'Custom_Actions_Dll'"
+    $bytes = [Text.Encoding]::Latin1.GetBytes($row.ReadStream(1, $row.DataSize(1), 1))
+    $machines = @{ x86_64 = 0x8664; aarch64 = 0xaa64 }
+    $peOffset = [BitConverter]::ToInt32($bytes, 0x3c)
+    $machine = [BitConverter]::ToUInt16($bytes, $peOffset + 4)
+    if ($machine -ne $machines[$env:ARCH]) { throw "$Label has the wrong DLL architecture" }
+    $path = "$env:RUNNER_TEMP/$Label-CustomActions.dll"
+    [IO.File]::WriteAllBytes($path, $bytes)
+    Assert-FileSignature $path $Expected
+    $hash = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash
+    Write-Observation "$Label $env:ARCH service DLL SHA-256 $hash"
+    return $hash
+}
+
+function New-ControlPayload($Kind) {
+    $source = "$env:RUNNER_TEMP/official-1.5.5.msi"
+    $extract = "$env:RUNNER_TEMP/administrative-image"
+    $argsMsi = "/a ""$source"" /qn /norestart TARGETDIR=""$extract"""
+    $process = Start-Process msiexec.exe -ArgumentList $argsMsi -Wait -PassThru -WindowStyle Hidden
+    if ($process.ExitCode -ne 0) { throw "Administrative extraction failed ($($process.ExitCode))" }
+    $apps = @(Get-ChildItem -LiteralPath $extract -Recurse -File -Filter 'rustdesk.exe')
+    if ($apps.Count -ne 1) { throw 'Expected exactly one RustDesk executable' }
+    $payload = $apps[0].DirectoryName
+    Assert-FileSignature $apps[0].FullName Valid
+    if ($Kind -eq 'template') {
+        Rename-Item -LiteralPath $apps[0].FullName -NewName 'RDAPPNAM.exe'
+        Set-Content -Path "$payload/custom.txt" -Value 'placeholder' -NoNewline
+        foreach ($asset in 'icon.ico','icon.png','logo.png','logo_light.png','logo_dark.png') {
+            Set-Content -Path "$payload/data/flutter_assets/assets/$asset" -Value 'placeholder' -NoNewline
+        }
+    }
+    return $payload
+}
+
+function Test-UnsignedBaseline($Kind) {
+    $payload = New-ControlPayload $Kind
+    $platform = @{ x86_64 = 'x64'; aarch64 = 'ARM64' }[$env:ARCH]
+    $options = @('--arp', '-d', $payload)
+    if ($Kind -eq 'template') { $options += '--template','--revision-version','0','--app-name','RDAPPNAM' }
+    Push-Location baseline/res/msi
+    try {
+        python preprocess.py @options
+        nuget restore msi.sln
+        msbuild msi.sln -p:Configuration=Release -p:Platform=$platform /p:TargetVersion=Windows10
+        $packages = @(Get-ChildItem 'Package/bin/*/Release/en-us/Package.msi')
+        if ($packages.Count -ne 1) { throw 'Expected exactly one baseline MSI' }
+        $null = Read-ActionLibrary $packages[0].FullName "baseline-$Kind" NotSigned
+        Write-Observation "PASS reproduced unsigned $Kind service DLL at $env:BASELINE"
+    } finally {
+        Pop-Location
+    }
+}

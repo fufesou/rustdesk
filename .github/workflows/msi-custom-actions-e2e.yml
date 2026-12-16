@@ -1,0 +1,76 @@
+name: MSI custom action signing E2E
+
+on:
+  push:
+    branches: [e2e/msi-custom-actions]
+
+permissions:
+  actions: read
+  contents: read
+
+concurrency:
+  group: msi-custom-actions-e2e
+  cancel-in-progress: true
+
+env:
+  BASELINE: ef2179ea044f90a36126b4b73949512cb20ff801
+  FIX: f9257882b232272d8d9ce9a22b51d1f4b3d39a24
+  BUILD: 674afdb9f50b0b2ff1730aa2ca95691fadf4e7a4
+  BUILD_RUN: '49833314590'
+
+defaults:
+  run:
+    shell: pwsh
+
+jobs:
+  baseline:
+    name: Pre-fix ${{ matrix.host.arch }} ${{ matrix.kind }}
+    if: github.repository == 'fufesou/rustdesk'
+    runs-on: ${{ matrix.host.image }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        host: &hosts
+          - { image: windows-2022, arch: x86_64 }
+          - { image: windows-11-arm, arch: aarch64 }
+        kind: [stock, template]
+    env:
+      ARCH: ${{ matrix.host.arch }}
+      SCENARIO: baseline-${{ matrix.kind }}
+    steps:
+      - &scripts
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          persist-credentials: false
+          sparse-checkout: e2e/msi-custom-actions
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          ref: ${{ env.BASELINE }}
+          path: baseline
+          persist-credentials: false
+          sparse-checkout: res/msi
+      - uses: microsoft/setup-msbuild@6fb02220983dee41ce7ae257b6f4d8f9bf5ed4ce # v2
+        with:
+          msbuild-architecture: ${{ matrix.host.arch == 'aarch64' && 'arm64' || 'x86' }}
+      - name: Get the verified 1.5.5 application payload
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          . ./e2e/msi-custom-actions/packages.ps1
+          Write-Observation "Runner $env:ImageOS $env:ImageVersion ($env:ARCH)"
+          Get-OfficialPackage '1.5.5'
+      - name: Reproduce the pre-fix signature gap
+        run: |
+          . ./e2e/msi-custom-actions/packages.ps1
+          Test-UnsignedBaseline '${{ matrix.kind }}'
+      - &evidence
+        name: Keep sanitized results
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: msi-${{ env.ARCH }}-${{ env.SCENARIO }}
+          path: ${{ runner.temp }}/msi-evidence
+          if-no-files-found: warn
+          retention-days: 7
+          overwrite: true
