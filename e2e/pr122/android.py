@@ -54,16 +54,11 @@ def install():
     shell("chmod", "755", PEER)
     uid = int(shell("su", "0", "stat", "-c", "%u", APP_DATA))
     shell("su", "0", "mkdir", "-p", CONFIG)
-    options = {
-        "RustDesk2.toml": "[options]\ncustom-rendezvous-server = '127.0.0.1'\nenable-lan-discovery = 'N'\n",
-        "RustDesk_local.toml": f"[ui_flutter]\npeer-tab-index = '{DISCOVERED}'\n",
-    }
-    for filename, content in options.items():
-        fixture = TEMP / filename
-        fixture.write_text(content)
-        staged = f"/data/local/tmp/pr122-{filename}"
-        adb("push", str(fixture), staged)
-        shell("su", "0", "cp", staged, f"{CONFIG}/{filename}")
+    fixture = TEMP / "RustDesk2.toml"
+    fixture.write_text("[options]\ncustom-rendezvous-server = '127.0.0.1'\nenable-lan-discovery = 'N'\n")
+    staged = "/data/local/tmp/pr122-options.toml"
+    adb("push", str(fixture), staged)
+    shell("su", "0", "cp", staged, f"{CONFIG}/{fixture.name}")
     shell("su", "0", "chown", "-R", f"{uid}:{uid}", CONFIG)
     shell("su", "0", "restorecon", "-R", CONFIG)
     shell("wm", "size", "720x1280")
@@ -84,14 +79,14 @@ def screen():
     return [n for n in tree.iter("node") if n.get("package") == APP]
 
 
-def wait_for_card(hostname):
+def wait_for_label(label):
     end = time.monotonic() + WAIT
     while time.monotonic() < end:
         nodes = screen()
-        if any(hostname in n.get("content-desc", "") + n.get("text", "") for n in nodes):
+        if any(label in n.get("content-desc", "") + n.get("text", "") for n in nodes):
             return nodes
         time.sleep(UI_POLL)
-    raise AssertionError(f"Discovered did not display {hostname} ({len(nodes)} app nodes)")
+    raise AssertionError(f"Missing {label} ({len(nodes)} app nodes)")
 
 
 def tab_centers(nodes):
@@ -110,12 +105,15 @@ def tab_centers(nodes):
     return matches[0]
 
 
-def rapid_reentry(nodes):
-    centers = tab_centers(nodes)
-    for index in (RECENT, DISCOVERED, RECENT, DISCOVERED):
+def select_tabs(centers, sequence):
+    for index in sequence:
         x, y = centers[index]
         shell("input", "tap", str(x), str(y))
         time.sleep(0.3)
+    local = tomllib.loads(adb("exec-out", "su", "0", "cat", f"{CONFIG}/RustDesk_local.toml"))
+    if local["ui_flutter"]["peer-tab-index"] != str(DISCOVERED):
+        raise AssertionError("The app did not select the Discovered tab")
+    print("Confirmed the Discovered tab selection", flush=True)
 
 
 def exercise(case, action):
@@ -144,23 +142,30 @@ def check_cache(hostname, online):
 
 def main():
     install()
-    exercise("deadline", launch)
-    nodes = wait_for_card("lan-ready")
+    launch()
+    centers = tab_centers(wait_for_label("Connection"))
+    exercise("deadline", lambda: select_tabs(centers, [DISCOVERED]))
+    wait_for_label("lan-ready")
     check_cache("lan-ready", True)
     record("PASS Android discovery sent a mobile ID and displayed the responding peer")
     record("PASS The 1.5 s update persisted and the 3.7 s update was excluded")
-    exercise("reenter", lambda: rapid_reentry(nodes))
+    exercise("reenter", lambda: select_tabs(centers, [RECENT, DISCOVERED] * 2))
     time.sleep(RESCAN_WAIT)
-    wait_for_card("lan-repeat")
+    wait_for_label("lan-repeat")
     check_cache("lan-repeat", True)
     record("PASS Rapid tab re-entry started new scans and refreshed one device")
     shell("am", "force-stop", APP)
     launch()
-    wait_for_card("lan-repeat")
+    wait_for_label("lan-repeat")
     time.sleep(RESCAN_WAIT)
     check_cache("lan-repeat", False)
     record("PASS Restart without the responder preserved the offline device and wake address")
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except Exception:
+        files = shell("su", "0", "ls", CONFIG).splitlines()
+        print("LAN cache created:", "RustDesk_lan_peers.toml" in files, flush=True)
+        raise
