@@ -6,7 +6,7 @@ function Get-ProductInfo($Package) {
     $code = Get-MsiValue $db 'SELECT `Value` FROM `Property` WHERE `Property` = ''ProductCode'''
     $app = Get-MsiValue $db 'SELECT `Value` FROM `Property` WHERE `Property` = ''ProductName'''
     $version = Get-MsiValue $db 'SELECT `Value` FROM `Property` WHERE `Property` = ''ProductVersion'''
-    if ($app -notmatch '^[A-Za-z0-9][A-Za-z0-9 -]*$') { throw 'Unexpected product name' }
+    if ($app -isnot [string] -or $app -notmatch '^[A-Za-z0-9][A-Za-z0-9 -]*$') { throw 'Unexpected product name' }
     return @{
         File = $Package
         Name = $app
