@@ -11,8 +11,9 @@ function Write-Observation([string]$Message) {
 
 function Get-VerifiedDownload($Endpoint, $Digest, $Destination) {
     if ($Digest -notmatch '^sha256:[a-f0-9]{64}$') { throw 'No SHA-256 pin for download' }
+    $accept = if ($Endpoint.EndsWith('/zip')) { 'application/json' } else { 'application/octet-stream' }
     # PowerShell 7.4 and newer preserve native stdout bytes when redirecting to a file.
-    gh api $Endpoint -H 'Accept: application/octet-stream' > $Destination
+    gh api $Endpoint -H "Accept: $accept" > $Destination
     $hash = (Get-FileHash -LiteralPath $Destination -Algorithm SHA256).Hash
     if ("sha256:$hash" -ne $Digest) { throw "Unexpected digest for $Endpoint" }
     Write-Observation "Verified $Endpoint SHA-256 $hash"
