@@ -216,6 +216,8 @@ jobs:
           git -C "$sdk" apply "$PWD/app/.github/patches/flutter_3.24.4_dropdown_menu_enableFilter.diff"
           cd app/flutter
           flutter pub get --enforce-lockfile
+          # The settings plugins resolve before the settingsEvaluated hook runs.
+          sed -i -E "s~(mavenCentral|jcenter)\\(\\)~maven { url '$LAN_MAVEN_CENTRAL_URL' }~g" android/settings.gradle android/build.gradle
           sed -i 's/signingConfigs.release/signingConfigs.debug/' android/app/build.gradle
           sed -i 's/-Xmx1024M/-Xmx2g/' android/gradle.properties
           jni=android/app/src/main/jniLibs/x86_64
