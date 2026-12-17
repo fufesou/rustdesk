@@ -66,11 +66,13 @@ def video_frame(ffmpeg):
 
 
 class Replay:
-    def __init__(self, password, *, capture_mouse, legacy_mac, ffmpeg):
+    def __init__(self, password, *, capture_mouse, legacy_mac, ffmpeg, displays):
         self.password = password
         self.ffmpeg = ffmpeg
         self.capture_mouse = capture_mouse
         self.legacy_mac = legacy_mac
+        self.displays = displays
+        self.streaming = (0,)
         self.mouse_events = []
         self.ready = queue.Queue()
         self.writes = []
@@ -94,7 +96,7 @@ class Replay:
         if not secrets.compare_digest(login_request.password, response(self.password, challenge)):
             raise ValueError("Replay viewer did not authenticate")
         display = proto.DisplayInfo(width=HOST_SIZE[0], height=HOST_SIZE[1], name="Fixture", online=True, scale=1)
-        peer = proto.PeerInfo(username="fixture", hostname="cursor-replay", platform="Linux", displays=[display],
+        peer = proto.PeerInfo(username="fixture", hostname="cursor-replay", platform="Linux", displays=self.displays or [display],
                               version=VERSION, encoding=proto.SupportedEncoding(vp8=True))
         if self.legacy_mac:
             peer.platform = "Mac OS"
@@ -105,7 +107,9 @@ class Replay:
     def stream(self, channel):
         video = video_frame(self.ffmpeg)
         while not self.ended.is_set():
-            channel.send(video_frame=video)
+            for index in self.streaming:
+                video.display = index
+                channel.send(video_frame=video)
             deadline = time.monotonic() + 0.15
             while time.monotonic() < deadline:
                 if not socket_ready(channel.sock, deadline - time.monotonic()):
@@ -113,6 +117,8 @@ class Replay:
                 message = channel.receive(time.monotonic() + TIMEOUT)
                 if message.HasField("test_delay") and message.test_delay.from_client:
                     channel.send(test_delay=message.test_delay)
+                if self.displays and message.misc.capture_displays.set:
+                    self.streaming = tuple(message.misc.capture_displays.set)
                 if self.capture_mouse and message.HasField("mouse_event"):
                     event = message.mouse_event
                     self.mouse_events.append((event.mask, event.x, event.y))
@@ -152,11 +158,11 @@ def socket_ready(sock, timeout):
 
 
 @contextmanager
-def replay_peer(password, *, capture_mouse=False, legacy_mac=False, ffmpeg="ffmpeg"):
-    fixture = Replay(password, capture_mouse=capture_mouse, legacy_mac=legacy_mac, ffmpeg=ffmpeg)
+def replay_peer(password, *, capture_mouse=False, legacy_mac=False, ffmpeg="ffmpeg", displays=None, address=LOOPBACK):
+    fixture = Replay(password, capture_mouse=capture_mouse, legacy_mac=legacy_mac, ffmpeg=ffmpeg, displays=displays)
     with socket.socket() as listener:
         listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        listener.bind((LOOPBACK, PORT))
+        listener.bind((address, PORT))
         listener.listen(1)
         listener.settimeout(TIMEOUT)
         worker = threading.Thread(target=fixture.serve, args=(listener,), daemon=True)
