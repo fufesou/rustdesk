@@ -48,8 +48,7 @@ def open_windows(run, origin):
     viewer.fit_window(second, WINDOW_SIZE, RIGHT)
     viewer.xdo("windowactivate", "--sync", first)
     left = wait_for("Missing 1x output in All Displays", lambda: primary_scene(viewer, first))
-    right = wait_for("Missing second window", lambda: viewer.visible_frame(second))
-    return left, Scene(*right)
+    return left, await_view_style(viewer, second, run.case.view)
 
 
 def primary_scene(viewer, window):
