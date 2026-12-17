@@ -1,0 +1,98 @@
+name: PR 80 packaged cursor viewers
+
+on:
+  push:
+    branches: [e2e/pr80-cursor]
+    paths:
+      - .github/workflows/pr80-cursor-viewer.yml
+      - e2e/pr80/native_viewer.py
+      - e2e/pr80/windows_viewer.cs
+      - e2e/pr80/macos_viewer.swift
+      - e2e/pr80/protocol.py
+      - e2e/pr80/scene.py
+      - e2e/pr80/wire.py
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  viewer:
+    if: github.repository == 'fufesou/rustdesk'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-2022
+            build: '50044996076'
+            commit: fcc83d9de3afaddb2e042311b9691a6e1747f36d
+            package: pr80-peer-windows-x64
+            viewer: bundle/rustdesk.exe
+            probe: probe.exe
+          - os: macos-26
+            build: '50045514369'
+            commit: 3e31af3c2d565dba468ffc711b1365504e74a39f
+            package: pr80-peer-macos-arm64
+            viewer: bundle/RustDesk.app/Contents/MacOS/RustDesk
+            probe: probe
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            e2e/pr80
+            libs/base/protos
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: '3.12'
+      - name: Verify the build run and prepare the local protocol peer
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/${{ matrix.build }}" --jq .head_sha)" = "${{ matrix.commit }}"
+          python -m pip install grpcio-tools==1.78.0 imageio-ffmpeg==0.6.0 Pillow==12.0.0 zstandard==0.25.0
+          python -m grpc_tools.protoc -I libs/base/protos --python_out=e2e/pr80 libs/base/protos/message.proto
+          python -c "import sys; sys.path.insert(0,'e2e/pr80'); from inputs import SOURCES; print('PR80_SOURCE=' + SOURCES['pr'])" >> "$GITHUB_ENV"
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ matrix.build }}
+          name: ${{ matrix.package }}
+          path: bundle
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        if: runner.os == 'Windows'
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ matrix.build }}
+          name: pr80-windows-pe
+          path: manifest
+      - name: Check Windows viewer identity and compile the independent cursor probe
+        if: runner.os == 'Windows'
+        run: |
+          $manifest = Get-Content manifest/manifest.json -Raw | ConvertFrom-Json
+          if ($manifest.source -ne $env:PR80_SOURCE) { throw 'Unexpected Windows source' }
+          foreach ($name in @('rustdesk.exe', 'librustdesk.dll')) {
+            $file = @($manifest.files | Where-Object { $_.file -eq $name })
+            if ($file.Count -ne 1 -or (Get-FileHash "bundle/$name").Hash -ne $file[0].sha256) {
+              throw "Wrong digest for $name"
+            }
+          }
+          $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
+          & $compiler /nologo /reference:System.Drawing.dll /out:probe.exe e2e/pr80/windows_viewer.cs
+      - name: Check macOS viewer identity and compile the independent AppKit probe
+        if: runner.os == 'macOS'
+        run: |
+          test "$(cat bundle/source)" = "$PR80_SOURCE"
+          (cd bundle && shasum -a 256 -c SHA256SUMS && tar -xzf RustDesk.app.tar.gz)
+          xcrun swiftc e2e/pr80/macos_viewer.swift -o probe
+      - name: Check installed cursors, received clicks and ID replay
+        run: python -u e2e/pr80/native_viewer.py "${{ matrix.viewer }}" "${{ matrix.probe }}" results.json
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: pr80-viewer-${{ matrix.os }}
+          path: results.json
+          if-no-files-found: error
+          retention-days: 7
