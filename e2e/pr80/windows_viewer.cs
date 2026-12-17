@@ -7,8 +7,9 @@ using System.Runtime.InteropServices;
 class WindowsViewer
 {
     const uint Showing = 1;
-    const uint LeftDown = 2, LeftUp = 4;
-    const int ScreenWidth = 0;
+    const uint Move = 1, LeftDown = 2, LeftUp = 4, Absolute = 0x8000;
+    const int ScreenWidth = 0, ScreenHeight = 1;
+    const int AxisRange = 65536;
     const int BaseDpi = 96;
     static readonly IntPtr PerMonitorV2 = new IntPtr(-4);
 
@@ -35,8 +36,6 @@ class WindowsViewer
     static extern bool GetIconInfo(IntPtr handle, out IconInfo icon);
     [DllImport("gdi32.dll")]
     static extern bool DeleteObject(IntPtr bitmap);
-    [DllImport("user32.dll", SetLastError = true)]
-    static extern bool SetCursorPos(int x, int y);
     [DllImport("user32.dll")]
     static extern void mouse_event(uint flags, uint x, uint y, uint data, UIntPtr extra);
     [DllImport("user32.dll", SetLastError = true)]
@@ -46,15 +45,21 @@ class WindowsViewer
     [DllImport("user32.dll")]
     static extern int GetSystemMetrics(int index);
 
+    static uint PixelCenter(string coordinate, int axis)
+    {
+        return (uint)((int.Parse(coordinate) + 0.5) * AxisRange / GetSystemMetrics(axis));
+    }
+
     static void ReadCursor()
     {
         var cursor = new CursorInfo { Size = Marshal.SizeOf(typeof(CursorInfo)) };
         if (!GetCursorInfo(ref cursor)) throw new Win32Exception();
-        if ((cursor.Flags & Showing) == 0)
+        if (cursor.Handle == IntPtr.Zero)
         {
-            Console.WriteLine("hidden {0} {1}", cursor.Position.X, cursor.Position.Y);
+            Console.WriteLine("hidden null {0} {1}", cursor.Position.X, cursor.Position.Y);
             return;
         }
+        if ((cursor.Flags & Showing) == 0) Console.Write("hidden ");
         IconInfo icon;
         if (!GetIconInfo(cursor.Handle, out icon)) throw new Win32Exception();
         try
@@ -90,7 +95,8 @@ class WindowsViewer
                 ReadCursor();
                 break;
             case "move":
-                if (!SetCursorPos(int.Parse(args[1]), int.Parse(args[2]))) throw new Win32Exception();
+                mouse_event(Move | Absolute, PixelCenter(args[1], ScreenWidth),
+                    PixelCenter(args[2], ScreenHeight), 0, UIntPtr.Zero);
                 break;
             case "click":
                 mouse_event(LeftDown, 0, 0, 0, UIntPtr.Zero);

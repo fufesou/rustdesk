@@ -68,6 +68,8 @@ class Desktop:
         self.width, self.dpr = self.command("display")
         self.unit = self.dpr if sys.platform == "win32" else 1
         print(f"Primary desktop width {self.width}, DPR {self.dpr}", flush=True)
+        if sys.platform == "win32":
+            print("Initial desktop cursor", self.command("cursor"), flush=True)
 
     def command(self, *args):
         # A new console can take focus from the viewer on a hosted Windows desktop.
