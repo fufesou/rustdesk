@@ -81,7 +81,8 @@ jobs:
             }
           }
           $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
-          & $compiler /nologo /reference:System.Drawing.dll /out:probe.exe e2e/pr80/windows_viewer.cs
+          $probe = (Resolve-Path 'e2e/pr80/windows_viewer.cs').Path
+          & $compiler /nologo /reference:System.Drawing.dll /out:probe.exe $probe
       - name: Check macOS viewer identity and compile the independent AppKit probe
         if: runner.os == 'macOS'
         run: |
