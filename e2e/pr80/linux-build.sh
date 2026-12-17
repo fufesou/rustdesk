@@ -82,6 +82,12 @@ case "$1" in
     sudo apt-get install -y -qq --no-install-recommends mutter dbus-daemon libgl1-mesa-dri python3-gi
     cd app
     configure_codecs
+    # Keep the extra density and replay tests, never the test branch's runtime.
+    sed -n '/^mod kept_cursor_tests {$/,/^}$/p' "$GITHUB_WORKSPACE/src/client/io_loop.rs" \
+      | sed 's/^mod kept_cursor_tests /mod pr80_kept_cursor_tests /' > "$RUNNER_TEMP/pr80-replay.rs"
+    grep -q 'fn invalid_physical_cursor_is_reported' "$RUNNER_TEMP/pr80-replay.rs"
+    printf '\n#[cfg(test)]\n' >> src/client/io_loop.rs
+    cat "$RUNNER_TEMP/pr80-replay.rs" >> src/client/io_loop.rs
     cp "$GITHUB_WORKSPACE/e2e/pr80/wayland_cursor_test.rs" src/platform/linux/cursor/pr80_wayland_test.rs
     printf '\n#[cfg(all(test, feature = "drm"))]\n#[path = "cursor/pr80_wayland_test.rs"]\nmod pr80_wayland_test;\n' >> src/platform/linux/cursor.rs
     rust_cursor_tests rustdesk flutter,linux-pkg-config,drm,drm-wake
@@ -91,7 +97,9 @@ case "$1" in
     cd app
     flutter_packages
     cd flutter
-    flutter test --no-pub --timeout 60s test/cursor_default_test.dart test/cursor_density_test.dart test/cursor_size_test.dart \
+    cp "$GITHUB_WORKSPACE/flutter/test/web_cursor_model_test.dart" test/
+    cp "$GITHUB_WORKSPACE/flutter/test/cursor_size_test.dart" test/pr80_cursor_size_test.dart
+    flutter test --no-pub --timeout 60s test/cursor_default_test.dart test/cursor_size_test.dart test/pr80_cursor_size_test.dart \
       test/cursor_replay_test.dart test/web_cursor_image_test.dart test/floating_mouse_cursor_offset_test.dart
     ;;
   *) echo "Unknown Linux cursor check: $1" >&2; exit 2 ;;

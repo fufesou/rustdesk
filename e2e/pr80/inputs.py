@@ -10,8 +10,8 @@ import time
 
 
 SOURCES = {
-    "pr": "d09e6034aa6bc6707ec6fd01cab5b183195eef32",
-    "master": "689a3d0e9d2298ba9640ad24c74bcb642ee941fe",
+    "pr": "ea7ecddc989b2c48e883e5d564c42eaf47868da8",
+    "master": "6879717d2f2ff9b38f0f36fdc1e3f08725786554",
     "1.4.9": "6c578292e8ebbbec708b76986ba8c4bc7c509747",
 }
 RELEASE = "rustdesk-1.4.9-x86_64.deb"
@@ -131,6 +131,8 @@ def peer_input(directory, version):
 def main(action, version, directory):
     directory.mkdir(parents=True, exist_ok=True)
     if action == "fetch":
+        with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+            print(f"source={SOURCES[version]}", file=output)
         found = download(version, directory)
         with open(os.environ["GITHUB_OUTPUT"], "a") as output:
             output.write(f"found={str(found).lower()}\n")

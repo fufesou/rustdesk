@@ -6,6 +6,14 @@ on:
     paths-ignore:
       - .github/workflows/pr80-cursor-windows.yml
       - .github/workflows/pr80-cursor-windows-session.yml
+      - .github/workflows/pr80-cursor-macos.yml
+      - .github/workflows/pr80-cursor-viewer.yml
+      - e2e/pr80/windows_cursor_test.rs
+      - e2e/pr80/windows_display_modes.py
+      - e2e/pr80/windows_xor_*
+      - e2e/pr80/windows_viewer*
+      - e2e/pr80/macos_*
+      - e2e/pr80/native_viewer*
 
 permissions:
   actions: read
@@ -22,6 +30,8 @@ jobs:
     outputs:
       pr: ${{ steps.pr.outputs.found }}
       master: ${{ steps.master.outputs.found }}
+      pr_source: ${{ steps.pr.outputs.source }}
+      master_source: ${{ steps.master.outputs.source }}
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
@@ -68,7 +78,7 @@ jobs:
     uses: ./.github/workflows/pr80-linux-package.yml
     with:
       peer: pr
-      source: d09e6034aa6bc6707ec6fd01cab5b183195eef32
+      source: ${{ needs.packages.outputs.pr_source }}
 
   build-master:
     needs: packages
@@ -76,7 +86,7 @@ jobs:
     uses: ./.github/workflows/pr80-linux-package.yml
     with:
       peer: master
-      source: 689a3d0e9d2298ba9640ad24c74bcb642ee941fe
+      source: ${{ needs.packages.outputs.master_source }}
 
   x11:
     name: X11 ${{ matrix.suite }}
@@ -159,11 +169,14 @@ jobs:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
         with:
           persist-credentials: false
-          sparse-checkout: e2e/pr80
+          sparse-checkout: |
+            e2e/pr80
+            flutter/test
+            src/client
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
-        name: Check out the candidate with the test branch regressions
+        name: Check out the same application source as the packaged peer
         with:
-          ref: ${{ github.sha }}
+          ref: ${{ needs.packages.outputs.pr_source }}
           path: app
           persist-credentials: false
           submodules: recursive
@@ -177,6 +190,7 @@ jobs:
           path: ${{ runner.temp }}/peer-pr
       - name: Verify and install the candidate bridge
         run: |
+          test "$(git -C app rev-parse HEAD)" = "${{ needs.packages.outputs.pr_source }}"
           PYTHONPATH=e2e/pr80 python3 -c 'import os; from pathlib import Path; from inputs import peer_input; peer_input(Path(os.environ["RUNNER_TEMP"]), "pr")'
           cp -a "$RUNNER_TEMP/peer-pr/bridge/." app/
       - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
