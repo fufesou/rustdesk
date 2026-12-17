@@ -7,17 +7,12 @@ from assertions import PIXEL_ERROR, check_cursor, measured_dpr, resize_default
 from desktop import wait_for
 from fixture import MARKERS, make_cursor
 from matrix import LEGACY_MAC
-from protocol import DUAL_CURSOR_ID, REPLAY_DENSITY, replay_peer
+from protocol import DUAL_CURSOR_ID, REPLAY_DENSITY, check_click, replay_peer
 
 
 BASE_DENSITY = 1
 OUTER_SHAPE = "custom32"
 PHYSICAL_SHAPE = "custom64"
-MOVE = 0
-MOUSE_KIND_BITS = 3
-LEFT = 1 << MOUSE_KIND_BITS
-LEFT_DOWN = LEFT | 1
-LEFT_UP = LEFT | 2
 
 
 def dual_sources():
@@ -56,29 +51,5 @@ def protocol_click(viewer, peer, snapshot):
     tolerance = math.ceil(PIXEL_ERROR / snapshot.ratio)
     start = len(peer.mouse_events)
     viewer.xdo("mousemove", *point)
-
-    def moved():
-        positions = [(x, y) for mask, x, y in peer.mouse_events[start:] if mask == MOVE]
-        if positions and all(abs(actual - expected) <= tolerance for actual, expected in zip(positions[-1], target)):
-            return positions[-1]
-        return None
-
-    position = wait_for(f"The protocol peer did not receive motion to {target}", moved)
-    start = len(peer.mouse_events)
-    viewer.xdo("click", 1)
-    buttons = wait_for("The protocol peer did not receive a left-button release",
-                       lambda: observed_click(peer.mouse_events[start:], position))
-    assert [event["mask"] for event in buttons] == [LEFT_DOWN, LEFT_UP], buttons
-    assert all(abs(event["x"] - target[0]) <= tolerance and abs(event["y"] - target[1]) <= tolerance
-               for event in buttons), buttons
-    return buttons
-
-
-def observed_click(events, position):
-    buttons = []
-    for mask, x, y in events:
-        if mask == MOVE:
-            position = (x, y)
-        elif mask in (LEFT_DOWN, LEFT_UP):
-            buttons.append({"mask": mask, "x": position[0], "y": position[1]})
-    return buttons if buttons and buttons[-1]["mask"] == LEFT_UP else None
+    return check_click(peer.mouse_events, start, target, tolerance=tolerance,
+                       click=lambda: viewer.xdo("click", 1), wait_for=wait_for)

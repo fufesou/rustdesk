@@ -15,14 +15,12 @@ import imageio_ffmpeg
 from PIL import ImageGrab
 
 from inputs import SOURCES
-from protocol import DUAL_CURSOR_ID, REPLAY_DENSITY, replay_peer
+from protocol import DUAL_CURSOR_ID, REPLAY_DENSITY, check_click, replay_peer
 from scene import CURSOR_COLORS, HOTSPOTS, MARKERS, PORT, make_cursor, video_markers
 from wire import LOOPBACK, TIMEOUT
 
 
 ADDRESS = f"{LOOPBACK}:{PORT}"
-LEFT_BUTTON = 1 << 3
-PRESS, RELEASE = LEFT_BUTTON | 1, LEFT_BUTTON | 2
 COLOR_ERROR = 18
 PIXEL_ERROR = 2
 POLL_SECONDS = 0.2
@@ -88,23 +86,6 @@ class Desktop:
         raise AssertionError(f"System cursor {last}, expected {expected}, RGB {color}")
 
 
-def click(desktop, peer, target, tolerance):
-    start = len(peer.mouse_events)
-    desktop.command("click")
-    events = wait_for("a complete remote click", lambda: button_events(peer.mouse_events[start:]))
-    if [mask for mask, _, _ in events] != [PRESS, RELEASE]:
-        raise AssertionError(f"Expected one press and release, received {events}")
-    for _, x, y in events:
-        if max(abs(x - target[0]), abs(y - target[1])) > tolerance:
-            raise AssertionError(f"Click {(x, y)} missed {target} by more than {tolerance} pixels")
-    return events
-
-
-def button_events(events):
-    buttons = [event for event in events if event[0] != 0]
-    return buttons if buttons and buttons[-1][0] == RELEASE else None
-
-
 def verify(desktop, peer):
     peer.connection()
     print("Authenticated loopback viewer", flush=True)
@@ -123,13 +104,17 @@ def verify(desktop, peer):
         ("small", lambda: peer.show("custom32"), 32, outer.hotspot, red),
         ("replay", lambda: peer.show_id(DUAL_CURSOR_ID), 32, outer.hotspot, green),
     ]
+    # Enter the remote canvas before the first measured move.
+    desktop.command("move", *points[-1])
     results = {}
     for index, (name, send, side, hotspot, color) in enumerate(stages):
         marker = index % len(points)
+        start = len(peer.mouse_events)
         desktop.command("move", *points[marker])
         send()
         observed = desktop.cursor(side, hotspot, color)
-        observed["input"] = click(desktop, peer, MARKERS[marker][0], tolerance)
+        observed["input"] = check_click(peer.mouse_events, start, MARKERS[marker][0], tolerance=tolerance,
+                                        click=lambda: desktop.command("click"), wait_for=wait_for)
         results[name] = observed
         print(name, observed, flush=True)
     return {"source": SOURCES["pr"], "platform": sys.platform, "dpr": desktop.dpr, "stages": results}

@@ -20,6 +20,40 @@ DUAL_CURSOR_ID = 80003
 REPLAY_DENSITY = 2
 IVF_FILE_HEADER = 32
 IVF_FRAME_HEADER = 12
+MOVE = 0
+MOUSE_KIND_BITS = 3
+LEFT = 1 << MOUSE_KIND_BITS
+LEFT_DOWN = LEFT | 1
+LEFT_UP = LEFT | 2
+
+
+def check_click(events, start, target, *, tolerance, click, wait_for):
+    # Button packets have no coordinates. Use the last received movement at each button change.
+    def moved():
+        positions = [(x, y) for mask, x, y in events[start:] if mask == MOVE]
+        if positions and all(abs(actual - expected) <= tolerance for actual, expected in zip(positions[-1], target)):
+            return positions[-1]
+        return None
+
+    position = wait_for(f"The protocol peer did not receive motion to {target}", moved)
+    start = len(events)
+    click()
+    buttons = wait_for("The protocol peer did not receive a left-button release",
+                       lambda: observed_click(events[start:], position))
+    assert [event["mask"] for event in buttons] == [LEFT_DOWN, LEFT_UP], buttons
+    assert all(abs(event["x"] - target[0]) <= tolerance and abs(event["y"] - target[1]) <= tolerance
+               for event in buttons), buttons
+    return buttons
+
+
+def observed_click(events, position):
+    buttons = []
+    for mask, x, y in events:
+        if mask == MOVE:
+            position = (x, y)
+        elif mask in (LEFT_DOWN, LEFT_UP):
+            buttons.append({"mask": mask, "x": position[0], "y": position[1]})
+    return buttons if buttons and buttons[-1]["mask"] == LEFT_UP else None
 
 
 def cursor_data(cursor_id, source, density):
