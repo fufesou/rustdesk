@@ -14,20 +14,16 @@ import subprocess
 import sys
 import time
 
-from fixture import HOST_SIZE, MARKER_HALF_SIZE, MARKERS, make_cursor
-from x11 import color_regions, cursor_image, frame, window_scaling
+from scene import HOST_SIZE, MARKERS, PORT, make_cursor, video_markers
+from x11 import cursor_image, frame, window_scaling
 
 
-PORT = 21118
 ADDRESS = f"127.0.0.1:{PORT}"
 VIEWER_SIZE = (2160, 1080)
 WAIT_SECONDS = 28
 POLL_SECONDS = 0.12
 SETUP_TIMEOUT = 10
 STOP_TIMEOUT = 5
-FRAME_TOLERANCE = 32
-MARKER_SCALE_ERROR = 0.04
-MARKER_SIZE_ERROR = 6
 BORDER = 20
 USER_PREFIX = "pr80-"
 SESSION_BUS_FILE = "pr80-session-bus"
@@ -89,34 +85,6 @@ def start(resources, args, log, **options):
 
 def capture_log(path):
     return path.read_text(errors="replace") if path.exists() else ""
-
-
-def center(box):
-    x1, y1, x2, y2 = box
-    return ((x1 + x2) // 2, (y1 + y2) // 2)
-
-
-def video_markers(image):
-    regions = [list(color_regions(image, color, FRAME_TOLERANCE)) for _, color in MARKERS]
-    candidates = []
-    for first in regions[0]:
-        for second in regions[1]:
-            error = marker_error(first, second)
-            if error is not None:
-                candidates.append((error, [center(first), center(second)]))
-    return min(candidates)[1] if candidates else None
-
-
-def marker_error(first, second):
-    origin, target = [marker[0] for marker in MARKERS]
-    dx, dy = (b - a for a, b in zip(center(first), center(second)))
-    horizontal, vertical = dx / (target[0] - origin[0]), dy / (target[1] - origin[1])
-    if min(horizontal, vertical) <= 0 or abs(horizontal - vertical) > MARKER_SCALE_ERROR:
-        return None
-    expected = horizontal * 2 * MARKER_HALF_SIZE
-    dimensions = [(r - l, b - t) for l, t, r, b in (first, second)]
-    errors = [abs(expected - size) for pair in dimensions for size in pair]
-    return sum(errors) if max(errors) <= MARKER_SIZE_ERROR else None
 
 
 class Desktop:

@@ -11,8 +11,7 @@ import time
 import message_pb2 as proto
 import zstandard
 
-from desktop import PORT
-from fixture import HOST_SIZE, make_cursor, make_frame
+from scene import HOST_SIZE, PORT, make_cursor, make_frame
 from wire import Channel, LOOPBACK, TIMEOUT, VERSION, login, pixels, response, variant
 
 
@@ -54,8 +53,8 @@ def matches(message, source):
             and pixels(shape) == source.image.tobytes())
 
 
-def video_frame():
-    ivf = subprocess.run(["ffmpeg", "-v", "error", "-f", "rawvideo", "-pixel_format", "rgb24",
+def video_frame(ffmpeg):
+    ivf = subprocess.run([ffmpeg, "-v", "error", "-f", "rawvideo", "-pixel_format", "rgb24",
                           "-video_size", f"{HOST_SIZE[0]}x{HOST_SIZE[1]}", "-i", "pipe:0",
                           "-frames:v", "1", "-c:v", "libvpx", "-f", "ivf", "pipe:1"],
                          input=make_frame().tobytes(), capture_output=True, check=True, timeout=TIMEOUT).stdout
@@ -67,8 +66,9 @@ def video_frame():
 
 
 class Replay:
-    def __init__(self, password, *, capture_mouse, legacy_mac):
+    def __init__(self, password, *, capture_mouse, legacy_mac, ffmpeg):
         self.password = password
+        self.ffmpeg = ffmpeg
         self.capture_mouse = capture_mouse
         self.legacy_mac = legacy_mac
         self.mouse_events = []
@@ -103,7 +103,7 @@ class Replay:
         channel.send(login_response=proto.LoginResponse(peer_info=peer))
 
     def stream(self, channel):
-        video = video_frame()
+        video = video_frame(self.ffmpeg)
         while not self.ended.is_set():
             channel.send(video_frame=video)
             deadline = time.monotonic() + 0.15
@@ -152,8 +152,8 @@ def socket_ready(sock, timeout):
 
 
 @contextmanager
-def replay_peer(password, *, capture_mouse=False, legacy_mac=False):
-    fixture = Replay(password, capture_mouse=capture_mouse, legacy_mac=legacy_mac)
+def replay_peer(password, *, capture_mouse=False, legacy_mac=False, ffmpeg="ffmpeg"):
+    fixture = Replay(password, capture_mouse=capture_mouse, legacy_mac=legacy_mac, ffmpeg=ffmpeg)
     with socket.socket() as listener:
         listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         listener.bind((LOOPBACK, PORT))
