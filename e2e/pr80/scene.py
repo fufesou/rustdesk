@@ -1,0 +1,77 @@
+"""Platform-independent cursor artwork and video markers for real viewer sessions."""
+
+from dataclasses import dataclass
+import hashlib
+
+from PIL import Image, ImageChops, ImageDraw, ImageFilter
+
+
+HOST_SIZE = (960, 640)
+MARKERS = (((276, 242), (240, 241, 24)), ((681, 419), (22, 213, 223)))
+MARKER_HALF_SIZE = 18
+BACKGROUND = (32, 52, 66)
+CURSOR_COLORS = {"custom32": ((246, 22, 69), (112, 242, 53)),
+                 "custom64": ((35, 233, 170), (232, 39, 244))}
+HOTSPOTS = {"custom32": (7, 19), "custom64": (36, 12)}
+CURSOR_SIZES = {"custom32": 32, "custom64": 64}
+THIN_ALPHA_CURSOR = "thin-alpha"
+THIN_ALPHA_WIDTH = 64
+THIN_ALPHA_COLORS = ((24, 60, 16, 128), (96, 24, 48, 192))
+
+
+@dataclass
+class Cursor:
+    image: Image.Image
+    hotspot: tuple
+    pointer: tuple
+
+    def evidence(self):
+        return {"size": self.image.size, "alpha_bounds": self.image.getbbox(), "hotspot": self.hotspot,
+                "pointer": self.pointer, "pixels_sha256": hashlib.sha256(self.image.tobytes()).hexdigest()}
+
+
+def make_cursor(name, density):
+    if name == THIN_ALPHA_CURSOR:
+        width = THIN_ALPHA_WIDTH * density
+        image = Image.new("RGBA", (width, density), THIN_ALPHA_COLORS[0])
+        image.paste(THIN_ALPHA_COLORS[1], (width // 2, 0, width, density))
+        return Cursor(image, (width - 1, 0), (0, 0))
+    side = CURSOR_SIZES[name] * density
+    colors = CURSOR_COLORS[name]
+    image = Image.new("RGBA", (side, side))
+    painter = ImageDraw.Draw(image)
+    painter.rectangle((side // 8, side // 8, side * 7 // 8 - 1, side * 5 // 8 - 1), fill=(*colors[0], 255))
+    painter.rectangle((side // 8, side * 5 // 8, side * 3 // 8 - 1, side * 7 // 8 - 1), fill=(*colors[1], 255))
+    return Cursor(image, tuple(value * density for value in HOTSPOTS[name]), (0, 0))
+
+
+def make_frame():
+    image = Image.new("RGB", HOST_SIZE, BACKGROUND)
+    painter = ImageDraw.Draw(image)
+    for (x, y), color in MARKERS:
+        painter.rectangle((x - MARKER_HALF_SIZE, y - MARKER_HALF_SIZE,
+                           x + MARKER_HALF_SIZE - 1, y + MARKER_HALF_SIZE - 1), fill=color)
+    return image
+
+
+def color_bounds(image, rgb, tolerance):
+    return color_mask(image, rgb, tolerance).getbbox()
+
+
+def color_mask(image, rgb, tolerance):
+    bands = [band.point(lambda value: 255 if abs(value - target) <= tolerance else 0)
+             for band, target in zip(image.split(), rgb)]
+    return ImageChops.multiply(ImageChops.multiply(bands[0], bands[1]), bands[2])
+
+
+def color_regions(image, rgb, tolerance):
+    # Remove anti-aliased text and single-pixel noise before locating solid video marks.
+    remaining = color_mask(image, rgb, tolerance).filter(ImageFilter.MinFilter(3))
+    while bounds := remaining.getbbox():
+        left, top, right, _ = bounds
+        row = remaining.crop((left, top, right, top + 1)).tobytes()
+        x = left + row.index(255)
+        ImageDraw.floodfill(remaining, (x, top), 128)
+        box = remaining.point(lambda value: 255 if value == 128 else 0).getbbox()
+        yield box
+        remaining = remaining.point(lambda value: 255 if value == 255 else 0)

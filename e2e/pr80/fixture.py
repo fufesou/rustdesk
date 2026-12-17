@@ -7,25 +7,14 @@ from pathlib import Path
 import sys
 import time
 
-from PIL import Image, ImageDraw
+from scene import (BACKGROUND, CURSOR_COLORS, HOST_SIZE, MARKER_HALF_SIZE, MARKERS, THIN_ALPHA_COLORS,
+                   THIN_ALPHA_WIDTH, make_cursor, make_frame)
+from x11 import INT, PTR, UINT, X11, XID, bind, connection, FLUSH, set_cursor
 
-from x11 import Cursor, INT, PTR, UINT, X11, XID, bind, connection, FLUSH, set_cursor
 
-
-HOST_SIZE = (960, 640)
-MARKERS = (((276, 242), (240, 241, 24)), ((681, 419), (22, 213, 223)))
-MARKER_HALF_SIZE = 18
-BACKGROUND = (32, 52, 66)
 FRAME_UPDATE_COLOR = (74, 94, 108)
 FRAME_UPDATE_SIDE = 24
 FRAME_UPDATE_SECONDS = 1.0
-CURSOR_COLORS = {"custom32": ((246, 22, 69), (112, 242, 53)),
-                 "custom64": ((35, 233, 170), (232, 39, 244))}
-HOTSPOTS = {"custom32": (7, 19), "custom64": (36, 12)}
-CURSOR_SIZES = {"custom32": 32, "custom64": 64}
-THIN_ALPHA_CURSOR = "thin-alpha"
-THIN_ALPHA_WIDTH = 64
-THIN_ALPHA_COLORS = ((24, 60, 16, 128), (96, 24, 48, 192))
 POLL_SECONDS = 0.025
 SURFACE_FILE = "surface"
 MOTION, BUTTON_PRESS, BUTTON_RELEASE, EXPOSE = 6, 4, 5, 12
@@ -65,30 +54,6 @@ COLOR = bind(X11, "XSetForeground", INT, PTR, PTR, XID)
 RECTANGLE = bind(X11, "XFillRectangle", INT, PTR, XID, PTR, INT, INT, UINT, UINT)
 PENDING = bind(X11, "XPending", INT, PTR)
 NEXT = bind(X11, "XNextEvent", INT, PTR, c.POINTER(Event))
-
-
-def make_cursor(name, density):
-    if name == THIN_ALPHA_CURSOR:
-        width = THIN_ALPHA_WIDTH * density
-        image = Image.new("RGBA", (width, density), THIN_ALPHA_COLORS[0])
-        image.paste(THIN_ALPHA_COLORS[1], (width // 2, 0, width, density))
-        return Cursor(image, (width - 1, 0), (0, 0))
-    side = CURSOR_SIZES[name] * density
-    colors = CURSOR_COLORS[name]
-    image = Image.new("RGBA", (side, side))
-    painter = ImageDraw.Draw(image)
-    painter.rectangle((side // 8, side // 8, side * 7 // 8 - 1, side * 5 // 8 - 1), fill=(*colors[0], 255))
-    painter.rectangle((side // 8, side * 5 // 8, side * 3 // 8 - 1, side * 7 // 8 - 1), fill=(*colors[1], 255))
-    return Cursor(image, tuple(value * density for value in HOTSPOTS[name]), (0, 0))
-
-
-def make_frame():
-    image = Image.new("RGB", HOST_SIZE, BACKGROUND)
-    painter = ImageDraw.Draw(image)
-    for (x, y), color in MARKERS:
-        painter.rectangle((x - MARKER_HALF_SIZE, y - MARKER_HALF_SIZE,
-                           x + MARKER_HALF_SIZE - 1, y + MARKER_HALF_SIZE - 1), fill=color)
-    return image
 
 
 def rgb24(color):

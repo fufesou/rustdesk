@@ -2,11 +2,11 @@
 
 from contextlib import contextmanager
 import ctypes as c
-from dataclasses import dataclass
-import hashlib
 import struct
 
-from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageGrab
+from PIL import Image, ImageGrab
+
+from scene import Cursor, color_bounds, color_regions
 
 
 class FixesImage(c.Structure):
@@ -48,17 +48,6 @@ DESTROY = bind(CURSOR, "XcursorImageDestroy", None, c.POINTER(XcursorImage))
 LOAD = bind(CURSOR, "XcursorImageLoadCursor", XID, PTR, c.POINTER(XcursorImage))
 DEFINE = bind(X11, "XDefineCursor", INT, PTR, XID, XID)
 FREE_CURSOR = bind(X11, "XFreeCursor", INT, PTR, XID)
-
-
-@dataclass
-class Cursor:
-    image: Image.Image
-    hotspot: tuple
-    pointer: tuple
-
-    def evidence(self):
-        return {"size": self.image.size, "alpha_bounds": self.image.getbbox(), "hotspot": self.hotspot,
-                "pointer": self.pointer, "pixels_sha256": hashlib.sha256(self.image.tobytes()).hexdigest()}
 
 
 @contextmanager
@@ -160,26 +149,3 @@ def window_scaling(display):
 
 def frame(display, box=None):
     return ImageGrab.grab(bbox=box, xdisplay=display)
-
-
-def color_bounds(image, rgb, tolerance):
-    return color_mask(image, rgb, tolerance).getbbox()
-
-
-def color_mask(image, rgb, tolerance):
-    bands = [band.point(lambda value: 255 if abs(value - target) <= tolerance else 0)
-             for band, target in zip(image.split(), rgb)]
-    return ImageChops.multiply(ImageChops.multiply(bands[0], bands[1]), bands[2])
-
-
-def color_regions(image, rgb, tolerance):
-    # Remove anti-aliased text and single-pixel noise before locating solid video marks.
-    remaining = color_mask(image, rgb, tolerance).filter(ImageFilter.MinFilter(3))
-    while bounds := remaining.getbbox():
-        left, top, right, _ = bounds
-        row = remaining.crop((left, top, right, top + 1)).tobytes()
-        x = left + row.index(255)
-        ImageDraw.floodfill(remaining, (x, top), 128)
-        box = remaining.point(lambda value: 255 if value == 128 else 0).getbbox()
-        yield box
-        remaining = remaining.point(lambda value: 255 if value == 255 else 0)
