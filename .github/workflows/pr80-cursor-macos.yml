@@ -16,7 +16,7 @@ jobs:
   appkit:
     if: github.repository == 'fufesou/rustdesk'
     runs-on: macos-26
-    timeout-minutes: 70
+    timeout-minutes: 100
     env:
       PR80_SOURCE: ea7ecddc989b2c48e883e5d564c42eaf47868da8
       PR80_BRIDGE_RUN: '50042054105'
@@ -80,5 +80,37 @@ jobs:
         with:
           name: pr80-appkit-captures
           path: ${{ runner.temp }}/pr80-appkit
+          if-no-files-found: error
+          retention-days: 7
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
+        with:
+          channel: stable
+          flutter-version: '3.44.9'
+      - name: Build the arm64 Flutter viewer with the release workflow's SDK patches
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: '1'
+        run: |
+          flutter config --no-enable-swift-package-manager
+          brew install gnu-sed
+          export PATH="$(brew --prefix gnu-sed)/libexec/gnubin:$PATH"
+          sed -i 's/_setFramesEnabledState(false);/\/\/_setFramesEnabledState(false);/g' "$FLUTTER_ROOT/packages/flutter/lib/src/scheduler/binding.dart"
+          bash .github/patches/apply_flutter_3.44_source_patches.sh
+          (cd flutter && flutter pub get --enforce-lockfile)
+          sed -i "s/MACOSX_DEPLOYMENT_TARGET=[0-9.]* /MACOSX_DEPLOYMENT_TARGET=$MACOSX_DEPLOYMENT_TARGET /" build.py
+          sed -i "s/platform :osx, '.*'/platform :osx, '$MACOSX_DEPLOYMENT_TARGET'/" flutter/macos/Podfile
+          sed -i "s/osx_minimum_system_version = \"[0-9.]*\"/osx_minimum_system_version = \"$MACOSX_DEPLOYMENT_TARGET\"/" Cargo.toml
+          sed -i "s/MACOSX_DEPLOYMENT_TARGET = [0-9.]*;/MACOSX_DEPLOYMENT_TARGET = $MACOSX_DEPLOYMENT_TARGET;/" flutter/macos/Runner.xcodeproj/project.pbxproj
+          ./build.py --flutter --hwcodec --unix-file-copy-paste --screencapturekit
+          mkdir "$RUNNER_TEMP/pr80-macos"
+          cd flutter/build/macos/Build/Products/Release
+          test -x RustDesk.app/Contents/MacOS/RustDesk
+          tar -czf "$RUNNER_TEMP/pr80-macos/RustDesk.app.tar.gz" RustDesk.app
+          cd "$RUNNER_TEMP/pr80-macos"
+          shasum -a 256 RustDesk.app.tar.gz > SHA256SUMS
+          echo "$PR80_SOURCE" > source
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: pr80-peer-macos-arm64
+          path: ${{ runner.temp }}/pr80-macos
           if-no-files-found: error
           retention-days: 7
