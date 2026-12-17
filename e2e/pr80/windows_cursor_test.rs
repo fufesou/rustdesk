@@ -1,8 +1,11 @@
-use super::{cursor, get_cursor_data};
+use super::{cursor, get_bitmap, get_cursor_data};
 use std::{io, mem::size_of, ptr};
 use winapi::{
     shared::windef::{HCURSOR, POINT},
-    um::winuser::{CreateCursor, DestroyCursor, CURSORINFO, CURSOR_SHOWING},
+    um::winuser::{
+        CreateCursor, DestroyCursor, LoadCursorW, CURSORINFO, CURSOR_SHOWING, IDC_ARROW, IDC_HAND,
+        IDC_IBEAM, IDC_SIZEWE,
+    },
 };
 
 const SIDE: usize = 32;
@@ -15,6 +18,33 @@ const INVERTED_PIXELS: [(usize, usize); 3] = [(1, 2), HOTSPOT, (28, 21)];
 const TRANSPARENT: [u8; RGBA_CHANNELS] = [0, 0, 0, 0];
 const BLACK: [u8; RGBA_CHANNELS] = [0, 0, 0, 255];
 const WHITE: [u8; RGBA_CHANNELS] = [255; RGBA_CHANNELS];
+
+#[test]
+fn shared_system_cursors_select_the_requested_raster() {
+    // The runner has one display. Supply the target scale, keeping the same shared handle.
+    for (name, resource) in [
+        ("arrow", IDC_ARROW),
+        ("text", IDC_IBEAM),
+        ("hand", IDC_HAND),
+        ("resize", IDC_SIZEWE),
+    ] {
+        let handle = unsafe { LoadCursorW(ptr::null_mut(), resource) };
+        assert!(!handle.is_null(), "LoadCursorW({name})");
+        let mut initial = None;
+        for (scale, side) in [(1.0, 32), (1.5, 48), (2.0, 64), (1.0, 32)] {
+            let icon = cursor::icon_info(handle, scale).unwrap();
+            let mask = get_bitmap(icon.0.hbmMask).unwrap();
+            let height = if icon.is_color() { side } else { side * 2 };
+            assert_eq!((mask.bmWidth, mask.bmHeight), (side, height), "{name}");
+            let hotspot = (icon.0.xHotspot, icon.0.yHotspot);
+            assert!(hotspot.0 < side as u32 && hotspot.1 < side as u32);
+            if scale == 1.0 {
+                assert_eq!(*initial.get_or_insert(hotspot), hotspot, "{name}");
+            }
+            println!("{name} target {scale}x: {side}x{side}, hotspot {hotspot:?}");
+        }
+    }
+}
 
 struct TestCursor(HCURSOR);
 
