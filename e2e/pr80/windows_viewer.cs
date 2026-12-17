@@ -50,12 +50,20 @@ class WindowsViewer
     {
         var cursor = new CursorInfo { Size = Marshal.SizeOf(typeof(CursorInfo)) };
         if (!GetCursorInfo(ref cursor)) throw new Win32Exception();
-        if ((cursor.Flags & Showing) == 0) return;
+        if ((cursor.Flags & Showing) == 0)
+        {
+            Console.WriteLine("hidden {0} {1}", cursor.Position.X, cursor.Position.Y);
+            return;
+        }
         IconInfo icon;
         if (!GetIconInfo(cursor.Handle, out icon)) throw new Win32Exception();
         try
         {
-            if (icon.Color == IntPtr.Zero) return;
+            if (icon.Color == IntPtr.Zero)
+            {
+                Console.WriteLine("monochrome {0} {1}", cursor.Position.X, cursor.Position.Y);
+                return;
+            }
             using (var image = Image.FromHbitmap(icon.Color))
             {
                 var color = image.GetPixel(image.Width / 2, image.Height / 2);

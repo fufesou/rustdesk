@@ -70,7 +70,12 @@ class Desktop:
         print(f"Primary desktop width {self.width}, DPR {self.dpr}", flush=True)
 
     def command(self, *args):
-        output = subprocess.check_output([self.executable, *map(str, args)], text=True, timeout=TIMEOUT)
+        # A new console can take focus from the viewer on a hosted Windows desktop.
+        flags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
+        output = subprocess.check_output([self.executable, *map(str, args)], text=True,
+                                         timeout=TIMEOUT, creationflags=flags)
+        if output.startswith(("hidden ", "monochrome ")):
+            return (output.strip(),)
         return tuple(map(float, output.split()))
 
     def cursor(self, side, hotspot, color):
@@ -110,8 +115,8 @@ def verify(desktop, peer):
     for index, (name, send, side, hotspot, color) in enumerate(stages):
         marker = index % len(points)
         start = len(peer.mouse_events)
-        desktop.command("move", *points[marker])
         send()
+        desktop.command("move", *points[marker])
         observed = desktop.cursor(side, hotspot, color)
         observed["input"] = check_click(peer.mouse_events, start, MARKERS[marker][0], tolerance=tolerance,
                                         click=lambda: desktop.command("click"), wait_for=wait_for)
@@ -130,6 +135,9 @@ def run(binary, helper, output):
         try:
             results = verify(desktop, peer)
             output.write_text(json.dumps(results, indent=2) + "\n")
+        except AssertionError:
+            print("Recent remote mouse events", peer.mouse_events[-6:])
+            raise
         finally:
             if viewer.poll() is None:
                 viewer.terminate()
