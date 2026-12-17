@@ -89,6 +89,7 @@ def first_phase():
         yield Case(f"x11-legacy-mac-{view}", "dual", host=LEGACY_MAC, host_dpi=DUAL_DPI, view=view, zoom=zoom)
     for suite in ("overlay", "drag"):
         yield Case(f"x11-{suite}", suite)
+    yield Case("x11-drag-mixed-dpi", "drag", host=PROTOCOL_FIXTURE, cursor="custom64")
     for renderer, view in product(("texture", "software"), ("custom150", "custom200")):
         yield Case(f"x11-overflow-{renderer}-{view}", f"overflow-{renderer}", view=view)
     yield Case("x11-replay", "replay", host=PROTOCOL_FIXTURE, zoom=True)
@@ -192,6 +193,10 @@ def assertion_error(case, assertions):
             return f"Missing or invalid overlay measurements: {', '.join(invalid)}"
     if suite.startswith("overflow-"):
         return overflow_error(case, assertions)
+    if suite == "drag" and case["host"] == PROTOCOL_FIXTURE:
+        for stage, side in (("before", 64), ("destination_cursor", 32), ("returned", 64)):
+            if (assertions.get(stage) or {}).get("size") != [side, side]:
+                return f"Missing held-drag cursor at {stage}"
     if suite in PERMISSION_SUITES:
         return permission_error(assertions, host_dpi=case["host_dpi"])
     if suite == "xsettings":

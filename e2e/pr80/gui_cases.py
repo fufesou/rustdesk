@@ -12,7 +12,8 @@ from desktop import Blocked, Desktop, POLL_SECONDS, listening, run, video_marker
 from fixture import CURSOR_COLORS, HOST_SIZE, MARKERS, make_cursor
 from late_xsettings import late_xsettings
 from live_resolution import live_resolution
-from matrix import OVERLAY_STATES, OVERLAY_TARGETS, OVERLAY_TOLERANCE
+from matrix import OVERLAY_STATES, OVERLAY_TARGETS, OVERLAY_TOLERANCE, PROTOCOL_FIXTURE
+from mixed_drag import mixed_drag
 from overlay_scroll import OVERLAY_FULL, custom_scroll, scrolling_overlay
 from permission import keyboard_permission
 from protocol import DUAL_CURSOR_ID, REPLAY_DENSITY, REPLAY_IDS, observe, replay_peer
@@ -62,6 +63,8 @@ class GuiRun:
                 return late_xsettings(self)
             if self.case.suite == "resolution":
                 return live_resolution(self)
+            if self.case.suite == "drag" and self.case.host == PROTOCOL_FIXTURE:
+                return mixed_drag(self)
             self.host = self.desktop("host", self.case.host_dpi, "receiver")
             self.start_host()
             if self.case.suite == "drag":
