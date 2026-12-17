@@ -194,9 +194,9 @@ def assertion_error(case, assertions):
     if suite.startswith("overflow-"):
         return overflow_error(case, assertions)
     if suite == "drag" and case["host"] == PROTOCOL_FIXTURE:
-        for stage, side in (("before", 64), ("destination_cursor", 32), ("returned", 64)):
+        for stage, side in (("before", 64), ("held_hidpi", 32), ("returned", 64), ("destination_cursor", 32)):
             if (assertions.get(stage) or {}).get("size") != [side, side]:
-                return f"Missing held-drag cursor at {stage}"
+                return f"Missing mixed-DPI cursor at {stage}"
     if suite in PERMISSION_SUITES:
         return permission_error(assertions, host_dpi=case["host_dpi"])
     if suite == "xsettings":

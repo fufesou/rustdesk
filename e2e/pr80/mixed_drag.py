@@ -1,10 +1,10 @@
-"""Observe the cursor while a pressed pointer is routed to a second real window."""
+"""Check a held drag across Linux outputs, then route it to a second real window."""
 
 import json
 
 import message_pb2 as proto
 
-from assertions import Scene, await_view_style, connect, shape_pixels, validate_raster
+from assertions import GEOMETRY_ERROR, Scene, await_view_style, connect, shape_pixels, validate_raster
 from desktop import wait_for
 from protocol import REPLAY_IDS, cursor_data, replay_peer
 from scene import HOST_SIZE, MARKERS, PORT, make_cursor, video_markers
@@ -16,7 +16,7 @@ DENSITY = 2
 WINDOW_SIZE = (925, 690)
 LEFT, RIGHT = (10, 55), (1100, 55)
 SHAPE = "custom64"
-PRESS, RELEASE = 9, 10
+DRAG, PRESS, RELEASE = 8, 9, 10
 POSITION_ERROR = 4
 
 
@@ -39,7 +39,8 @@ def open_windows(run, origin):
     first = connect(viewer, binary, run.password)
     viewer.fit_window(first, WINDOW_SIZE, LEFT)
     initial = await_view_style(viewer, first, run.case.view)
-    viewer.xdo("mousemove", "--sync", *initial.screen_point(MARKERS[0][0]))
+    for point, _ in MARKERS:
+        viewer.xdo("mousemove", "--sync", *initial.screen_point(point))
     wait_for("No input on the first display", lambda: bool(origin.mouse_events))
     viewer.xdo("key", "--delay", 80, "ctrl+shift+k")
     wait_for("The viewer did not request both outputs", lambda: sorted(origin.streaming) == [0, 1])
@@ -59,7 +60,7 @@ def primary_scene(viewer, window):
     points = video_markers(image.crop((0, 0, primary_width, image.height)))
     if points:
         scene = Scene(box, image, points)
-        if abs(scene.ratio * HOST_SIZE[0] - primary_width) <= POSITION_ERROR:
+        if abs(scene.ratio - primary_width / HOST_SIZE[0]) <= GEOMETRY_ERROR:
             return scene
 
 
@@ -80,19 +81,10 @@ def native(viewer, source, density):
         raise AssertionError(f"{error}, last raster {last.evidence()}") from error
 
 
-def move(viewer, peer, scene, marker, expected):
-    start = len(peer.mouse_events)
-    viewer.xdo("mousemove", "--sync", *scene.screen_point(marker))
-
-    def at_target():
-        for event in peer.mouse_events[start:]:
-            if event[0] & 7 == 0 and max(abs(a - b) for a, b in zip(event[1:], expected)) <= POSITION_ERROR:
-                return event
-
-    try:
-        return wait_for(f"No routed movement at {expected}", at_target)
-    except AssertionError as error:
-        raise AssertionError(f"{error}, recent coordinates {peer.mouse_events[-4:]}") from error
+def movement(events, index, target, *, mask):
+    for event in events[index:]:
+        if event[0] == mask and max(abs(a - b) for a, b in zip(event[1:], target)) <= POSITION_ERROR:
+            return event
 
 
 def mixed_drag(run):
@@ -107,21 +99,35 @@ def mixed_drag(run):
         peer.connection().send(cursor_data=cursor_data(REPLAY_IDS[SHAPE], source, 0))
     start, end = [point for point, _ in MARKERS]
     target = (HOST_SIZE[0] + end[0] // DENSITY, end[1] // DENSITY)
-    move(viewer, origin, left, start, start)
+
+    def move(scene, marker, *, expected=None, mask=DRAG):
+        target = expected or marker
+        index = len(origin.mouse_events)
+        viewer.xdo("mousemove", "--sync", *scene.screen_point(marker))
+        return wait_for(f"No movement with mask {mask} at {target}",
+                        lambda: movement(origin.mouse_events, index, target, mask=mask))
+
+    move(left, start, mask=0)
     before = native(viewer, source, 1)
     index = len(origin.mouse_events)
     viewer.xdo("mousedown", 1)
     try:
         wait_for("Missing remote press", lambda: any(e[0] == PRESS for e in origin.mouse_events[index:]))
-        move(viewer, origin, left, end, end)
-        routed = move(viewer, origin, right, end, target)
+        move(left, end)
+        crossed = move(left, target)
         held = native(viewer, source, DENSITY)
-        if any(e[0] == RELEASE for e in origin.mouse_events[index:]):
-            raise AssertionError("The press ended before measuring the destination cursor")
-        move(viewer, origin, left, start, start)
+        back = move(left, start)
         returned = native(viewer, source, 1)
+        viewer.xdo("mousemove", "--sync", *right.screen_point(start))
+        routed = move(right, end, expected=target)
+        # During an X11 grab the cursor can stay with the original window until release.
+        grabbed = cursor_image(viewer.display).evidence()
+        if any(e[0] == RELEASE for e in origin.mouse_events[index:]):
+            raise AssertionError("The press ended before the routed drag")
     finally:
         viewer.xdo("mouseup", 1)
     wait_for("Missing remote release", lambda: any(e[0] == RELEASE for e in origin.mouse_events[index:]))
-    return {"input": [routed], "view_scales": [left.scales, right.scales], "destination_cursor": held,
-            "before": before, "returned": returned}
+    after = native(viewer, source, DENSITY)
+    return {"input": [crossed, back, routed], "view_scales": [left.scales, right.scales],
+            "before": before, "held_hidpi": held, "returned": returned,
+            "grabbed": grabbed, "destination_cursor": after}

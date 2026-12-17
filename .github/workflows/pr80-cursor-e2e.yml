@@ -119,7 +119,7 @@ jobs:
         run: |
           bash e2e/pr80/linux-build.sh apt-update
           sudo apt-get install -y -qq xvfb xdotool wmctrl openbox xsettingsd dbus-x11 x11-utils x11-xserver-utils \
-            libxcursor1 libxfixes3 libayatana-appindicator3-1 libegl1 libgl1-mesa-dri ffmpeg \
+            libxcursor1 libxfixes3 libayatana-appindicator3-1 libegl1 libgl1-mesa-dri libyuv0 ffmpeg \
             protobuf-compiler python3-protobuf python3-pil python3-zstandard
           if [[ "$PR80_SUITE" == zoom || "$PR80_SUITE" == overlay || "$PR80_SUITE" == permission* || "$PR80_SUITE" == thin-alpha ]]; then
             sudo apt-get install -y -qq tesseract-ocr tesseract-ocr-eng
