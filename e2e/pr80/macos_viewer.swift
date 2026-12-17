@@ -8,8 +8,7 @@ func reportCursor() throws {
     guard let cursor = NSCursor.currentSystem else { return }
     let image = cursor.image
     guard let bytes = image.tiffRepresentation, let bitmap = NSBitmapImageRep(data: bytes),
-          let color = bitmap.colorAt(x: bitmap.pixelsWide / 2, y: bitmap.pixelsHigh / 2)?
-            .usingColorSpace(.sRGB) else {
+          let color = bitmap.colorAt(x: bitmap.pixelsWide / 2, y: bitmap.pixelsHigh / 2) else {
         throw ProbeError.invalidImage
     }
     let rgb = [color.redComponent, color.greenComponent, color.blueComponent].map { Int(($0 * 255).rounded()) }
@@ -25,7 +24,6 @@ func post(_ kind: CGEventType, at point: CGPoint) throws {
 }
 
 func run(_ args: [String]) throws {
-    _ = NSApplication.shared
     switch args.first {
     case "display":
         guard let screen = NSScreen.screens.first else { throw ProbeError.noScreen }

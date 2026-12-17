@@ -2,6 +2,7 @@
 
 import base64
 from dataclasses import replace
+from io import BytesIO
 import json
 import math
 import os
@@ -12,7 +13,7 @@ import sys
 import time
 
 import imageio_ffmpeg
-from PIL import ImageGrab
+from PIL import ImageCms, ImageGrab
 
 from inputs import SOURCES
 from protocol import DUAL_CURSOR_ID, REPLAY_DENSITY, check_click, replay_peer
@@ -55,6 +56,10 @@ def wait_for(description, probe):
 
 def video_targets(screen_width):
     screen = ImageGrab.grab().convert("RGB")
+    # macOS screenshots can be tagged with a wide-gamut display profile.
+    if profile := screen.info.get("icc_profile"):
+        screen = ImageCms.profileToProfile(screen, ImageCms.ImageCmsProfile(BytesIO(profile)),
+                                           ImageCms.createProfile("sRGB"))
     points = video_markers(screen)
     if not points:
         return None
