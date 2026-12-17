@@ -25,6 +25,14 @@ WIN32_XOR_EVIDENCE = {
         "artifact_url": "https://github.com/fufesou/rustdesk/actions/runs/48975301155/artifacts/16619550000",
         "assertions": {"size": [34, 34], "hotspot": [18, 10]},
     },
+    "ea7ecddc989b2c48e883e5d564c42eaf47868da8": {
+        "test_commit": "fcc83d9de3afaddb2e042311b9691a6e1747f36d",
+        "runner": "windows-2022",
+        "runner_image": "win22",
+        "runner_image_version": "20261213.394.1",
+        "artifact_url": "https://github.com/fufesou/rustdesk/actions/runs/50044996076/artifacts/17117010363",
+        "assertions": {"size": [34, 34], "hotspot": [18, 10]},
+    },
 }
 
 WIN32_XOR_SESSION_EVIDENCE = {
