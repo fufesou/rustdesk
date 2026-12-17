@@ -34,13 +34,14 @@ class _Session extends Fake implements FFI {
   @override
   late final cursorModel = CursorModel(WeakReference(this));
 
-  Future<void> receive(String id, List<List<int>> tile) {
+  Future<void> receive(String id, List<List<int>> tile,
+      {int hotX = _hotX, int hotY = _hotY}) {
     final pixels = Uint8List.fromList([
       for (var y = 0; y < _size; y++)
         for (var x = 0; x < _size; x++)
           ...tile[((y % 2) * 2 + x % 2) % tile.length],
     ]);
-    return ffiModel.handleCursorData(id, _hotX, _hotY, _size, _size, pixels);
+    return ffiModel.handleCursorData(id, hotX, hotY, _size, _size, pixels);
   }
 }
 
@@ -103,6 +104,13 @@ void main() {
     session.ffiModel.updateLastCursorId(replay);
     session.ffiModel.handleCursorId(replay);
     expect(await display(0.5), resized);
+  });
+
+  test('rounded hotspot remains inside the shrunk CSS raster', () async {
+    session.ffiModel.pi.platform = kPeerPlatformWindows;
+    await session.receive('3', _straightTile, hotX: _size - 1, hotY: _size - 1);
+    final css = await display(0.5);
+    expect((css['hotx'], css['hoty']), (_size ~/ 2 - 1, _size ~/ 2 - 1));
   });
 
   test('Windows cursor keeps straight-alpha color', () async {

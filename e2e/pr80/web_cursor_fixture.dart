@@ -51,8 +51,8 @@ void main() {
 void showCursor(String id, img.Image image,
     {required double hotX, required double hotY}) {
   final raster = encodeWebCursor(image, hotX: hotX.round(), hotY: hotY.round());
-  final x = webCursorHotspot(hotX, raster.width);
-  final y = webCursorHotspot(hotY, raster.height);
+  final x = hotX.round().clamp(0, raster.width - 1);
+  final y = hotY.round().clamp(0, raster.height - 1);
   final target = html.document.querySelector('#$id')!;
   target.style.cursor =
       'url("data:image/rgba;base64,${base64Encode(raster.png)}") $x $y, auto';
