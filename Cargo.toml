@@ -1,0 +1,16 @@
+[workspace]
+
+[package]
+name = "pipe-probe"
+version = "0.1.0"
+edition = "2021"
+
+[[bin]]
+name = "pipe-probe"
+path = "probe.rs"
+
+[dependencies]
+tokio = { version = "=1.44.2", features = ["full"] }
+parity-tokio-ipc = { git = "https://github.com/rustdesk-org/parity-tokio-ipc", rev = "d0ae39bffe5d5a3e8d82a1b6bcb1ca5a9b2f1c01" }
+mio = "=1.0.3"
+windows-sys = { version = "=0.52.0", features = ["Win32_Foundation", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_IO", "Win32_System_Pipes", "Win32_System_Threading", "Win32_UI_Shell"] }

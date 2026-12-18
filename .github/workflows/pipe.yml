@@ -1,0 +1,88 @@
+name: Windows named pipe first read
+on:
+  push:
+    branches: [test/ipc-17500-261218]
+permissions:
+  contents: read
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-2025, windows-11-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9
+        with:
+          toolchain: stable
+      - name: Build probe against RustDesk pins and both sides of the Mio change
+        shell: pwsh
+        run: |
+          $os = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion'
+          Write-Output "Windows $($os.CurrentBuild).$($os.UBR) image=$env:ImageVersion"
+          rustc -vV
+          $revisions = [ordered]@{
+              baseline = ''
+              parent = '101e5b7c92b1b5f8abc0ba3eb81b264943e13e37'
+              patched = 'aa2fb046e5a1f09d7537d7e83acda8ed9a67827c'
+          }
+          $out = New-Item -ItemType Directory -Path 'C:\PipeProbe'
+          foreach ($case in $revisions.Keys) {
+              $revision = $revisions[$case]
+              $manifest = 'Cargo.toml'
+              if ($revision) {
+                  New-Item -ItemType Directory -Path $case | Out-Null
+                  $text = (Get-Content -LiteralPath Cargo.toml -Raw).Replace('=1.0.3','=1.2.5').Replace('"probe.rs"','"../probe.rs"')
+                  $patch = '[patch.crates-io]' + "`n" + 'mio = { git = "https://github.com/tokio-rs/mio", rev = "' + $revision + '" }'
+                  $manifest = "$case/Cargo.toml"
+                  $text + "`n" + $patch | Set-Content -LiteralPath $manifest
+              }
+              cargo build --manifest-path $manifest --target-dir target
+              if ($LASTEXITCODE) { throw "Build failed for $case" }
+              $tree = cargo tree -i mio --manifest-path $manifest --locked
+              $tree
+              if ($LASTEXITCODE -or ($revision -and $tree[0] -notmatch $revision)) { throw "Unexpected Mio for $case" }
+              Copy-Item -LiteralPath target/debug/pipe-probe.exe -Destination "$out\$case.exe"
+          }
+      - name: Compare Windows API and first read under both accounts
+        shell: pwsh
+        run: |
+          $random = [Convert]::ToBase64String([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
+          $password = ConvertTo-SecureString ("Qa7!" + $random) -AsPlainText -Force
+          $user = New-LocalUser -Name PipeTrial -Password $password
+          $group = Get-LocalGroup -SID 'S-1-5-32-545'
+          if ($user.SID.Value -notin (Get-LocalGroupMember -Group $group).SID.Value) {
+              Add-LocalGroupMember -Group $group -Member $user
+          }
+          $cred = [PSCredential]::new("$env:COMPUTERNAME\PipeTrial", $password)
+          $failed = @()
+          foreach ($account in 'runner','standard') {
+              foreach ($case in 'baseline','parent','patched') {
+                  Write-Output "Trial $account $case"
+                  $log = "$env:RUNNER_TEMP\$account-$case"
+                  $params = @{
+                      FilePath = "C:\PipeProbe\$case.exe"
+                      WorkingDirectory = 'C:\PipeProbe'
+                      WindowStyle = 'Hidden'
+                      RedirectStandardOutput = "$log.out"
+                      RedirectStandardError = "$log.err"
+                      PassThru = $true
+                  }
+                  if ($account -eq 'standard') { $params.Credential = $cred }
+                  $proc = Start-Process @params
+                  if (!$proc.WaitForExit(60000)) { $proc.Kill($true); throw "60s timeout" }
+                  $proc.WaitForExit()
+                  $results = Get-Content -LiteralPath "$log.out"
+                  $results
+                  Get-Content -LiteralPath "$log.err"
+                  $admin = ($account -eq 'runner').ToString().ToLowerInvariant()
+                  if ($proc.ExitCode -or !($results -match "^admin=$admin ") -or $results.Count -ne 5) {
+                      $failed += "$account-$case"
+                  }
+              }
+          }
+          if ($failed.Count) { throw "Failed trials $failed" }
