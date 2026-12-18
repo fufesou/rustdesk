@@ -28,7 +28,7 @@ jobs:
           $revisions = [ordered]@{
               baseline = ''
               parent = '101e5b7c92b1b5f8abc0ba3eb81b264943e13e37'
-              patched = 'aa2fb046e5a1f09d7537d7e83acda8ed9a67827c'
+              candidate = 'aa2fb046e5a1f09d7537d7e83acda8ed9a67827c'
           }
           $out = New-Item -ItemType Directory -Path 'C:\PipeProbe'
           foreach ($case in $revisions.Keys) {
@@ -46,7 +46,8 @@ jobs:
               $tree = cargo tree -i mio --manifest-path $manifest --locked
               $tree
               if ($LASTEXITCODE -or ($revision -and $tree[0] -notmatch $revision)) { throw "Unexpected Mio for $case" }
-              Copy-Item -LiteralPath target/debug/pipe-probe.exe -Destination "$out\$case.exe"
+              New-Item -ItemType Directory -Path "$out\$case" | Out-Null
+              Copy-Item -LiteralPath target/debug/pipe-probe.exe -Destination "$out\$case\pipe-probe.exe"
           }
       - name: Compare Windows API and first read under both accounts
         shell: pwsh
@@ -61,11 +62,11 @@ jobs:
           $cred = [PSCredential]::new("$env:COMPUTERNAME\PipeTrial", $password)
           $failed = @()
           foreach ($account in 'runner','standard') {
-              foreach ($case in 'baseline','parent','patched') {
+              foreach ($case in 'baseline','parent','candidate') {
                   Write-Output "Trial $account $case"
                   $log = "$env:RUNNER_TEMP\$account-$case"
                   $params = @{
-                      FilePath = "C:\PipeProbe\$case.exe"
+                      FilePath = "C:\PipeProbe\$case\pipe-probe.exe"
                       WorkingDirectory = 'C:\PipeProbe'
                       WindowStyle = 'Hidden'
                       RedirectStandardOutput = "$log.out"
