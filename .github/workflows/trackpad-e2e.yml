@@ -1,0 +1,121 @@
+name: Android trackpad receiver matrix
+
+on:
+  push:
+    branches: [e2e/pr15650-android-trackpad, e2e/pr17431-android-touchpad]
+    paths:
+      - .github/workflows/trackpad-e2e.yml
+      - e2e/trackpad/*.py
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: trackpad-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  compare:
+    if: github.repository == 'fufesou/rustdesk'
+    name: API ${{ matrix.api }} at ${{ matrix.dpi }} dpi to ${{ matrix.peer }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [29, 34, 36]
+        peer: ['1.5.5', '1.2.3']
+        dpi: [240]
+        include:
+          - {api: 34, dpi: 160, peer: '1.5.5'}
+          - {api: 34, dpi: 320, peer: '1.5.5'}
+          - {api: 34, dpi: 240, peer: android}
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          persist-credentials: false
+          sparse-checkout: e2e/trackpad
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          ref: b45cc38b2be82767262ad5f2ce0deb6c17227270
+          path: reference
+          persist-credentials: false
+          sparse-checkout: e2e/pr17002
+      - name: Verify and download the paired controllers
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          case "$GITHUB_REF_NAME" in
+            e2e/pr15650-android-trackpad)
+              build=7eaec2bdd045f4262dd5fda88508ff3ddee081ed
+              run=50506154872 ;;
+            e2e/pr17431-android-touchpad)
+              build=f887f632cedf9a4ad06237ef346a9bdd5210f67a
+              run=50506154886 ;;
+            *) exit 1 ;;
+          esac
+          mkdir -p "$RUNNER_TEMP/evidence"
+          [[ "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" --jq .head_sha)" == "$build" ]]
+          gh run watch "$run" -R "$GITHUB_REPOSITORY" --exit-status --interval 30
+          gh run download "$run" -R "$GITHUB_REPOSITORY" -n trackpad-pair -D "$RUNNER_TEMP/pair"
+          tree=$(git rev-parse HEAD:flutter)
+          cd "$RUNNER_TEMP/pair"
+          sha256sum -c SHA256SUMS
+          grep -Fx "build=$build" source.txt
+          grep -Fx "flutter_tree=$tree" source.txt
+          cp source.txt SHA256SUMS "$RUNNER_TEMP/evidence/"
+          echo "Job $GITHUB_SHA on $ImageOS $ImageVersion" | tee -a "$RUNNER_TEMP/evidence/source.txt"
+          cat "$RUNNER_TEMP/evidence/source.txt" >> "$GITHUB_STEP_SUMMARY"
+          echo 'REPRODUCED marks a missing behavior on master. GAP marks a non-target case missing on both builds. A loss against master fails the job.' >> "$GITHUB_STEP_SUMMARY"
+      - name: Install the pinned X11 receiver
+        if: matrix.peer != 'android'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PEER: ${{ matrix.peer }}
+        run: |
+          cd "$RUNNER_TEMP"
+          deb="rustdesk-$PEER-x86_64.deb"
+          case "$PEER" in
+            1.5.5)
+              gh run download 50278137364 -R "$GITHUB_REPOSITORY" -n "$deb"
+              [[ "$(dpkg-deb -f "$deb" Version)" == "$PEER"* ]] ;;
+            1.2.3)
+              gh release download "$PEER" -R rustdesk/rustdesk -p "$deb"
+              echo "bfa6ba63b2745ace87b2cdd4900de59dca339272a8fdf60a80f1702036b71178  $deb" | sha256sum -c - ;;
+            *) exit 1 ;;
+          esac
+          sha256sum "$deb" | tee -a evidence/SHA256SUMS
+          dpkg-deb -x "$deb" desktop
+          src=/etc/apt/sources.list.d/ubuntu.sources
+          sudo apt-get -o Dir::Etc::sourcelist="$src" -o Dir::Etc::sourceparts=- update -qq
+          sudo apt-get -y -qq install xvfb xauth openbox dbus-x11 xinput xdotool libayatana-appindicator3-1 \
+            libgtk-3-0t64 libegl1 libgl1-mesa-dri libxcb-randr0 libxcb-shape0 libxcb-xfixes0 libasound2t64 \
+            libva-drm2 libva-x11-2 libvdpau1 libgstreamer-plugins-base1.0-0 gstreamer1.0-pipewire
+          if [[ "$PEER" == 1.5.5 ]]; then sudo apt-get -y -qq satisfy "$(dpkg-deb -f "$deb" Depends)"; fi
+      - name: Enable KVM on this hosted runner
+        run: |
+          sudo chmod a+rw /dev/kvm
+          [[ -c /dev/kvm && -r /dev/kvm && -w /dev/kvm ]]
+      - uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        with:
+          api-level: ${{ matrix.api }}
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          ram-size: 3072M
+          disk-size: 4096M
+          emulator-options: -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -camera-back none
+          script: PYTHONPATH="$PWD/reference/e2e/pr17002" dbus-run-session -- xvfb-run -a -s '-screen 0 1280x800x24 -nolisten tcp' /usr/bin/python3 -u e2e/trackpad/run.py ${{ matrix.api }} ${{ matrix.dpi }} ${{ matrix.peer }}
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: always()
+        with:
+          name: observations-${{ matrix.api }}-${{ matrix.dpi }}-${{ matrix.peer }}
+          path: ${{ runner.temp }}/evidence
+          if-no-files-found: error
+          retention-days: 7
+          overwrite: true
