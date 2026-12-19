@@ -330,6 +330,48 @@ jobs:
           targets: ${{ matrix.job.target }}
           components: "rustfmt"
 
+      - &patch-windows-mio
+        name: Apply and verify the Mio 1.0.3 named pipe fix
+        shell: python
+        run: |
+          import hashlib, os, subprocess, tarfile, urllib.request
+          from pathlib import Path
+
+          temp = Path(os.environ["RUNNER_TEMP"])
+          mio = temp / "mio-1.0.3"
+          archive = temp / "mio-1.0.3.crate"
+          digest = "2886843bf800fba2e3377cff24abf6379b4c4d5c6681eaf9ea5b0d15090450bd"
+          urllib.request.urlretrieve(f"https://static.crates.io/crates/mio/{archive.name}", archive)
+          if hashlib.sha256(archive.read_bytes()).hexdigest() != digest:
+              raise SystemExit("Mio archive checksum mismatch")
+          with tarfile.open(archive) as package:
+              package.extractall(temp, filter="data")
+          patch = Path(".github/patches/mio-1.0.3-windows-pipe-536.diff").read_bytes()
+          subprocess.run(["git", "-c", "core.autocrlf=false", "apply", "--whitespace=error", "-"],
+                         cwd=mio, input=patch.replace(b"\r\n", b"\n"), check=True)
+          blob = subprocess.check_output(["git", "hash-object", "--no-filters", "src/sys/windows/named_pipe.rs"],
+                                         cwd=mio, text=True).strip()
+          if blob != "c08c6cfe77c945a42efe95e58adf47bb3e2bf40c":
+              raise SystemExit("Unexpected patched named_pipe.rs")
+
+          # Use the same locked graph, changing only the source of Mio 1.0.3.
+          manifest = Path("Cargo.toml")
+          section = "[patch.crates-io]"
+          override = f'{section}\nmio = {{ path = "{mio.as_posix()}" }}'
+          manifest.write_text(manifest.read_text(encoding="utf-8").replace(section, override), encoding="utf-8")
+          lock = Path("Cargo.lock")
+          source = 'source = "registry+https://github.com/rust-lang/crates.io-index"\n'
+          entry = source + f'checksum = "{digest}"\n'
+          contents = lock.read_text(encoding="utf-8")
+          if contents.count(entry) != 1:
+              raise SystemExit("Expected the locked Mio 1.0.3 registry entry")
+          lock.write_text(contents.replace(entry, ""), encoding="utf-8")
+          tree = subprocess.check_output(["cargo", "tree", "--locked", "-p", "tokio@1.44.2",
+                                          "--depth", "1", "--prefix", "none"], text=True)
+          print(tree)
+          if f"mio v1.0.3 ({mio})" not in tree:
+              raise SystemExit("Tokio did not resolve the patched Mio")
+
       - name: Setup vcpkg with Github Actions binary cache
         uses: lukka/run-vcpkg@b1a0dd252f06b9e25b3c022a9a03bd7a427fb6a2 # v11
         with:
@@ -685,6 +727,8 @@ jobs:
             --target ${{ matrix.job.target }} --component rustfmt \
             --profile minimal --no-self-update --force-non-host
           rustup default nightly-2023-10-13-${{ matrix.job.target }} --force-non-host
+
+      - *patch-windows-mio
 
       - name: Setup vcpkg with Github Actions binary cache
         uses: lukka/run-vcpkg@b1a0dd252f06b9e25b3c022a9a03bd7a427fb6a2 # v11
