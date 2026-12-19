@@ -1,0 +1,144 @@
+name: Android trackpad comparison builds
+
+on:
+  push:
+    branches: [e2e/pr15650-android-trackpad, e2e/pr17431-android-touchpad]
+    paths:
+      - .github/workflows/trackpad-build.yml
+      - e2e/trackpad/Replay.java
+      - e2e/trackpad/device.c
+      - flutter/**
+
+permissions:
+  actions: read
+  contents: read
+
+env:
+  MASTER: '15624fb6f84f6edd4fc4b2e45f3ef13e168c4383'
+  NATIVE_RUN: '50278137364'
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build:
+    if: github.repository == 'fufesou/rustdesk'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            e2e/trackpad
+            flutter/lib
+            flutter/android/app/src/main/kotlin
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          ref: ${{ env.MASTER }}
+          path: app
+          submodules: recursive
+          persist-credentials: false
+      - name: Verify source trees and fetch the shared Rust runtime
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          case "$GITHUB_REF_NAME" in
+            e2e/pr15650-android-trackpad)
+              pr=b4c99e0e50ca59c7fa9d88e863bbb0bb4668f0a6
+              tree=dfec9124ca54c43039e3f4e0e7d5c2e69c8d94f8 ;;
+            e2e/pr17431-android-touchpad)
+              pr=45d917c61405ab22228a659fdd70214cb236e2be
+              tree=6753ca4d285f5e7828eb60965a4b24f3e9c886f0 ;;
+            *) exit 1 ;;
+          esac
+          [[ "$(git rev-parse HEAD:flutter)" == "$tree" ]]
+          [[ "$(git -C app rev-parse HEAD)" == "$MASTER" ]]
+          run="repos/$GITHUB_REPOSITORY/actions/runs/$NATIVE_RUN"
+          [[ "$(gh api "$run" --jq .head_sha)" == "$MASTER" ]]
+          gh run download "$NATIVE_RUN" -R "$GITHUB_REPOSITORY" -n bridge-artifact -D app
+          gh run download "$NATIVE_RUN" -R "$GITHUB_REPOSITORY" -n librustdesk.so.x86_64-linux-android -D "$RUNNER_TEMP/native"
+          mkdir "$RUNNER_TEMP/pair"
+          printf 'master=%s\npr=%s\nflutter_tree=%s\nbuild=%s\nnative_run=%s\n' \
+            "$MASTER" "$pr" "$tree" "$GITHUB_SHA" "$NATIVE_RUN" | tee "$RUNNER_TEMP/pair/source.txt" >> "$GITHUB_STEP_SUMMARY"
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
+        with:
+          flutter-version: '3.24.5'
+          channel: stable
+      - uses: nttld/setup-ndk@ed92fe6cadad69be94a966a7ee3271275e62f779 # v1
+        id: ndk
+        with:
+          ndk-version: r28c
+          add-to-path: false
+      - name: Package the Android controller
+        env:
+          NDK: ${{ steps.ndk.outputs.ndk-path }}
+          CARGO_NET_GIT_FETCH_WITH_CLI: 'true'
+          GRADLE_USER_HOME: ${{ runner.temp }}/trackpad-gradle
+          # Set to https://repo.maven.apache.org/maven2/ to restore Gradle's default endpoint.
+          TRACKPAD_MAVEN_CENTRAL_URL: https://maven-central.storage-download.googleapis.com/maven2/
+        run: |
+          export JAVA_HOME="$JAVA_HOME_17_X64"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          mkdir -p "$GRADLE_USER_HOME/init.d"
+          cat > "$GRADLE_USER_HOME/init.d/trackpad-central.gradle" <<'GRADLE'
+          def central = URI.create(System.getenv('TRACKPAD_MAVEN_CENTRAL_URL'))
+          def configureCentral = { repositories ->
+              repositories.withType(MavenArtifactRepository).configureEach { repository ->
+                  if (repository.url?.host == 'repo.maven.apache.org') {
+                      repository.url = central
+                  }
+              }
+          }
+          gradle.settingsEvaluated { settings ->
+              configureCentral(settings.dependencyResolutionManagement.repositories)
+              configureCentral(settings.pluginManagement.repositories)
+          }
+          gradle.beforeProject { project ->
+              configureCentral(project.repositories)
+              configureCentral(project.buildscript.repositories)
+          }
+          GRADLE
+          echo "Maven Central endpoint: $TRACKPAD_MAVEN_CENTRAL_URL"
+          cargo metadata --manifest-path app/Cargo.toml --locked --format-version 1 > "$RUNNER_TEMP/cargo-metadata.json"
+          sdk=$(dirname "$(dirname "$(command -v flutter)")")
+          git -C "$sdk" apply "$PWD/app/.github/patches/flutter_3.24.4_dropdown_menu_enableFilter.diff"
+          cd app/flutter
+          flutter pub get --enforce-lockfile
+          sed -i 's/signingConfigs.release/signingConfigs.debug/' android/app/build.gradle
+          sed -i 's/-Xmx1024M/-Xmx2g/' android/gradle.properties
+          jni=android/app/src/main/jniLibs/x86_64
+          mkdir -p "$jni"
+          cp "$RUNNER_TEMP/native/liblibrustdesk.so" "$jni/librustdesk.so"
+          cp "$NDK/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/x86_64-linux-android/libc++_shared.so" "$jni/"
+          pair="$RUNNER_TEMP/pair"
+          "$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/x86_64-linux-android29-clang" \
+            -Wall -Werror ../../e2e/trackpad/device.c -o "$pair/device"
+          main=android/app/src/main
+          mkdir -p "$main/java/com/carriez/flutter_hbb"
+          cp ../../e2e/trackpad/Replay.java "$main/java/com/carriez/flutter_hbb/"
+          sed -i '/<application$/a\        android:testOnly="true"' "$main/AndroidManifest.xml"
+          sed -i '/<\/manifest>/i\    <instrumentation android:name=".Replay" android:targetPackage="com.carriez.flutter_hbb" />' "$main/AndroidManifest.xml"
+          grep -q 'android:name=".Replay"' "$main/AndroidManifest.xml"
+          build_controller() {
+            flutter build apk --no-pub --release --target-platform android-x64 --split-per-abi
+            cp build/app/outputs/flutter-apk/app-x86_64-release.apk "$pair/$1.apk"
+            unzip -p "$pair/$1.apk" lib/x86_64/librustdesk.so | sha256sum > "$pair/$1.native"
+          }
+          build_controller master
+          git -C ../.. archive HEAD:flutter lib android/app/src/main/kotlin | tar -xf -
+          build_controller candidate
+          cd "$pair"
+          cmp master.native candidate.native
+          if cmp -s master.apk candidate.apk; then
+            echo "::error::The two APKs are identical"
+            exit 1
+          fi
+          sha256sum device master.apk candidate.apk source.txt | tee SHA256SUMS
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: trackpad-pair
+          path: ${{ runner.temp }}/pair
+          if-no-files-found: error
+          retention-days: 7

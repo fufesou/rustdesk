@@ -1,0 +1,169 @@
+package com.carriez.flutter_hbb;
+
+import android.app.Activity;
+import android.app.Instrumentation;
+import android.content.BroadcastReceiver;
+import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.HandlerThread;
+import android.os.SystemClock;
+import android.view.InputDevice;
+import android.view.MotionEvent;
+import android.view.View;
+
+import java.util.concurrent.atomic.AtomicReference;
+
+/** Installed only in the disposable test APK. Dispatch through the real Android activity. */
+public final class Replay extends Instrumentation {
+    private static final String ACTION = "com.carriez.flutter_hbb.TRACKPAD_TEST";
+    private static final String PAD = "RustDesk test touchpad";
+    private static final int NO_DEVICE = -1;
+    private static final int FRAME_MS = 48;
+    private static final int X = 330, Y = 560;
+    private static final int PAN_START = 4, PAN_UPDATE = 5, PAN_END = 6;
+    private final StringBuffer touches = new StringBuffer();
+    private Activity activity;
+    private int pad;
+    private long down;
+
+    @Override public void onCreate(Bundle arguments) {
+        super.onCreate(arguments);
+        start();
+    }
+
+    @Override public void onStart() {
+        Context context = getTargetContext();
+        Intent launch = context.getPackageManager().getLaunchIntentForPackage(context.getPackageName());
+        activity = startActivitySync(launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        pad = findPad();
+        HandlerThread worker = new HandlerThread("event-replay");
+        worker.start();
+        BroadcastReceiver receiver = new BroadcastReceiver() {
+            @Override public void onReceive(Context c, Intent request) {
+                try {
+                    String result = execute(request.getStringExtra("frames"));
+                    setResult(Activity.RESULT_OK, result, null);
+                } catch (RuntimeException error) {
+                    setResult(Activity.RESULT_CANCELED, error.toString(), null);
+                }
+            }
+        };
+        context.registerReceiver(receiver, new IntentFilter(ACTION), "android.permission.DUMP",
+                new Handler(worker.getLooper()), Context.RECEIVER_EXPORTED);
+    }
+
+    static int findPad() {
+        for (int id : InputDevice.getDeviceIds()) {
+            InputDevice device = InputDevice.getDevice(id);
+            if (device != null && PAD.equals(device.getName()) &&
+                    device.supportsSource(InputDevice.SOURCE_TOUCHPAD)) return id;
+        }
+        return NO_DEVICE;
+    }
+
+    private String execute(String input) {
+        if ("ready".equals(input)) return pad == NO_DEVICE ? "no-pad" : "touchpad";
+        if (input.startsWith("receiver")) return receiver(input);
+        for (String row : input.split("/")) {
+            String[] parts = row.split(",");
+            MotionEvent event = frame(parts);
+            try {
+                onUi(() -> dispatch(event));
+            } finally {
+                event.recycle();
+            }
+            SystemClock.sleep(FRAME_MS);
+        }
+        return "dispatched";
+    }
+
+    private void onUi(Runnable task) {
+        AtomicReference<RuntimeException> failure = new AtomicReference<>();
+        runOnMainSync(() -> {
+            try {
+                task.run();
+            } catch (RuntimeException error) {
+                failure.set(error);
+            }
+        });
+        if (failure.get() != null) throw failure.get();
+    }
+
+    private void dispatch(MotionEvent event) {
+        if (!activity.hasWindowFocus()) throw new IllegalStateException("No app focus");
+        int action = event.getActionMasked();
+        if (action == MotionEvent.ACTION_HOVER_MOVE || action == MotionEvent.ACTION_SCROLL) {
+            activity.dispatchGenericMotionEvent(event);
+        } else {
+            activity.dispatchTouchEvent(event);
+        }
+    }
+
+    private MotionEvent frame(String[] parts) {
+        String kind = parts[0];
+        int action = Integer.parseInt(parts[1]);
+        int buttons = Integer.parseInt(parts[2]);
+        long now = SystemClock.uptimeMillis();
+        if (action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_HOVER_MOVE)
+            down = now;
+        MotionEvent.PointerProperties pointer = new MotionEvent.PointerProperties();
+        pointer.id = 0;
+        pointer.toolType = kind.equals("mouse") ? MotionEvent.TOOL_TYPE_MOUSE : MotionEvent.TOOL_TYPE_FINGER;
+        MotionEvent.PointerCoords point = new MotionEvent.PointerCoords();
+        point.x = Float.parseFloat(parts[3]);
+        point.y = Float.parseFloat(parts[4]);
+        if (action == MotionEvent.ACTION_SCROLL) point.setAxisValue(MotionEvent.AXIS_VSCROLL, 1);
+        MotionEvent.PointerProperties[] pointers = {pointer};
+        MotionEvent.PointerCoords[] points = {point};
+        int device = kind.equals("pad") || kind.equals("swipe") ? pad : NO_DEVICE;
+        if (kind.equals("swipe")) {
+            if (Build.VERSION.SDK_INT < 34 || device == NO_DEVICE)
+                throw new IllegalStateException("Classified input requires Android 14 and a touchpad");
+            MotionEvent swipe = MotionEvent.obtain(down, now, action, 1, pointers, points, 0,
+                    buttons, 1, 1, device, 0, InputDevice.SOURCE_MOUSE, 0, 0,
+                    MotionEvent.CLASSIFICATION_TWO_FINGER_SWIPE);
+            if (swipe.getDevice() == null ||
+                    swipe.getClassification() != MotionEvent.CLASSIFICATION_TWO_FINGER_SWIPE)
+                throw new IllegalStateException("Lost swipe classification or device");
+            return swipe;
+        }
+        int source = kind.equals("touch") ? InputDevice.SOURCE_TOUCHSCREEN : InputDevice.SOURCE_MOUSE;
+        return MotionEvent.obtain(down, now, action, 1, pointers, points, 0, buttons,
+                1, 1, device, 0, source, 0);
+    }
+
+    private String receiver(String command) {
+        InputService service = InputService.Companion.getCtx();
+        if (service == null) return "no-service";
+        if ("receiver-init".equals(command)) {
+            onUi(() -> {
+                View target = new View(activity);
+                target.setOnTouchListener((view, event) -> {
+                    touches.append(event.getActionMasked()).append(',');
+                    return true;
+                });
+                activity.setContentView(target);
+            });
+            return "listening";
+        }
+        if ("receiver-read".equals(command)) return "touches-" + touches;
+        touches.setLength(0);
+        if (!command.equals("receiver-orphan")) sendPan(service, PAN_START);
+        sendPan(service, PAN_UPDATE);
+        if (!command.equals("receiver-interrupt")) sendPan(service, PAN_END);
+        return "sent";
+    }
+
+    private void sendPan(InputService service, int mask) {
+        final int distance = 80;
+        onUi(() -> {
+            if (mask == PAN_UPDATE) service.onTouchInput(mask, 0, distance);
+            else service.onTouchInput(mask, X, mask == PAN_START ? Y : Y - distance);
+        });
+        SystemClock.sleep(FRAME_MS);
+    }
+}
