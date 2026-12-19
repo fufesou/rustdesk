@@ -34,17 +34,23 @@ jobs:
           rustc -vV
           python prepare.py
           $out = New-Item -ItemType Directory -Path 'C:\PipeProbe'
+          $binaries = @{}
           foreach ($kind in 'native','posted') {
               foreach ($version in 'stock','backport','latest') {
                   $case = "$kind-$version"
                   $manifest = "$case/Cargo.toml"
-                  cargo build --manifest-path $manifest --target-dir target
+                  cargo build --manifest-path $manifest --target-dir "$case/target"
                   $tree = cargo tree -i mio --manifest-path $manifest --locked
                   $tree
                   $path = (Resolve-Path "$case/mio").Path
                   if (-not $tree[0].Contains($path)) { throw "Unexpected Mio for $case" }
                   New-Item -ItemType Directory -Path "$out\$case" | Out-Null
-                  Copy-Item -LiteralPath target/debug/pipe-probe.exe -Destination "$out\$case\pipe-probe.exe"
+                  $binary = "$case/target/debug/pipe-probe.exe"
+                  $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $binary).Hash
+                  if ($binaries.ContainsKey($hash)) { throw "$case duplicates $($binaries[$hash])" }
+                  $binaries[$hash] = $case
+                  Write-Output "$case sha256=$hash"
+                  Copy-Item -LiteralPath $binary -Destination "$out\$case\pipe-probe.exe"
               }
           }
       - name: Compare Windows API and first read under both accounts
@@ -81,7 +87,13 @@ jobs:
                       $proc.WaitForExit()
                       $results = Get-Content -LiteralPath "$log.out"
                       $results
-                      Get-Content -LiteralPath "$log.err"
+                      $err = @(Get-Content -LiteralPath "$log.err")
+                      $posts = @($err -match '^probe: posted 536$').Count
+                      $err | Where-Object { $_ -ne 'probe: posted 536' }
+                      Write-Output "injected_count=$posts"
+                      if (($kind -eq 'posted' -and $posts -lt 20) -or ($kind -eq 'native' -and $posts)) {
+                          $failed += "$account-$case-$mode (invalid injection count)"
+                      }
                       $admin = ($account -eq 'runner').ToString().ToLowerInvariant()
                       $total = @($results -match '^total_first_read_536_client_eof=')
                       if ($proc.ExitCode -or !($results -match "^admin=$admin ") -or $total.Count -ne 1) {

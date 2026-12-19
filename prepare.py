@@ -31,6 +31,7 @@ POST = r"""
                         port.post(packet).expect("test completion failed");
                     });
                 }
+                eprintln!("probe: posted 536");
                 return Ok(RETURN_VALUE);
             }"""
 
