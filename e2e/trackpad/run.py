@@ -1,0 +1,170 @@
+"""Drive both builds through the same direct RustDesk session on an isolated AVD."""
+
+from contextlib import ExitStack
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import time
+
+import ime
+from cases import Comparison, EVENTS, broadcast, stroke, measure, matches
+from ime import APP, TEMP, adb, shell, wait_for
+
+PAIR = TEMP / "pair"
+DEVICE = "/data/local/tmp/rd-pad"
+SERVICE = f"{APP}/.InputService"
+BUILDS = ("master", "candidate")
+READY_SECONDS = 60
+DISPATCH_SECONDS = 0.6
+
+
+def process(resources, command, log, **options):
+    proc = resources.enter_context(subprocess.Popen(command, stdout=log, stderr=log, **options))
+    resources.callback(proc.terminate)
+    return proc
+
+
+def start_host(resources, peer):
+    os.environ.update(XDG_CONFIG_HOME=str(TEMP / "config"), XDG_RUNTIME_DIR=str(TEMP / "runtime"),
+                      XDG_SESSION_TYPE="x11", GDK_BACKEND="x11", RUSTDESK_FORCED_DISPLAY_SERVER="x11",
+                      NO_AT_BRIDGE="1", LIBGL_ALWAYS_SOFTWARE="1")
+    Path(os.environ["XDG_RUNTIME_DIR"]).mkdir(mode=0o700)
+    ime.configure_host()
+    folder = "lib" if peer == "1.2.3" else "share"
+    binary = TEMP / "desktop/usr" / folder / "rustdesk/rustdesk"
+    log = resources.enter_context((TEMP / "private-host.log").open("w"))
+    process(resources, ["openbox"], log)
+    server = process(resources, [binary, "--server"], log)
+    wait_for("RustDesk server not listening", ime.listening, READY_SECONDS)
+    capture = resources.enter_context(EVENTS.open("w"))
+    observer = process(resources, ["stdbuf", "-oL", "xinput", "test-xi2", "--root"], capture)
+    return server, observer
+
+
+def setup_device(resources, suite):
+    adb("wait-for-device")
+    actual = int(shell("getprop", "ro.build.version.sdk"))
+    if actual != suite.api:
+        raise RuntimeError(f"Unexpected emulator API {actual}")
+    shell("wm", "size", f"{ime.WIDTH}x{ime.HEIGHT}")
+    shell("wm", "density", str(suite.density))
+    shell("settings", "put", "secure", "immersive_mode_confirmations", "confirmed")
+    shell("input", "keyevent", "KEYCODE_WAKEUP")
+    shell("wm", "dismiss-keyguard")
+    adb("push", str(PAIR / "device"), DEVICE)
+    shell("chmod", "755", DEVICE)
+    pad = process(resources, ["adb", "shell", "-T", "su", "0", DEVICE], None, stdin=subprocess.PIPE)
+    resources.callback(pad.stdin.close)
+    wait_for("Android did not register the virtual pad",
+             lambda: "RustDesk test touchpad" in shell("dumpsys", "input"))
+    return pad
+
+
+def start_app(resources, suite, mode):
+    apk = PAIR / f"{suite.label}.apk"
+    adb("install", "--no-incremental", "-t", "-r", "-g", str(apk), timeout=120)
+    if shell("pm", "clear", APP) != "Success":
+        raise RuntimeError("Cannot clear disposable test app data")
+    ime.write_phone_options("RustDesk2.toml", ime.OFFLINE_OPTIONS)
+    ime.write_phone_options("RustDesk_local.toml", f"touch-mode = '{mode}'\n")
+    log = resources.enter_context((TEMP / f"{suite.label}-instrument.log").open("w"))
+    proc = process(resources, ["adb", "shell", "am", "instrument", "-w", APP + "/.Replay"], log)
+    resources.callback(ime.shell, "am", "force-stop", APP)
+
+    def ready():
+        if proc.poll() is not None:
+            raise RuntimeError("Instrumentation ended before the replay was ready")
+        return broadcast("ready")
+
+    capability = wait_for("Activity not ready", ready, READY_SECONDS)
+    if capability != "touchpad" and suite.api >= 34:
+        raise RuntimeError("InputDevice does not advertise SOURCE_TOUCHPAD")
+    print(f"{suite.label} API {suite.api}, device={capability}, touch-mode={mode}", flush=True)
+
+
+def connect():
+    ime.connect()
+    return wait_for("No remote toolbar", ime.toolbar, READY_SECONDS)
+
+
+def confirm_close():
+    for node in ime.screen().iter("node"):
+        if node.get("package") != APP:
+            continue
+        if "OK" in (node.get("text"), node.get("content-desc")):
+            x, y, right, bottom = map(int, re.findall(r"\d+", node.get("bounds")))
+            return (x + right) // 2, (y + bottom) // 2
+    return None
+
+
+def reconnect(suite):
+    toolbar = wait_for("Missing disconnect button", ime.toolbar)
+    if suite.pr == "15650" and suite.label == "candidate":
+        opening = measure(stroke("xiaomi", "up", suite.density, interrupt=True))
+        suite.record("interrupt during scroll", "PASS" if matches("up", opening) else "FAIL", opening)
+    ime.tap(*toolbar[0])
+    ime.tap(*wait_for("No disconnect confirmation", confirm_close))
+    connect()
+    suite.after_reconnect()
+
+
+def receiver_checks(suite):
+    shell("settings", "put", "secure", "enabled_accessibility_services", SERVICE)
+    shell("settings", "put", "secure", "accessibility_enabled", "1")
+    wait_for("AccessibilityService not bound", lambda: broadcast("receiver-init") == "listening")
+    for name in ("valid", "orphan", "interrupt", "restart"):
+        if broadcast("receiver-" + name) != "sent":
+            raise RuntimeError(f"Receiver did not handle {name}")
+        time.sleep(DISPATCH_SECONDS)
+        observed = broadcast("receiver-read")
+        if not observed.startswith("touches-"):
+            raise RuntimeError("Receiver observation unavailable")
+        events = observed.removeprefix("touches-").strip(",").split(",") if observed != "touches-" else []
+        ok = "0" in events and "2" in events and events[-1] == "1"
+        if name == "orphan":
+            ok = not events
+        if name == "interrupt":
+            ok = "0" in events and "1" not in events
+        outcome = "PASS" if ok else "FAIL"
+        if name in ("orphan", "restart") and suite.label == "master" and not ok:
+            outcome = "REPRODUCED"
+        suite.record("Android service " + name, outcome, events)
+    shell("settings", "put", "secure", "enabled_accessibility_services", '""')
+
+
+def exercise(suite, peer):
+    with ExitStack() as resources:
+        start_app(resources, suite, "N")
+        if peer == "android":
+            receiver_checks(suite)
+            return
+        connect()
+        suite.exercise()
+        reconnect(suite)
+    with ExitStack() as resources:
+        start_app(resources, suite, "Y")
+        connect()
+        suite.check("touch mode drag", stroke("touch", "left", suite.density), "drag")
+
+
+def main():
+    api, density, peer = sys.argv[1:]
+    pr = os.environ["GITHUB_REF_NAME"].split("/pr")[1].split("-")[0]
+    suite = Comparison(pr, int(api), int(density))
+    print(f"::add-mask::{ime.PASSWORD}", flush=True)
+    with ExitStack() as resources:
+        pad = setup_device(resources, suite)
+        monitors = [] if peer == "android" else start_host(resources, peer)
+        for label in BUILDS:
+            suite.label = label
+            exercise(suite, peer)
+            if any(proc.poll() is not None for proc in [pad, *monitors]):
+                raise RuntimeError("An input device, server or event observer stopped")
+    if suite.failures:
+        raise AssertionError("\n".join(suite.failures))
+
+
+if __name__ == "__main__":
+    main()
