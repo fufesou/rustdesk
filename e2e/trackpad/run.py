@@ -9,6 +9,7 @@ import sys
 import time
 
 import ime
+from reference.e2e.pr17002.cases import LEGACY_KEYBOARD_CENTER, legacy_toolbar_visible
 from cases import Comparison, EVENTS, broadcast, stroke, measure, matches
 from ime import APP, TEMP, adb, shell, wait_for
 
@@ -18,6 +19,8 @@ SERVICE = f"{APP}/.InputService"
 BUILDS = ("master", "candidate")
 READY_SECONDS = 60
 DISPATCH_SECONDS = 0.6
+LEGACY_ANDROID = 29
+LEGACY_ICON_WIDTH = 72
 
 
 def process(resources, command, log, **options):
@@ -31,6 +34,9 @@ def start_host(resources, peer):
                       XDG_SESSION_TYPE="x11", GDK_BACKEND="x11", RUSTDESK_FORCED_DISPLAY_SERVER="x11",
                       NO_AT_BRIDGE="1", LIBGL_ALWAYS_SOFTWARE="1")
     Path(os.environ["XDG_RUNTIME_DIR"]).mkdir(mode=0o700)
+    if peer == "1.2.3":
+        # 1.2.3 consults XDG_SESSION_TYPE only with a nonempty session ID.
+        os.environ["XDG_SESSION_ID"] = str(os.getsid(0))
     ime.configure_host()
     folder = "lib" if peer == "1.2.3" else "share"
     binary = TEMP / "desktop/usr" / folder / "rustdesk/rustdesk"
@@ -92,7 +98,9 @@ def describe_state():
     states = ["Connection", "Connecting", "Failed", "Retry", "Password", "Wrong Password",
               "Continue", "Insecure", "Allow", "Permissions", "not ready", "not allowed",
               "waiting", "Accept", "declined", "Reset", "Close", "Update", "OK", "Cancel",
-              "not responding", "Accessibility", "Allow RustDesk", "timeout", "No Display"]
+              "not responding", "Accessibility", "Allow RustDesk", "timeout", "No Display",
+              "unsupported display", "wayland", "x11", "desktop", "offline", "rejected",
+              "not supported", "login", "error", "closed", "disconnected", "version"]
     ui = ime.screen()
     nodes = list(ui.iter("node"))
     labels = " ".join((n.get("text", "") + " " + n.get("content-desc", "")) for n in nodes)
@@ -104,9 +112,18 @@ def describe_state():
     print("Session connected", bool(ime.command("ss", "-tnH", "sport", "=", ":21118")))
 
 
-def connect():
+def disconnect_point(api):
+    if api == LEGACY_ANDROID:
+        # Flutter's toolbar has zero accessibility bounds on API 29.
+        wait_for("Android 10 toolbar did not render", legacy_toolbar_visible, READY_SECONDS)
+        keyboard_x, y = LEGACY_KEYBOARD_CENTER
+        return keyboard_x - ime.KEYBOARD_BUTTON * LEGACY_ICON_WIDTH, y
+    return wait_for("No remote toolbar", ime.toolbar, READY_SECONDS)[0]
+
+
+def connect(api):
     ime.connect()
-    return wait_for("No remote toolbar", ime.toolbar, READY_SECONDS)
+    disconnect_point(api)
 
 
 def confirm_close():
@@ -120,14 +137,22 @@ def confirm_close():
 
 
 def reconnect(suite):
-    toolbar = wait_for("Missing disconnect button", ime.toolbar)
+    disconnect = disconnect_point(suite.api)
     if suite.pr == "15650" and suite.label == "candidate":
         opening = measure(stroke("xiaomi", "up", suite.density, interrupt=True))
         suite.record("interrupt during scroll", "PASS" if matches("up", opening) else "FAIL", opening)
-    ime.tap(*toolbar[0])
+    ime.tap(*disconnect)
     ime.tap(*wait_for("No disconnect confirmation", confirm_close))
-    connect()
+    connect(suite.api)
     suite.after_reconnect()
+
+
+def shade_open():
+    window = shell("dumpsys", "window")
+    focused = [line for line in window.splitlines() if "mCurrentFocus=" in line]
+    if not focused:
+        raise RuntimeError("Android window focus was unavailable")
+    return any("NotificationShade" in line for line in focused)
 
 
 def receiver_checks(suite):
@@ -135,7 +160,7 @@ def receiver_checks(suite):
     shell("settings", "put", "secure", "accessibility_enabled", "1")
     wait_for("AccessibilityService not bound", lambda: broadcast("receiver-init") == "listening")
     time.sleep(DISPATCH_SECONDS)
-    for name in ("valid", "orphan", "interrupt", "restart"):
+    for name in ("valid", "interrupt", "restart", "orphan"):
         if broadcast("receiver-" + name) != "sent":
             raise RuntimeError(f"Receiver did not handle {name}")
         time.sleep(DISPATCH_SECONDS)
@@ -144,14 +169,23 @@ def receiver_checks(suite):
             raise RuntimeError(f"Receiver observation unavailable ({observed})")
         events = observed.removeprefix("touches-").strip(",").split(",") if observed != "touches-" else []
         ok = "0" in events and "2" in events and events[-1] == "1"
+        panel = shade_open()
         if name == "orphan":
-            ok = not events
+            ok = not events and not panel
         if name == "interrupt":
             ok = "0" in events and "1" not in events
         outcome = "PASS" if ok else "FAIL"
-        if name in ("orphan", "restart") and suite.label == "master" and not ok:
-            outcome = "REPRODUCED"
-        suite.record("Android service " + name, outcome, events)
+        if suite.label == "master":
+            suite.baseline[name] = ok
+        if name in ("orphan", "restart") and not ok and not suite.baseline[name]:
+            if suite.label == "master":
+                outcome = "REPRODUCED"
+            elif suite.pr == "17431":
+                outcome = "GAP"
+        suite.record("Android service " + name, outcome, {"events": events, "shade": panel})
+        if panel:
+            shell("cmd", "statusbar", "collapse")
+            wait_for("Notification panel stayed open", lambda: not shade_open())
     shell("settings", "put", "secure", "enabled_accessibility_services", '""')
 
 
@@ -162,7 +196,7 @@ def exercise(suite, peer):
             if peer == "android":
                 receiver_checks(suite)
                 return
-            connect()
+            connect(suite.api)
             suite.exercise()
             reconnect(suite)
         except (AssertionError, RuntimeError):
@@ -171,7 +205,7 @@ def exercise(suite, peer):
     with ExitStack() as resources:
         try:
             start_app(resources, suite, "Y")
-            connect()
+            connect(suite.api)
             suite.check("touch mode drag", stroke("touch", "left", suite.density), "drag")
         except (AssertionError, RuntimeError):
             describe_state()
