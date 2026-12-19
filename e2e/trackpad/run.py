@@ -64,9 +64,10 @@ def setup_device(resources, suite):
 
 def start_app(resources, suite, mode):
     apk = PAIR / f"{suite.label}.apk"
-    adb("install", "--no-incremental", "-t", "-r", "-g", str(apk), timeout=120)
-    if shell("pm", "clear", APP) != "Success":
+    if shell("pm", "list", "packages", APP) and shell("pm", "clear", APP) != "Success":
         raise RuntimeError("Cannot clear disposable test app data")
+    adb("install", "--no-incremental", "-t", "-r", "-g", str(apk), timeout=120)
+    shell("am", "force-stop", "com.google.android.apps.nexuslauncher")
     ime.write_phone_options("RustDesk2.toml", ime.OFFLINE_OPTIONS)
     ime.write_phone_options("RustDesk_local.toml", f"touch-mode = '{mode}'\n")
     log = resources.enter_context((TEMP / f"{suite.label}-instrument.log").open("w"))
@@ -82,6 +83,25 @@ def start_app(resources, suite, mode):
     if capability != "touchpad" and suite.api >= 34:
         raise RuntimeError("InputDevice does not advertise SOURCE_TOUCHPAD")
     print(f"{suite.label} API {suite.api}, device={capability}, touch-mode={mode}", flush=True)
+    wait_for("Connection page unavailable", ime.ready_to_connect, READY_SECONDS)
+
+
+def describe_state():
+    # Only report known states. Never print UI text, login details or the raw log.
+    packages = [APP, "permissioncontroller", "nexuslauncher", "systemui", "android"]
+    states = ["Connection", "Connecting", "Failed", "Retry", "Password", "Wrong Password",
+              "Continue", "Insecure", "Allow", "Permissions", "not ready", "not allowed",
+              "waiting", "Accept", "declined", "Reset", "Close", "Update", "OK", "Cancel",
+              "not responding", "Accessibility", "Allow RustDesk", "timeout", "No Display"]
+    ui = ime.screen()
+    nodes = list(ui.iter("node"))
+    labels = " ".join((n.get("text", "") + " " + n.get("content-desc", "")) for n in nodes)
+    names = {n.get("package", "") for n in nodes}
+    print("Visible packages", [p for p in packages if any(p in name for name in names)])
+    print("Visible states", [s for s in states if s.lower() in labels.lower()])
+    print("Button bounds", [n.get("bounds") for n in nodes if n.get("class") == "android.widget.Button"])
+    print("Service enabled", SERVICE in shell("settings", "get", "secure", "enabled_accessibility_services"))
+    print("Session connected", bool(ime.command("ss", "-tnH", "sport", "=", ":21118")))
 
 
 def connect():
@@ -114,13 +134,14 @@ def receiver_checks(suite):
     shell("settings", "put", "secure", "enabled_accessibility_services", SERVICE)
     shell("settings", "put", "secure", "accessibility_enabled", "1")
     wait_for("AccessibilityService not bound", lambda: broadcast("receiver-init") == "listening")
+    time.sleep(DISPATCH_SECONDS)
     for name in ("valid", "orphan", "interrupt", "restart"):
         if broadcast("receiver-" + name) != "sent":
             raise RuntimeError(f"Receiver did not handle {name}")
         time.sleep(DISPATCH_SECONDS)
         observed = broadcast("receiver-read")
         if not observed.startswith("touches-"):
-            raise RuntimeError("Receiver observation unavailable")
+            raise RuntimeError(f"Receiver observation unavailable ({observed})")
         events = observed.removeprefix("touches-").strip(",").split(",") if observed != "touches-" else []
         ok = "0" in events and "2" in events and events[-1] == "1"
         if name == "orphan":
@@ -136,17 +157,25 @@ def receiver_checks(suite):
 
 def exercise(suite, peer):
     with ExitStack() as resources:
-        start_app(resources, suite, "N")
-        if peer == "android":
-            receiver_checks(suite)
-            return
-        connect()
-        suite.exercise()
-        reconnect(suite)
+        try:
+            start_app(resources, suite, "N")
+            if peer == "android":
+                receiver_checks(suite)
+                return
+            connect()
+            suite.exercise()
+            reconnect(suite)
+        except (AssertionError, RuntimeError):
+            describe_state()
+            raise
     with ExitStack() as resources:
-        start_app(resources, suite, "Y")
-        connect()
-        suite.check("touch mode drag", stroke("touch", "left", suite.density), "drag")
+        try:
+            start_app(resources, suite, "Y")
+            connect()
+            suite.check("touch mode drag", stroke("touch", "left", suite.density), "drag")
+        except (AssertionError, RuntimeError):
+            describe_state()
+            raise
 
 
 def main():
