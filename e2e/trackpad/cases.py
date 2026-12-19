@@ -143,6 +143,8 @@ class Comparison:
         self.check("screen tap", tap("touch"), "click")
         self.check("screen pan", stroke("touch", "left", self.density), "move")
         self.check("finger hover", hover, "move", target=self.pr)
+        if self.api >= 34:
+            self.check("swipe after hover", stroke("swipe", "up", self.density), "up", target="17431")
         self.scroll("xiaomi", "15650")
         if self.api >= 34:
             self.scroll("swipe", "17431")
