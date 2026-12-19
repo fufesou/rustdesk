@@ -1693,23 +1693,59 @@ fn fold_cursor_id(id: u64, t: i32) -> u64 {
     }
 }
 
-fn with_drm_cursor<T>(f: impl Fn(&DrmCursorData) -> T) -> Option<T> {
-    let map = DRM_CURSOR.lock().unwrap();
-    map.values()
-        .map(|(_, c)| c)
-        .find(|c| c.id != scrap::drm_reader::HIDDEN_CURSOR_ID)
-        .or_else(|| map.values().map(|(_, c)| c).next())
-        .map(f)
+/// Snapshot of the DRM hardware cursor and optional display metadata. Pixels retain the
+/// premultiplied format used by the XFixes path.
+pub fn drm_cursor_snapshot<T>(
+    f: impl Fn(&DrmCursorData) -> T,
+) -> Option<(T, Option<base::platform::linux::WaylandDisplayInfo>)> {
+    // Keep cursor identity and output together, then release the map before DRM_STATE.
+    let (value, display, epoch) = {
+        let map = DRM_CURSOR.lock().unwrap();
+        let (display, (epoch, cursor)) = map
+            .iter()
+            .find(|(_, (_, cursor))| cursor.id != scrap::drm_reader::HIDDEN_CURSOR_ID)
+            .or_else(|| map.iter().next())?;
+        if cursor.id == scrap::drm_reader::HIDDEN_CURSOR_ID {
+            return Some((f(cursor), None));
+        }
+        (f(cursor), *display, *epoch)
+    };
+    Some((value, cursor_monitor(display, epoch)))
 }
 
-pub fn drm_cursor_id() -> Option<u64> {
-    with_drm_cursor(|c| c.id)
-}
+fn cursor_monitor(display: i32, epoch: u64) -> Option<base::platform::linux::WaylandDisplayInfo> {
+    use base::platform::linux::WaylandDisplayInfo;
+    use scrap::wayland::display::{self as wayland, CachedDisplays};
+    use std::cell::Cell;
 
-/// Snapshot of the DRM hardware cursor, or None. The pixels are premultiplied ARGB and are passed
-/// through as-is, like the XFixes path, so the client sees one cursor format from either backend.
-pub fn drm_cursor() -> Option<DrmCursorData> {
-    with_drm_cursor(|c| c.clone())
+    type OutputKey = (i32, u64, u64);
+    thread_local! {
+        static LAST_MONITOR: Cell<Option<(OutputKey, WaylandDisplayInfo)>> = const { Cell::new(None) };
+    }
+    // Only contention may reuse the last density for this output, stream and layout.
+    let key = (display, epoch, wayland::wayland_snapshot_generation());
+    let CachedDisplays::Ready(displays) = wayland::get_cached_displays() else {
+        let cached = LAST_MONITOR.take();
+        let monitor = cached
+            .as_ref()
+            .filter(|(output, _)| *output == key)
+            .map(|(_, monitor)| monitor.clone());
+        LAST_MONITOR.set(cached);
+        return monitor;
+    };
+    let monitor = displays.and_then(|outputs| {
+        let state = DRM_STATE.lock().unwrap();
+        let ProbeState::Available(_, connectors) = &*state else {
+            return None;
+        };
+        let index = identity_matches(connectors, &outputs.displays)
+            .get(display.max(0) as usize)
+            .copied()
+            .flatten()?;
+        outputs.displays.get(index).cloned()
+    });
+    LAST_MONITOR.set(monitor.clone().map(|m| (key, m)));
+    monitor
 }
 
 enum ProbeState {
@@ -3299,6 +3335,7 @@ mod drm_capturer_tests {
             width: w,
             height: h,
             logical_size: Some((w, h)),
+            scale_factor: 1,
             refresh_rate: 60,
             transform: 0,
         }

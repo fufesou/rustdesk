@@ -530,9 +530,9 @@ packages:
     dependency: "direct main"
     description:
       path: "."
-      ref: db63b785c38153603e9fb84b50d3ec46f0d7e05e
-      resolved-ref: db63b785c38153603e9fb84b50d3ec46f0d7e05e
-      url: "https://github.com/rustdesk-org/flutter_custom_cursor"
+      ref: f98dfdf1c1ebcbfc3b250ab8661c0272692004c7
+      resolved-ref: f98dfdf1c1ebcbfc3b250ab8661c0272692004c7
+      url: "https://github.com/fufesou/flutter_custom_cursor"
     source: git
     version: "0.0.3"
   flutter_gpu_texture_renderer:

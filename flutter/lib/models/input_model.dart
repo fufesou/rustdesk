@@ -434,6 +434,7 @@ class InputModel {
   int _lastButtons = 0;
   int _pressedMouseButtons = 0;
   Offset lastMousePos = Offset.zero;
+  final localCursorDisplayScale = Rxn<double>();
   int _lastWheelTsUs = 0;
   // Android speeds up a wheel turned fast, to up to four notches a notch:
   // there an event of a notch or more goes the old way, one step.
@@ -2246,6 +2247,14 @@ class InputModel {
     } else {
       evt['x'] = '${pos.x.toInt()}';
       evt['y'] = '${pos.y.toInt()}';
+      // A drag can cross windows without hovering the destination display.
+      if (buttons != 0 && (isDesktop || isWebDesktop)) {
+        final peer = parent.target!.ffiModel;
+        if (peer.isPeerLinux && peer.pi.currentDisplay == kAllDisplayValue) {
+          localCursorDisplayScale.value = peer.pi
+              .displayScaleAt(Offset(pos.x.toDouble(), pos.y.toDouble()));
+        }
+      }
     }
 
     if (buttons is int) {
