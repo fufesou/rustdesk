@@ -1,7 +1,7 @@
-name: Windows named pipe first read
+name: Windows named pipe native and posted 536
 on:
   push:
-    branches: [test/ipc-17500-261218]
+    branches: [test/ipc-17500-late-read-261220]
 permissions:
   contents: read
 jobs:
@@ -9,7 +9,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-2022, windows-2025, windows-11-arm]
+        os: [windows-2022, windows-2025, windows-11-arm, windows-11-vs2026-arm]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 12
     steps:
@@ -19,35 +19,33 @@ jobs:
       - uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9
         with:
           toolchain: stable
-      - name: Build probe against RustDesk pins and both sides of the Mio change
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          repository: fufesou/mio
+          ref: 692fe20db831014763cbb4eb7d139464b67abaf8
+          path: backport
+          persist-credentials: false
+      - name: Build three native and three test-only IOCP variants
         shell: pwsh
         run: |
+          $PSNativeCommandUseErrorActionPreference = $true
           $os = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion'
           Write-Output "Windows $($os.CurrentBuild).$($os.UBR) image=$env:ImageVersion"
           rustc -vV
-          $revisions = [ordered]@{
-              baseline = ''
-              parent = '101e5b7c92b1b5f8abc0ba3eb81b264943e13e37'
-              candidate = 'aa2fb046e5a1f09d7537d7e83acda8ed9a67827c'
-          }
+          python prepare.py
           $out = New-Item -ItemType Directory -Path 'C:\PipeProbe'
-          foreach ($case in $revisions.Keys) {
-              $revision = $revisions[$case]
-              $manifest = 'Cargo.toml'
-              if ($revision) {
-                  New-Item -ItemType Directory -Path $case | Out-Null
-                  $text = (Get-Content -LiteralPath Cargo.toml -Raw).Replace('=1.0.3','=1.2.5').Replace('"probe.rs"','"../probe.rs"')
-                  $patch = '[patch.crates-io]' + "`n" + 'mio = { git = "https://github.com/tokio-rs/mio", rev = "' + $revision + '" }'
+          foreach ($kind in 'native','posted') {
+              foreach ($version in 'stock','backport','latest') {
+                  $case = "$kind-$version"
                   $manifest = "$case/Cargo.toml"
-                  $text + "`n" + $patch | Set-Content -LiteralPath $manifest
+                  cargo build --manifest-path $manifest --target-dir target
+                  $tree = cargo tree -i mio --manifest-path $manifest --locked
+                  $tree
+                  $path = (Resolve-Path "$case/mio").Path
+                  if (-not $tree[0].Contains($path)) { throw "Unexpected Mio for $case" }
+                  New-Item -ItemType Directory -Path "$out\$case" | Out-Null
+                  Copy-Item -LiteralPath target/debug/pipe-probe.exe -Destination "$out\$case\pipe-probe.exe"
               }
-              cargo build --manifest-path $manifest --target-dir target
-              if ($LASTEXITCODE) { throw "Build failed for $case" }
-              $tree = cargo tree -i mio --manifest-path $manifest --locked
-              $tree
-              if ($LASTEXITCODE -or ($revision -and $tree[0] -notmatch $revision)) { throw "Unexpected Mio for $case" }
-              New-Item -ItemType Directory -Path "$out\$case" | Out-Null
-              Copy-Item -LiteralPath target/debug/pipe-probe.exe -Destination "$out\$case\pipe-probe.exe"
           }
       - name: Compare Windows API and first read under both accounts
         shell: pwsh
@@ -62,27 +60,41 @@ jobs:
           $cred = [PSCredential]::new("$env:COMPUTERNAME\PipeTrial", $password)
           $failed = @()
           foreach ($account in 'runner','standard') {
-              foreach ($case in 'baseline','parent','candidate') {
-                  Write-Output "Trial $account $case"
-                  $log = "$env:RUNNER_TEMP\$account-$case"
-                  $params = @{
-                      FilePath = "C:\PipeProbe\$case\pipe-probe.exe"
-                      WorkingDirectory = 'C:\PipeProbe'
-                      WindowStyle = 'Hidden'
-                      RedirectStandardOutput = "$log.out"
-                      RedirectStandardError = "$log.err"
-                      PassThru = $true
-                  }
-                  if ($account -eq 'standard') { $params.Credential = $cred }
-                  $proc = Start-Process @params
-                  if (!$proc.WaitForExit(60000)) { $proc.Kill($true); throw "60s timeout" }
-                  $proc.WaitForExit()
-                  $results = Get-Content -LiteralPath "$log.out"
-                  $results
-                  Get-Content -LiteralPath "$log.err"
-                  $admin = ($account -eq 'runner').ToString().ToLowerInvariant()
-                  if ($proc.ExitCode -or !($results -match "^admin=$admin ") -or $results.Count -ne 5) {
-                      $failed += "$account-$case"
+              foreach ($mode in 'native','0','30','300') {
+                  $kind = if ($mode -eq 'native') { 'native' } else { 'posted' }
+                  foreach ($version in 'stock','backport','latest') {
+                      $case = "$kind-$version"
+                      Write-Output "Trial $account $case delay=$mode"
+                      $log = "$env:RUNNER_TEMP\$account-$case-$mode"
+                      $params = @{
+                          FilePath = "C:\PipeProbe\$case\pipe-probe.exe"
+                          WorkingDirectory = 'C:\PipeProbe'
+                          WindowStyle = 'Hidden'
+                          ArgumentList = @($mode)
+                          RedirectStandardOutput = "$log.out"
+                          RedirectStandardError = "$log.err"
+                          PassThru = $true
+                      }
+                      if ($account -eq 'standard') { $params.Credential = $cred }
+                      $proc = Start-Process @params
+                      if (!$proc.WaitForExit(60000)) { $proc.Kill($true); throw "60s timeout" }
+                      $proc.WaitForExit()
+                      $results = Get-Content -LiteralPath "$log.out"
+                      $results
+                      Get-Content -LiteralPath "$log.err"
+                      $admin = ($account -eq 'runner').ToString().ToLowerInvariant()
+                      $total = @($results -match '^total_first_read_536_client_eof=')
+                      if ($proc.ExitCode -or !($results -match "^admin=$admin ") -or $total.Count -ne 1) {
+                          $failed += "$account-$case-$mode (probe)"
+                          continue
+                      }
+                      $errors = [int]($total[0].Split('=')[1])
+                      if ($version -eq 'backport' -and $errors -gt 0) {
+                          $failed += "$account-$case-$mode (regression)"
+                      }
+                      if ($version -ne 'backport' -and $kind -eq 'posted' -and $errors -eq 0) {
+                          $failed += "$account-$case-$mode (no reproduction)"
+                      }
                   }
               }
           }

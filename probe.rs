@@ -24,7 +24,8 @@ use windows_sys::Win32::{
     UI::Shell::IsUserAnAdmin,
 };
 
-const TRIALS: usize = 200;
+const TRIALS: usize = 600;
+const INJECTED_TRIALS: usize = 10;
 const PIPE_BUFFER: u32 = 65536;
 const LISTENING: i32 = ERROR_PIPE_LISTENING as i32;
 const REQUEST: u8 = b'Q';
@@ -57,7 +58,7 @@ fn server_handle(path: &str) -> io::Result<OwnedHandle> {
     }
 }
 
-fn deferred_536(path: &str) -> io::Result<bool> {
+fn deferred_536(path: &str, size: usize) -> io::Result<bool> {
     let pipe = server_handle(path)?;
     let raw = pipe.as_raw_handle() as isize;
     // Keep the buffer and OVERLAPPED alive until the matching packet is dequeued.
@@ -69,8 +70,8 @@ fn deferred_536(path: &str) -> io::Result<bool> {
         }
         let _port = OwnedHandle::from_raw_handle(port as _);
         let mut op: OVERLAPPED = std::mem::zeroed();
-        let mut byte = 0;
-        if ReadFile(raw, &mut byte, 1, ptr::null_mut(), &mut op) != 0 {
+        let mut buf = vec![0u8; size];
+        if ReadFile(raw, buf.as_mut_ptr(), size as u32, ptr::null_mut(), &mut op) != 0 {
             return Err(Error::other("read succeeded without a client"));
         }
         let error = Error::last_os_error();
@@ -157,46 +158,58 @@ async fn read_failed((mut server, mut client): Pair) -> io::Result<bool> {
 }
 
 fn native_trials() -> io::Result<()> {
-    let mut deferred = 0;
-    for i in 0..TRIALS {
-        deferred += usize::from(deferred_536(&pipe_name("native", i))?);
+    for size in [1, 4096, PIPE_BUFFER as usize] {
+        let mut deferred = 0;
+        for i in 0..TRIALS {
+            deferred += usize::from(deferred_536(&pipe_name("native", i), size)?);
+        }
+        println!(
+            "Win32 size={size} sync536={} pending_then_536={deferred}",
+            TRIALS - deferred
+        );
+    }
+    Ok(())
+}
+
+async fn run_order(order: Order, trials: usize) -> io::Result<usize> {
+    let mut count = 0;
+    for i in 0..trials {
+        let path = pipe_name(&format!("{order:?}"), i);
+        let trial = async { read_failed(pair(&path, order).await?).await };
+        count += usize::from(timeout(DEADLINE, trial).await??);
     }
     println!(
-        "Win32 sync536={} pending_then_536={deferred}",
-        TRIALS - deferred
+        "{order:?} roundtrip_ok={} first_read_536_client_eof={count}",
+        trials - count
     );
-    Ok(())
+    Ok(count)
 }
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> io::Result<()> {
+    let mode = std::env::args()
+        .nth(1)
+        .ok_or_else(|| Error::other("missing mode"))?;
     // IsUserAnAdmin takes no parameters and checks the current effective token.
     println!(
-        "admin={} arch={}",
+        "admin={} arch={} mode={mode}",
         unsafe { IsUserAnAdmin() != 0 },
         std::env::consts::ARCH
     );
-    tokio::task::spawn_blocking(native_trials).await??;
-    let mut failures = 0;
-    for order in [
-        Order::ClientFirst,
-        Order::AcceptFirst,
-        Order::RegisterAfterOpen,
-    ] {
-        let mut count = 0;
-        for i in 0..TRIALS {
-            let path = pipe_name(&format!("{order:?}"), i);
-            let trial = async { read_failed(pair(&path, order).await?).await };
-            count += usize::from(timeout(DEADLINE, trial).await??);
-        }
-        println!(
-            "{order:?} roundtrip_ok={} first_read_536_client_eof={count}",
-            TRIALS - count
-        );
-        failures += count;
+    let trials = if mode == "native" {
+        tokio::task::spawn_blocking(native_trials).await??;
+        TRIALS
+    } else {
+        INJECTED_TRIALS
+    };
+    let client_first = run_order(Order::ClientFirst, trials).await?;
+    let accept_first = run_order(Order::AcceptFirst, trials).await?;
+    if run_order(Order::RegisterAfterOpen, trials).await? != 0 {
+        return Err(Error::other("register-after-open control failed"));
     }
-    if failures != 0 {
-        return Err(Error::other(format!("{failures} first reads failed")));
-    }
+    println!(
+        "total_first_read_536_client_eof={}",
+        client_first + accept_first
+    );
     Ok(())
 }
