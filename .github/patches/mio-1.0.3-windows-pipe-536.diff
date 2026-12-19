@@ -1,0 +1,104 @@
+diff --git a/src/sys/windows/named_pipe.rs b/src/sys/windows/named_pipe.rs
+index eb35d37975864d8103d3ff7d18f62861dcb2eb83..c08c6cfe77c945a42efe95e58adf47bb3e2bf40c 100644
+--- a/src/sys/windows/named_pipe.rs
++++ b/src/sys/windows/named_pipe.rs
+@@ -333,12 +333,45 @@ fn ptr_from() {
+     );
+ }
+
++#[test]
++fn first_read_after_client_opens_before_connect() -> io::Result<()> {
++    use crate::{Events, Poll};
++    use std::{fs::OpenOptions, time::Duration};
++
++    const TIMEOUT: Duration = Duration::from_secs(5);
++    const EVENT_CAPACITY: usize = 8;
++    let name = format!(r"\\.\pipe\mio-first-read-{}", std::process::id());
++    let mut server = NamedPipe::new(&name)?;
++    let mut poll = Poll::new()?;
++    poll.registry()
++        .register(&mut server, Token(0), Interest::READABLE)?;
++    let mut client = OpenOptions::new().read(true).write(true).open(&name)?;
++    server.connect()?;
++    client.write_all(b"x")?;
++
++    let mut events = Events::with_capacity(EVENT_CAPACITY);
++    let start = std::time::Instant::now();
++    loop {
++        let remaining = TIMEOUT
++            .checked_sub(start.elapsed())
++            .expect("read timed out");
++        poll.poll(&mut events, Some(remaining))?;
++        if events.iter().any(|event| event.is_readable()) {
++            let mut byte = [0];
++            server.read_exact(&mut byte)?;
++            assert_eq!(&byte, b"x");
++            return Ok(());
++        }
++    }
++}
++
+ struct Io {
+     // Uniquely identifies the selector associated with this named pipe
+     cp: Option<Arc<CompletionPort>>,
+     // Token used to identify events
+     token: Option<Token>,
+     read: State,
++    read_requested: bool,
+     write: State,
+     connect_error: Option<io::Error>,
+ }
+@@ -490,6 +523,7 @@ impl FromRawHandle for NamedPipe {
+                     cp: None,
+                     token: None,
+                     read: State::None,
++                    read_requested: false,
+                     write: State::None,
+                     connect_error: None,
+                 }),
+@@ -685,8 +719,10 @@ impl Drop for NamedPipe {
+                 drop(cancel(&self.inner.handle, &self.inner.connect));
+             }
+
+-            let io = self.inner.io.lock().unwrap();
++            let mut io = self.inner.io.lock().unwrap();
+             if let State::Pending(..) = io.read {
++                // A listening completion may already be queued when cancellation runs.
++                io.read_requested = false;
+                 drop(cancel(&self.inner.handle, &self.inner.read));
+             }
+         }
+@@ -802,6 +838,10 @@ impl Inner {
+
+     fn post_register(me: &Arc<Inner>, mut events: Option<&mut Vec<Event>>) {
+         let mut io = me.io.lock().unwrap();
++        // A connect or reregister can race a read issued before the client opened.
++        if let State::Pending(..) = io.read {
++            io.read_requested = true;
++        }
+         #[allow(clippy::needless_option_as_deref)]
+         if Inner::schedule_read(me, &mut io, events.as_deref_mut()) {
+             if let State::None = io.write {
+@@ -870,6 +910,7 @@ fn read_done(status: &OVERLAPPED_ENTRY, events: Option<&mut Vec<Event>>) {
+         State::Pending(buf, _) => buf,
+         _ => unreachable!(),
+     };
++    let read_requested = mem::take(&mut io.read_requested);
+     unsafe {
+         match me.result(status.overlapped()) {
+             Ok(n) => {
+@@ -877,6 +918,14 @@ fn read_done(status: &OVERLAPPED_ENTRY, events: Option<&mut Vec<Event>>) {
+                 buf.set_len(status.bytes_transferred() as usize);
+                 io.read = State::Ok(buf, 0);
+             }
++            Err(e) if e.raw_os_error() == Some(ERROR_PIPE_LISTENING as i32) => {
++                // As for a synchronous 536, wait for connect or honor the deferred request.
++                me.put_buffer(buf);
++                if read_requested && io.token.is_some() {
++                    Inner::schedule_read(&me, &mut io, events);
++                }
++                return;
++            }
+             Err(e) => {
+                 debug_assert_eq!(status.bytes_transferred(), 0);
+                 io.read = State::Err(e);
