@@ -6,7 +6,7 @@ import time
 from PIL import Image
 
 from assertions import COLOR_ERROR, PIXEL_ERROR, close, shape_pixels, validate_raster
-from desktop import POLL_SECONDS, run, wait_for
+from desktop import BORDER, POLL_SECONDS, run, wait_for
 from scene import CURSOR_COLORS, FRAME_TOLERANCE, MARKERS, MARKER_HALF_SIZE, center, color_bounds, make_cursor
 from x11 import cursor_image, frame
 
@@ -16,7 +16,7 @@ MARKER, YELLOW = MARKERS[0]
 TARGET_GAP = 6
 TARGET = (MARKER[0] + MARKER_HALF_SIZE + TARGET_GAP, MARKER[1])
 NATIVE_SIZE = (192, 128)
-OVERLAY_SIZE = (416, 320)
+OVERLAY_SIZE = (600, 256)
 SETTLE_POLLS = 3
 
 
@@ -90,9 +90,9 @@ def overlay_measurement(photo, scene, origin):
 
 
 def capture_overlay(test, scene, phase):
-    # The old overlay can land on either side of its target as the video scrolls.
-    x, y = scene.screen_point(TARGET)
-    left, top = x - OVERLAY_SIZE[0] // 2, y - OVERLAY_SIZE[1] // 2
+    # Keep the window's left edge in view even when the cursor lags far behind the marker.
+    left = scene.box[0] + BORDER
+    top = scene.screen_point(TARGET)[1] - OVERLAY_SIZE[1] // 2
     region = (left, top, left + OVERLAY_SIZE[0], top + OVERLAY_SIZE[1])
 
     def visible():
