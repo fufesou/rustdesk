@@ -16,8 +16,7 @@ MARKER, YELLOW = MARKERS[0]
 TARGET_GAP = 6
 TARGET = (MARKER[0] + MARKER_HALF_SIZE + TARGET_GAP, MARKER[1])
 NATIVE_SIZE = (192, 128)
-OVERLAY_SIZE = (416, 256)
-MARKER_INSET = 52
+OVERLAY_SIZE = (416, 320)
 SETTLE_POLLS = 3
 
 
@@ -91,8 +90,9 @@ def overlay_measurement(photo, scene, origin):
 
 
 def capture_overlay(test, scene, phase):
-    x, y = scene.screen_point(MARKER)
-    left, top = x - MARKER_INSET, y - OVERLAY_SIZE[1] // 2
+    # The old overlay can land on either side of its target as the video scrolls.
+    x, y = scene.screen_point(TARGET)
+    left, top = x - OVERLAY_SIZE[0] // 2, y - OVERLAY_SIZE[1] // 2
     region = (left, top, left + OVERLAY_SIZE[0], top + OVERLAY_SIZE[1])
 
     def visible():
@@ -100,7 +100,7 @@ def capture_overlay(test, scene, phase):
         return all(color_bounds(shot, color, COLOR_ERROR) for color in CURSOR_COLORS[SHAPE])
 
     wait_for("No stationary cursor on the video", visible)
-    time.sleep(POLL_SECONDS * STABLE_FRAMES)
+    time.sleep(POLL_SECONDS * SETTLE_POLLS)
     if cursor_image(test.host.display).pointer != TARGET:
         raise AssertionError("The host pointer left its target during the drag")
     path = test.evidence / f"{test.case.id}-{phase}.png"
