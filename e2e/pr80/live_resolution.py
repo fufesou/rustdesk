@@ -22,7 +22,7 @@ def measure(session, window, label, size):
     scene = await_view_style(viewer, window, case.view, source_size=output)
     source = host.source_cursor(case.cursor)
     actual = assert_native_shape(viewer, case, scene, source=source, shape=case.cursor)
-    capture_pointer(viewer, actual, session.evidence / f"{label}-pointer.png")
+    capture_pointer(viewer, actual, session.evidence / f"{label}-pointer.png", shape=case.cursor)
     events = click(viewer, host, scene, target=MARKERS[1][0])
     scene.save(session.evidence / f"{label}-view.png")
     actual.image.save(session.evidence / f"{label}-cursor.png")
