@@ -139,12 +139,19 @@ def outlined_rgba():
     return image.tobytes()
 
 
+def save_capture(cursor, name):
+    output = Path(os.environ["RUNNER_TEMP"]) / "pr80-wire"
+    output.mkdir(exist_ok=True)
+    Image.frombytes("RGBA", (cursor.width, cursor.height), pixels(cursor)).save(output / f"{name}.png")
+
+
 def observed_cursor(channel):
     response = channel.until("the outlined 34×34 Win32 cursor", lambda message: message.HasField("cursor_data")
                              and (message.cursor_data.width, message.cursor_data.height) == CURSOR_SIZE)
     cursor = response.cursor_data
     if (cursor.hotx, cursor.hoty) != CURSOR_HOTSPOT or pixels(cursor) != outlined_rgba():
         raise AssertionError("The remote XOR cursor's image or hotspot disagrees with the Win32 fixture")
+    save_capture(cursor, "xor")
     return {"id": cursor.id, **variant(cursor)}
 
 
@@ -212,6 +219,7 @@ def system_cursor(channel, name):
     cursor = message.cursor_data
     if not any(pixels(cursor)[3::4]):
         raise AssertionError(f"Invisible Windows {name} cursor")
+    save_capture(cursor, name)
     return variant(cursor)
 
 

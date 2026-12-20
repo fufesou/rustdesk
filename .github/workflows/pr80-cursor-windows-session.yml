@@ -24,9 +24,9 @@ jobs:
       matrix:
         scenario: [xor, display-modes, system]
     env:
-      PR80_SOURCE: ea7ecddc989b2c48e883e5d564c42eaf47868da8
-      PR80_WINDOWS_RUN: '50044996076'
-      PR80_WINDOWS_BUILD_TEST: fcc83d9de3afaddb2e042311b9691a6e1747f36d
+      PR80_SOURCE: 89c3bb754d468a2a48c59ae9b1022f360bcbe895
+      PR80_WINDOWS_RUN: '50635148035'
+      PR80_WINDOWS_BUILD_TEST: f9ff1fe9df4abd0813df3b252d245ecaa1018fd2
       PR80_WINDOWS_SCENARIO: ${{ matrix.scenario }}
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
@@ -87,6 +87,8 @@ jobs:
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: pr80-windows-${{ matrix.scenario }}-session
-          path: ${{ runner.temp }}/pr80-windows-xor-session.json
+          path: |
+            ${{ runner.temp }}/pr80-windows-xor-session.json
+            ${{ runner.temp }}/pr80-wire/*.png
           if-no-files-found: error
           retention-days: 7
