@@ -21,8 +21,8 @@ jobs:
       matrix:
         layout: [us-sway]
     env:
-      SOURCE: '3b650f6395d7854d2a478a4e31a969e81aa8147e'
-      BUILD: '50641571030'
+      SOURCE: '085b7a10a404a6b87d99735b7399f474f4e1bf93'
+      BUILD: '50592857725'
       LAYOUT: ${{ matrix.layout }}
       PR118_BACKEND: installed-wayland
     steps:
