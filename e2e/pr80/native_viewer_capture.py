@@ -19,7 +19,7 @@ PANEL_SIZE = (256, 144)
 MARKER_IN_PANEL = (168, 56)
 START_SIZE = (520, PANEL_SIZE[1])
 SETTLE_POLLS = 3
-PLAIN_POINT = (520, 190)
+PLAIN_POINT = (520, 170)
 PLAIN_SIZE = (256, 192)
 PLAIN_TIP = (96, 80)
 # At fractional zoom, the arrow's white fill blends with its black outline.
@@ -76,28 +76,34 @@ def capture_source(test, host, *, density):
     return actual
 
 
-def plain_arrow(desktop, point, path, *, density=1):
-    desktop.xdo("mousemove", *point)
-
-    def installed():
-        cursor = cursor_image(desktop.display)
-        return cursor if cursor.pointer == point and all(shape_pixels(cursor, SHAPE)) else None
-
-    actual = wait_for("Expected an arrow over plain video", installed)
+def plain_arrow(desktop, point, path, *, expected, density=1):
+    offset = tuple(tip * density - hot for tip, hot in zip(PLAIN_TIP, expected.hotspot))
+    raster, = shape_pixels(expected, SHAPE)
+    edges = tuple(value + offset[i % 2] for i, value in enumerate(raster))
     origin = tuple(p - tip * density for p, tip in zip(point, PLAIN_TIP))
     size = tuple(side * density for side in PLAIN_SIZE)
-    photo = screenshot(desktop.display, path, origin=origin, size=size, native=True)
-    if any(color_bounds(photo, color, FRAME_TOLERANCE) for _, color in MARKERS):
-        raise AssertionError("Video marker inside arrow panel")
-    shown = color_bounds(photo, ARROW_FILL, COLOR_ERROR)
-    if not shown:
-        raise AssertionError("Arrow missing from screen grab")
-    raster, = shape_pixels(actual, SHAPE)
-    for edge, value in enumerate(shown):
-        axis = edge % 2
-        expected = PLAIN_TIP[axis] * density - actual.hotspot[axis] + raster[edge]
-        close(value, expected, PIXEL_ERROR, "Screen and XFixes cursor edges")
-    return actual
+    attempts = 0
+
+    def matching_frame():
+        nonlocal attempts
+        attempts += 1
+        desktop.xdo("mousemove", point[0] + PIXEL_ERROR, point[1])
+        desktop.xdo("mousemove", *point)
+        actual = cursor_image(desktop.display)
+        if actual.pointer != point or actual.image != expected.image or actual.hotspot != expected.hotspot:
+            return None
+        sample = path.with_name(f"{path.stem}-sample-{attempts}.png")
+        photo = screenshot(desktop.display, sample, origin=origin, size=size, native=True)
+        if any(color_bounds(photo, color, FRAME_TOLERANCE) for _, color in MARKERS):
+            raise AssertionError("Video marker inside arrow panel")
+        shown = color_bounds(photo, ARROW_FILL, COLOR_ERROR)
+        if not shown or any(abs(a - b) > PIXEL_ERROR for a, b in zip(shown, edges)):
+            print(f"{sample.name}: expected {edges}, saw {shown}, checking again", flush=True)
+            return None
+        sample.rename(path)
+        return actual
+
+    return wait_for(f"Arrow on screen did not match XFixes at {point}", matching_frame)
 
 
 def capture_native(test, scene, source, *, factor):
@@ -109,7 +115,8 @@ def capture_native(test, scene, source, *, factor):
 
     def installed():
         cursor = cursor_image(viewer.display)
-        return cursor if cursor.hotspot == expected and all(shape_pixels(cursor, SHAPE)) else None
+        return cursor if (cursor.hotspot == expected and all(shape_pixels(cursor, SHAPE))
+                          and abs(cursor.image.width - source.image.width * factor) <= PIXEL_ERROR) else None
 
     cursor = wait_for("Custom cursor missing", installed)
     if cursor.pointer != pointer:
@@ -117,6 +124,7 @@ def capture_native(test, scene, source, *, factor):
     path = test.evidence / f"{test.case.id}.png"
     native_photo(viewer.display, path, cursor, marker_position=scene.screen_point(MARKER))
     validate_raster(cursor, source, SHAPE, factor)
+    plain_arrow(viewer, scene.screen_point(PLAIN_POINT), test.evidence / f"{test.case.id}-plain.png", expected=cursor)
     return {"source": source.evidence(), "installed": cursor.evidence(), "video_scale": scene.scales}
 
 
