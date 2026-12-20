@@ -139,7 +139,7 @@ def confirm_close():
 def reconnect(suite):
     disconnect = disconnect_point(suite.api)
     if suite.pr == "15650" and suite.label == "candidate":
-        opening = measure(stroke("xiaomi", "up", suite.density, interrupt=True))
+        opening = measure(stroke("unclassified", "up", suite.density, interrupt=True))
         suite.record("interrupt during scroll", "PASS" if matches("up", opening) else "FAIL", opening)
     ime.tap(*disconnect)
     ime.tap(*wait_for("No disconnect confirmation", confirm_close))
@@ -199,6 +199,7 @@ def exercise(suite, peer):
             connect(suite.api)
             suite.exercise()
             reconnect(suite)
+            suite.deferred_presses("mouse")
         except (AssertionError, RuntimeError):
             describe_state()
             raise
@@ -207,6 +208,7 @@ def exercise(suite, peer):
             start_app(resources, suite, "Y")
             connect(suite.api)
             suite.check("touch mode drag", stroke("touch", "left", suite.density), "drag")
+            suite.deferred_presses("touch")
         except (AssertionError, RuntimeError):
             describe_state()
             raise

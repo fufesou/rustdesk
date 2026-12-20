@@ -10,8 +10,9 @@ import time
 from ime import APP, shell
 
 DOWN, UP, MOVE, CANCEL, HOVER, SCROLL = 0, 1, 2, 3, 7, 8
-LEFT = 1
+LEFT, RIGHT = 1, 3
 CENTER = (360, 590)
+MICRO_MOVE = (CENTER[0], CENTER[1] + 1)
 DIRECTIONS = {"up": (0, 1, 4), "down": (0, -1, 5), "left": (1, 0, 6), "right": (-1, 0, 7)}
 STEPS, STEP_DP = 4, 25
 SETTLE_SECONDS = 0.85
@@ -31,7 +32,7 @@ def broadcast(frames):
 
 
 def frame(kind, action, point=CENTER):
-    button = int(kind in {"pad", "xiaomi", "mouse"} and action in (DOWN, MOVE))
+    button = int(kind in {"pad", "unclassified", "mouse"} and action in (DOWN, MOVE))
     return f"{kind},{action},{button},{point[0]},{point[1]}"
 
 
@@ -76,6 +77,18 @@ def measure(sequence):
     return {"start": start, "end": pointer(), "down": down, "up": up, "drag": drag}
 
 
+def tap_matches(expected, event):
+    down, up = event["down"], event["up"]
+    if expected == "no click":
+        return down == up and set(down) <= {4, 5, 6, 7} and not event["drag"]
+    if expected == "right click":
+        # In touch mode Flutter can also finish the hold with a left release.
+        return down == [RIGHT] and up.count(RIGHT) == 1 and set(up) <= {LEFT, RIGHT}
+    if expected == "two clicks":
+        return down == up == [LEFT, LEFT] and not event["drag"]
+    raise ValueError(expected)
+
+
 def matches(expected, event):
     down, up = event["down"], event["up"]
     moved = event["start"] != event["end"]
@@ -87,6 +100,8 @@ def matches(expected, event):
         return down == up == [LEFT] and event["drag"]
     if expected == "wheel":
         return bool(down) and down == up and set(down) <= {4, 5}
+    if expected in ("no click", "right click", "two clicks"):
+        return tap_matches(expected, event)
     if expected in DIRECTIONS:
         # Each 100 dp gesture at the default speed produces 6 X11 detents.
         button = DIRECTIONS[expected][2]
@@ -145,7 +160,8 @@ class Comparison:
         self.check("finger hover", hover, "move", target=self.pr)
         if self.api >= 34:
             self.check("swipe after hover", stroke("swipe", "up", self.density), "up", target="17431")
-        self.scroll("xiaomi", "15650")
+        # This historical synthetic primary drag differs from the reported Xiaomi swipe.
+        self.scroll("unclassified", "15650")
         if self.api >= 34:
             self.scroll("swipe", "17431")
             self.check("finger click", tap("pad"), "click", probe=True)
@@ -156,13 +172,39 @@ class Comparison:
         self.check("touch after mouse", tap("touch"), "click", probe=True)
         self.check("touch recovery", tap("touch"), "click")
         if self.pr == "15650" or self.api >= 34:
-            kind = "xiaomi" if self.pr == "15650" else "swipe"
+            kind = "unclassified" if self.pr == "15650" else "swipe"
             self.check("cancel", stroke(kind, "up", self.density, cancel=True), "up", target=self.pr)
             self.check("hover after cancel", hover, "move", target=self.pr)
 
     def after_reconnect(self):
         self.check("mouse after reconnect", [frame("mouse", DOWN), frame("mouse", UP)], "click")
         if self.pr == "15650" or self.api >= 34:
-            kind = "xiaomi" if self.pr == "15650" else "swipe"
+            kind = "unclassified" if self.pr == "15650" else "swipe"
             self.check("scroll after reconnect", stroke(kind, "right", self.density),
                        "right", target=self.pr)
+
+    def deferred_presses(self, mode):
+        if self.pr != "15650" or self.api < 34:
+            return
+
+        def probe(name, sequence, expected):
+            self.check(f"{mode} mode {name}", sequence, expected, probe=True)
+
+        down, up = frame("pad", DOWN), frame("pad", UP)
+        probe("finger tap", [down, up], "click")
+        probe("finger double tap", [down, up + ",double", down, up], "two clicks")
+        probe("finger then screen", [down, up + ",gap", frame("touch", DOWN),
+                                     frame("touch", UP)], "two clicks")
+        probe("finger hold", [down + ",hold", up], "right click")
+        probe("finger cancel", [down, frame("pad", CANCEL)], "no click")
+        probe("finger jitter", [down, frame("pad", MOVE, MICRO_MOVE),
+                                frame("pad", UP, MICRO_MOVE)], "click")
+        if mode == "touch":
+            probe("finger drag", stroke("pad", "left", self.density), "drag")
+            probe("classified swipe", stroke("swipe", "up", self.density), "up")
+        probe("mouse hold", [frame("mouse", DOWN) + ",hold", frame("mouse", UP)], "click")
+        probe("short classified swipe", [frame("swipe", DOWN), frame("swipe", MOVE, MICRO_MOVE),
+                                         frame("swipe", UP, MICRO_MOVE)], "no click")
+        probe("short classified cancel", [frame("swipe", DOWN), frame("swipe", MOVE, MICRO_MOVE),
+                                          frame("swipe", CANCEL, MICRO_MOVE)], "no click")
+        probe("classified without pad capability", stroke("unlisted", "up", self.density), "up")

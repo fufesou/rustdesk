@@ -52,8 +52,8 @@ jobs:
         run: |
           case "$GITHUB_REF_NAME" in
             e2e/pr15650-android-trackpad)
-              build=7eaec2bdd045f4262dd5fda88508ff3ddee081ed
-              run=50506154872 ;;
+              build=084dcd1e32cb2c1a247ca75bba64b9a464c23b57
+              run=50618704877 ;;
             e2e/pr17431-android-touchpad)
               build=f887f632cedf9a4ad06237ef346a9bdd5210f67a
               run=50506154886 ;;
@@ -71,6 +71,7 @@ jobs:
           cp source.txt SHA256SUMS "$RUNNER_TEMP/evidence/"
           echo "Job $GITHUB_SHA on $ImageOS $ImageVersion" | tee -a "$RUNNER_TEMP/evidence/source.txt"
           cat "$RUNNER_TEMP/evidence/source.txt" >> "$GITHUB_STEP_SUMMARY"
+          echo 'Swipe is a buttonless TWO_FINGER_SWIPE on a declared touchpad. Unclassified is the earlier synthetic primary drag with no device ID. This tests input shapes on emulators.' >> "$GITHUB_STEP_SUMMARY"
           echo 'REPRODUCED marks a missing behavior on master. GAP marks a non-target case missing on both builds. A loss against master fails the job.' >> "$GITHUB_STEP_SUMMARY"
       - name: Install the pinned X11 receiver
         if: matrix.peer != 'android'
@@ -82,7 +83,9 @@ jobs:
           deb="rustdesk-$PEER-x86_64.deb"
           case "$PEER" in
             1.5.5)
-              gh run download 50278137364 -R "$GITHUB_REPOSITORY" -n "$deb"
+              native_run=$(sed -n 's/^native_run=//p' pair/source.txt)
+              [[ "$native_run" =~ ^[0-9]+$ ]]
+              gh run download "$native_run" -R "$GITHUB_REPOSITORY" -n "$deb"
               [[ "$(dpkg-deb -f "$deb" Version)" == "$PEER"* ]] ;;
             1.2.3)
               gh release download "$PEER" -R rustdesk/rustdesk -p "$deb"
