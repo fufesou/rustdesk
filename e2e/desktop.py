@@ -98,6 +98,7 @@ def host():
 
 def observe(process):
     read = windows_cursor() if WINDOWS else mac_cursor()
+    print("MOUSE observation clock", time.get_clock_info("perf_counter"), flush=True)
     x, held = read()
     start = time.monotonic()
     with (TRACE / "mouse-order.txt").open("w", buffering=1) as log:
@@ -106,10 +107,11 @@ def observe(process):
                 process.kill()
                 raise TimeoutError("Controller exceeded timeout")
             new_x, down = read()
+            timestamp = time.perf_counter()
             if new_x != x:
-                log.write(f"move {time.monotonic()} {new_x}\n")
+                log.write(f"move {timestamp} {new_x}\n")
             if held != down:
-                log.write(f"{'down' if down else 'up'} {time.monotonic()} {new_x}\n")
+                log.write(f"{'down' if down else 'up'} {timestamp} {new_x}\n")
             x, held = new_x, down
             time.sleep(POLL_SECONDS)
     print("MOUSE OS transitions", [line.split()[::2] for line in Path(log.name).read_text().splitlines()
