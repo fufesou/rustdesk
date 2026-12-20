@@ -61,6 +61,10 @@ impl Source {
     }
 
     fn read_desktop() -> ResultType<Self> {
+        // E2E only. Count the first attempt even if opening the session bus fails.
+        static FIRST: std::sync::Once = std::sync::Once::new();
+        let mut initial = false;
+        FIRST.call_once(|| initial = true);
         let connection = Connection::new_session()?;
         if name_has_owner(&connection, "org.gnome.Shell")? {
             if let Some(names) = gnome_layout()? {
@@ -72,8 +76,17 @@ impl Source {
             });
         }
         let kde_layouts = name_has_owner(&connection, "org.kde.keyboard")?;
+        let kwin = name_has_owner(&connection, "org.kde.KWin");
+        if initial {
+            hbb_common::log::info!(
+                "E2E first layout lookup pid={} keyboard={} kwin={}",
+                std::process::id(),
+                kde_layouts,
+                matches!(&kwin, Ok(true))
+            );
+        }
         // KWin 5 does not publish the layout service for a single-layout map.
-        if kde_layouts || name_has_owner(&connection, "org.kde.KWin")? {
+        if kde_layouts || kwin? {
             return Ok(Self::Wayland {
                 keymap: super::wayland::read_keymap()?,
                 group: if kde_layouts {
