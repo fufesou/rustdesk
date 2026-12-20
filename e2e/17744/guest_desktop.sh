@@ -53,8 +53,8 @@ Rectangle {
     TextInput {
         id: field
         focus: true
-        width: 200
-        height: 40
+        anchors.fill: parent
+        activeFocusOnPress: true
         echoMode: TextInput.NoEcho
         Component.onCompleted: forceActiveFocus()
     }
