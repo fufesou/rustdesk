@@ -17,10 +17,10 @@ jobs:
       fail-fast: false
       matrix:
         runner: ${{ fromJSON(contains(github.event.head_commit.message, '[linux]') && '["ubuntu-24.04"]' || contains(github.event.head_commit.message, '[macos]') && '["macos-26-intel"]' || '["ubuntu-24.04","windows-2022","macos-26-intel"]') }}
-        source: [master, fix]
+        source: ${{ fromJSON(contains(github.event.head_commit.message, '[compare]') && '["master","fix"]' || '["fix"]') }}
     env:
       CASE: ${{ matrix.source }}
-      SOURCE_SHA: ${{ matrix.source == 'fix' && 'd9aa7792506373716ba4f11b86f60f9fd25b9554' || 'ce7424b360ac757a23796f218100bed6f667d576' }}
+      SOURCE_SHA: ${{ matrix.source == 'fix' && '687ddfa561043653fda80bd8b6cc53375dc82b27' || 'ce7424b360ac757a23796f218100bed6f667d576' }}
       HOST_VERSION: ${{ matrix.runner == 'windows-2022' && '1.4.9' || '1.5.5' }}
       FLUTTER_SUPPRESS_ANALYTICS: 'true'
     steps:
