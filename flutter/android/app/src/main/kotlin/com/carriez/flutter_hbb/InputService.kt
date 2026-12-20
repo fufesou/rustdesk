@@ -299,6 +299,13 @@ class InputService : AccessibilityService() {
                 continueGesture(mouseX, mouseY)
             }
             TOUCH_PAN_START -> {
+                // Dart abandons a pan without pan_end at session teardown. A
+                // later pan_start must release that continuing stroke before it
+                // opens a new one; otherwise the injected touch stays pressed.
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                    closePanGesture()
+                }
+                panGestureOpen = false
                 mouseX = max(0, _x) * SCREEN_INFO.scale
                 mouseY = max(0, _y) * SCREEN_INFO.scale
                 startGesture(mouseX, mouseY)
@@ -318,6 +325,14 @@ class InputService : AccessibilityService() {
                 mouseY = max(0, _y) * SCREEN_INFO.scale
             }
             else -> {}
+        }
+    }
+
+    @RequiresApi(Build.VERSION_CODES.N)
+    private fun closePanGesture() {
+        if (panGestureOpen || stroke != null) {
+            endGesture(mouseX, mouseY)
+            panGestureOpen = false
         }
     }
 
@@ -824,6 +839,9 @@ class InputService : AccessibilityService() {
     }
 
     override fun onDestroy() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            closePanGesture()
+        }
         ctx = null
         // Keep this fallback even though onUnbind usually notifies first.
         notifyInputState()
@@ -831,10 +849,17 @@ class InputService : AccessibilityService() {
     }
 
     override fun onUnbind(intent: Intent?): Boolean {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            closePanGesture()
+        }
         ctx = null
         notifyInputState()
         return super.onUnbind(intent)
     }
 
-    override fun onInterrupt() {}
+    override fun onInterrupt() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            closePanGesture()
+        }
+    }
 }

@@ -46,8 +46,8 @@ jobs:
         run: |
           case "$GITHUB_REF_NAME" in
             e2e/pr15650-android-trackpad)
-              pr=4060543cbc13fbbf48337b50a86e59f02dc4fa51
-              tree=2207e1231ac143abc6ed343d35513cb1013d6d36 ;;
+              pr=fdfc1f1a86b9358d9d4fa106828746d2647c7b2f
+              tree=d92441ce595a892620f3480e87863c4957f77aac ;;
             e2e/pr17431-android-touchpad)
               pr=45d917c61405ab22228a659fdd70214cb236e2be
               tree=6753ca4d285f5e7828eb60965a4b24f3e9c886f0 ;;
