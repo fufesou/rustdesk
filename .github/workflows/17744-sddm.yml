@@ -1,14 +1,14 @@
 name: SDDM Wayland Legacy input 17744
 on:
   push:
-    branches: [e2e/17744-sddm-wayland-layout]
+    branches: [e2e/17744-sddm-wayland-layout, e2e/17744-review-cases]
 
 permissions:
   actions: read
   contents: read
 
 concurrency:
-  group: sddm-wayland-17744
+  group: sddm-wayland-17744-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -20,8 +20,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {layout: de, build: 50630061735, sha: '69fdd8ecd2e8abcdd06b5d89793f9a3408efe595'}
-          - {layout: us, build: 50630061735, sha: '69fdd8ecd2e8abcdd06b5d89793f9a3408efe595'}
+          - {layout: de-stale, build: 50630061735, sha: '69fdd8ecd2e8abcdd06b5d89793f9a3408efe595'}
     env:
       SOURCE: ${{ matrix.sha }}
       BUILD: ${{ matrix.build }}

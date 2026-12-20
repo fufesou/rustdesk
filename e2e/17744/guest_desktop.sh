@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 share=/mnt/pr118
-layout=${3:?}
+scenario=${3:?}
+layout=${scenario%-stale}
 [[ $layout == de || $layout == us ]]
 install_packages() {
     sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq "$@" >"$HOME/packages.log"
@@ -73,6 +74,14 @@ loginctl show-session "$sid" -p Class -p Type -p Active
 test "$(loginctl show-session "$sid" -p Type --value)" = wayland
 test "$(loginctl show-session "$sid" -p Class --value)" = greeter
 test "$(loginctl show-session "$sid" -p Active --value)" = yes
+if [[ $scenario == de-stale ]]; then
+    sudo -u sddm python3 - <<'PY'
+import os, socket
+with socket.socket(socket.AF_UNIX) as stale:
+    stale.bind(f"/run/user/{os.geteuid()}/wayland-31")
+print("Created a stale socket next to KWin's live socket")
+PY
+fi
 sudo modprobe uinput
 umask 077
 printf "password = '%s'\n" "$(cat "$share/password")" > RustDesk.toml
