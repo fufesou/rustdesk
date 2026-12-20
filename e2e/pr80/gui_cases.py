@@ -140,8 +140,15 @@ class GuiRun:
         self.viewer.xdo("windowactivate", "--sync", first, "mousemove", "--sync", *left.screen_point(start), "mousedown", 1)
         try:
             for snapshot, target in ((left, DRAG_WAYPOINT), (right, end)):
+                if snapshot is right:
+                    # Enter the destination before moving within it, as in mixed_drag.
+                    self.viewer.xdo("mousemove", "--sync", *right.screen_point(start))
+                    time.sleep(POLL_SECONDS)
                 self.viewer.xdo("mousemove", "--sync", *snapshot.screen_point(target))
-                wait_for(f"The host did not receive a held drag at {target}", lambda: self.saw_drag(before, target))
+                try:
+                    wait_for(f"The host did not receive a held drag at {target}", lambda: self.saw_drag(before, target))
+                except AssertionError as error:
+                    raise AssertionError(f"{error}, received {self.host.input_events()[before:][-8:]}") from error
         finally:
             self.viewer.xdo("mouseup", 1)
         events = assert_events(self.host, before, [("press", start), ("drag", end), ("release", end)],

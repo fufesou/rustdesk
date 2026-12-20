@@ -134,6 +134,9 @@ def assert_native_shape(viewer, case, snapshot, *, source, shape):
         last = current
         if not all(shape_pixels(current, shape)):
             return None
+        # Measure master's artwork independently of the candidate's rendering requirements.
+        if case.controller == "master" and case.suite.startswith("cold-"):
+            return current
         try:
             validate_raster(current, source, shape, factor)
         except AssertionError as error:
@@ -229,5 +232,13 @@ def check_cursor(viewer, case, window, *, source, shape, evidence):
     actual.image.save(evidence / f"native-{shape}.png")
     source.image.save(evidence / f"source-{shape}.png")
     snapshot.save(evidence / f"view-{shape}.png")
-    return snapshot, {"source": source.evidence(), "native": actual.evidence(), "video_scale": snapshot.scales,
-                      "expected_pixel_factor": pixel_factor(case, snapshot.ratio, source, viewer.density)}
+    factor = pixel_factor(case, snapshot.ratio, source, viewer.density)
+    record = {"source": source.evidence(), "native": actual.evidence(), "video_scale": snapshot.scales,
+              "expected_pixel_factor": factor}
+    if case.controller == "master" and case.suite.startswith("cold-"):
+        try:
+            validate_raster(actual, source, shape, factor)
+        except AssertionError as difference:
+            record["baseline_difference"] = str(difference)
+            print(f"{case.id} baseline difference: {difference}")
+    return snapshot, record
