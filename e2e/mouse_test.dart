@@ -17,6 +17,7 @@ part 'cadence.dart';
 const address = '127.0.0.1:21118';
 const loginTimeout = Duration(seconds: 42);
 const settle = Duration(milliseconds: 150);
+const deviceSetup = Duration(seconds: 2);
 const sampleCount = 4000;
 const samplePeriodUs = 250;
 const traceTimeout = Duration(seconds: 14);
@@ -132,6 +133,13 @@ Future<void> waitUntil(bool Function() condition, String what) async {
 Future<void> drag(Listener input) async {
   input.onPointerHover!(PointerHoverEvent(
       kind: PointerDeviceKind.mouse, position: point(dragStart)));
+  if (Platform.isLinux) {
+    await waitUntil(
+        () => trace.readAsLinesSync().any((line) =>
+            line.startsWith('move ') && line.endsWith(' $dragStart')),
+        'missing evdev start position');
+    print('MOUSE evdev ready at x=$dragStart');
+  }
   await Future<void>.delayed(settle);
   // Flutter reports button transitions on move as well. This route exercises
   // the drag handler without asking a headless engine for other app windows.
@@ -158,6 +166,9 @@ Future<void> drag(Listener input) async {
 Future<void> checkTarget(Listener input, Sender sender) async {
   if (Platform.isLinux) {
     expect(File('$directory/portal-approved').existsSync(), isTrue);
+    // Login can replace the uinput mouse when it sets the desktop range.
+    // Open the observer after device setup, before the first measured hover.
+    await Future<void>.delayed(deviceSetup);
     File('$directory/observe-mouse').writeAsStringSync('observe');
   }
   await waitUntil(trace.existsSync, 'missing OS observer');
