@@ -7,16 +7,16 @@ from PIL import Image
 
 from assertions import COLOR_ERROR, PIXEL_ERROR, close, shape_pixels, validate_raster
 from desktop import BORDER, POLL_SECONDS, run, wait_for
-from scene import CURSOR_COLORS, FRAME_TOLERANCE, MARKERS, MARKER_HALF_SIZE, center, color_bounds, make_cursor
+from scene import ARROW as SHAPE, ARROW_FILL, FRAME_TOLERANCE, MARKERS, MARKER_HALF_SIZE, center, color_bounds, make_cursor
 from x11 import cursor_image, frame
 
 
-SHAPE = "custom32"
 MARKER, YELLOW = MARKERS[0]
 TARGET_GAP = 6
 TARGET = (MARKER[0] + MARKER_HALF_SIZE + TARGET_GAP, MARKER[1])
-NATIVE_SIZE = (192, 128)
-OVERLAY_SIZE = (600, 256)
+NATIVE_SIZE = (176, 144)
+OVERLAY_SIZE = (272, 144)
+START_SIZE = (520, 144)
 SETTLE_POLLS = 3
 
 
@@ -38,51 +38,67 @@ def screenshot(display, path, *, origin, size, native):
         return shot.convert("RGB")
 
 
-def native_sample(viewer):
-    actual = cursor_image(viewer.display)
-    return actual if all(shape_pixels(actual, SHAPE)) else None
+def arrow_bounds(photo):
+    return color_bounds(photo, ARROW_FILL, COLOR_ERROR)
 
 
-def check_native_photo(photo, cursor):
-    for color, raster in zip(CURSOR_COLORS[SHAPE], shape_pixels(cursor, SHAPE)):
-        shown = color_bounds(photo, color, COLOR_ERROR)
-        if not shown:
-            raise AssertionError("Native cursor missing from screenshot")
-        for edge, value in enumerate(shown):
-            axis = edge % 2
-            expected = NATIVE_SIZE[axis] // 2 - cursor.hotspot[axis] + raster[edge]
-            close(value, expected, PIXEL_ERROR, "Screen and XFixes cursor edges")
+def native_photo(display, path, cursor, *, size=NATIVE_SIZE):
+    origin = tuple(p - side // 2 for p, side in zip(cursor.pointer, size))
+    photo = screenshot(display, path, origin=origin, size=size, native=True)
+    shown = arrow_bounds(photo)
+    marker = color_bounds(photo, YELLOW, FRAME_TOLERANCE)
+    if not shown or not marker or marker[2] >= shown[0]:
+        raise AssertionError("Expected a separate arrow to the right of the square")
+    raster, = shape_pixels(cursor, SHAPE)
+    for edge, value in enumerate(shown):
+        axis = edge % 2
+        expected = size[axis] // 2 - cursor.hotspot[axis] + raster[edge]
+        close(value, expected, PIXEL_ERROR, "Screen and XFixes cursor edges")
+
+
+def capture_source(test, host, *, density, size=NATIVE_SIZE):
+    actual = cursor_image(host.display)
+    expected = make_cursor(SHAPE, density)
+    if actual.pointer != TARGET or actual.hotspot != expected.hotspot or actual.image != expected.image:
+        raise AssertionError(f"Unexpected source cursor at capture time: {actual.evidence()}")
+    path = test.evidence / f"{test.case.id}-source.png"
+    native_photo(host.display, path, actual, size=size)
+    return actual
 
 
 def capture_native(test, scene, source, *, factor):
     viewer = test.viewer
-    pointer = scene.screen_point(MARKER)
+    pointer = scene.screen_point(TARGET)
     viewer.xdo("mousemove", viewer.size[0] - 1, viewer.size[1] - 1)
     viewer.xdo("mousemove", *pointer)
-    cursor = wait_for("Custom cursor missing", lambda: native_sample(viewer))
+    expected = tuple(round(x * factor) for x in source.hotspot)
+
+    def installed():
+        cursor = cursor_image(viewer.display)
+        return cursor if cursor.hotspot == expected and all(shape_pixels(cursor, SHAPE)) else None
+
+    cursor = wait_for("Custom cursor missing", installed)
     if cursor.pointer != pointer:
         raise AssertionError("Pointer moved off the test target")
-    origin = tuple(p - side // 2 for p, side in zip(pointer, NATIVE_SIZE))
     path = test.evidence / f"{test.case.id}.png"
-    photo = screenshot(viewer.display, path, origin=origin, size=NATIVE_SIZE, native=True)
-    check_native_photo(photo, cursor)
+    native_photo(viewer.display, path, cursor)
     validate_raster(cursor, source, SHAPE, factor)
     return {"source": source.evidence(), "installed": cursor.evidence(), "video_scale": scene.scales}
 
 
 def overlay_measurement(photo, scene, origin):
     marker = color_bounds(photo, YELLOW, FRAME_TOLERANCE)
-    red, green = (color_bounds(photo, color, COLOR_ERROR) for color in CURSOR_COLORS[SHAPE])
-    if not marker or not red or not green:
-        raise AssertionError("The screenshot must contain the video marker and both cursor colors")
+    arrow = arrow_bounds(photo)
+    if not marker or not arrow:
+        raise AssertionError("The screenshot must contain the video marker and the arrow")
     source = make_cursor(SHAPE, 1)
     bounds = shape_pixels(source, SHAPE)[0]
     for axis in range(2):
-        extent = red[axis + 2] - red[axis]
+        extent = arrow[axis + 2] - arrow[axis]
         expected = (bounds[axis + 2] - bounds[axis]) * scene.ratio
         close(extent, expected, PIXEL_ERROR, "Overlay color extent")
     mark = center(marker)
-    hotspot = [value + (hot - edge) * scene.ratio for value, hot, edge in zip(red, source.hotspot, bounds)]
+    hotspot = [value + (hot - edge) * scene.ratio for value, hot, edge in zip(arrow, source.hotspot, bounds)]
     target = [p + (t - m) * scene.ratio for p, t, m in zip(mark, TARGET, MARKER)]
     error = max(abs(actual - wanted) for actual, wanted in zip(hotspot, target))
     return {"marker_x": origin[0] + mark[0], "hotspot_x": origin[0] + hotspot[0],
@@ -91,24 +107,24 @@ def overlay_measurement(photo, scene, origin):
 
 def capture_overlay(test, scene, phase):
     # Keep the window's left edge in view even when the cursor lags far behind the marker.
+    size = START_SIZE if phase == "start" else OVERLAY_SIZE
     left = scene.box[0] + BORDER
-    top = scene.screen_point(TARGET)[1] - OVERLAY_SIZE[1] // 2
-    region = (left, top, left + OVERLAY_SIZE[0], top + OVERLAY_SIZE[1])
+    top = scene.screen_point(TARGET)[1] - size[1] // 2
+    region = (left, top, left + size[0], top + size[1])
 
     def visible():
-        shot = frame(test.viewer.display, region)
-        return all(color_bounds(shot, color, COLOR_ERROR) for color in CURSOR_COLORS[SHAPE])
+        return arrow_bounds(frame(test.viewer.display, region))
 
     try:
         wait_for("No stationary cursor on the video", visible)
     except AssertionError as error:
         window = frame(test.viewer.display, scene.box)
-        bounds = [color_bounds(window, color, COLOR_ERROR) for color in CURSOR_COLORS[SHAPE]]
+        bounds = arrow_bounds(window)
         pointer = cursor_image(test.host.display).pointer
         raise AssertionError(f"{error}. Host {pointer}, window {scene.box}, colors {bounds}, crop {region}") from error
     time.sleep(POLL_SECONDS * SETTLE_POLLS)
     if cursor_image(test.host.display).pointer != TARGET:
         raise AssertionError("The host pointer left its target during the drag")
     path = test.evidence / f"{test.case.id}-{phase}.png"
-    photo = screenshot(test.viewer.display, path, origin=(left, top), size=OVERLAY_SIZE, native=False)
+    photo = screenshot(test.viewer.display, path, origin=(left, top), size=size, native=False)
     return overlay_measurement(photo, scene, (left, top))

@@ -14,10 +14,16 @@ BACKGROUND = (32, 52, 66)
 FRAME_TOLERANCE = 32
 MARKER_SCALE_ERROR = 0.04
 MARKER_SIZE_ERROR = 6
-CURSOR_COLORS = {"custom32": ((246, 22, 69), (112, 242, 53)),
+ARROW = "arrow"
+ARROW_FILL = (255, 255, 255)
+ARROW_TIP = (2, 2)
+ARROW_OUTLINE = (ARROW_TIP, (2, 25), (9, 19), (14, 30), (21, 27), (16, 17), (26, 17))
+ARROW_INTERIOR = ((4, 6), (4, 21), (10, 16), (15, 28), (18, 26), (13, 15), (19, 15))
+CURSOR_COLORS = {ARROW: (ARROW_FILL,),
+                 "custom32": ((246, 22, 69), (112, 242, 53)),
                  "custom64": ((35, 233, 170), (232, 39, 244))}
-HOTSPOTS = {"custom32": (7, 19), "custom64": (36, 12)}
-CURSOR_SIZES = {"custom32": 32, "custom64": 64}
+HOTSPOTS = {ARROW: ARROW_TIP, "custom32": (7, 19), "custom64": (36, 12)}
+CURSOR_SIZES = {ARROW: 32, "custom32": 32, "custom64": 64}
 THIN_ALPHA_CURSOR = "thin-alpha"
 THIN_ALPHA_WIDTH = 64
 THIN_ALPHA_COLORS = ((24, 60, 16, 128), (96, 24, 48, 192))
@@ -44,8 +50,12 @@ def make_cursor(name, density):
     colors = CURSOR_COLORS[name]
     image = Image.new("RGBA", (side, side))
     painter = ImageDraw.Draw(image)
-    painter.rectangle((side // 8, side // 8, side * 7 // 8 - 1, side * 5 // 8 - 1), fill=(*colors[0], 255))
-    painter.rectangle((side // 8, side * 5 // 8, side * 3 // 8 - 1, side * 7 // 8 - 1), fill=(*colors[1], 255))
+    if name == ARROW:
+        for vertices, fill in ((ARROW_OUTLINE, "black"), (ARROW_INTERIOR, ARROW_FILL)):
+            painter.polygon([(x * density, y * density) for x, y in vertices], fill=fill)
+    else:
+        painter.rectangle((side // 8, side // 8, side * 7 // 8 - 1, side * 5 // 8 - 1), fill=(*colors[0], 255))
+        painter.rectangle((side // 8, side * 5 // 8, side * 3 // 8 - 1, side * 7 // 8 - 1), fill=(*colors[1], 255))
     return Cursor(image, tuple(value * density for value in HOTSPOTS[name]), (0, 0))
 
 

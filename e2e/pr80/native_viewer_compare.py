@@ -14,9 +14,9 @@ from cases import BINARY_PATH, RUNNER_TEMPORARY
 from desktop import BORDER, Desktop, listening, reserve_users, run, wait_for
 from gui_cases import GuiRun, REMOTE_INPUT_QUIET_SECONDS
 from matrix import Case, OVERLAY_TARGETS, OVERLAY_TOLERANCE
-from native_viewer_capture import SHAPE, TARGET, capture_native, capture_overlay, save_result
+from native_viewer_capture import OVERLAY_SIZE, SHAPE, TARGET, capture_native, capture_overlay, capture_source, save_result
 from overlay_scroll import CLIPPED_WIDTH, MIN_SCROLL_MOVEMENT, drag_scrollbar
-from protocol import REPLAY_DENSITY, observe, replay_peer
+from protocol import REPLAY_DENSITY, REPLAY_IDS, cursor_data, observe, replay_peer
 from scene import HOST_SIZE, MARKERS, make_cursor
 from variants import protocol_click
 from x11 import cursor_image, window_scaling
@@ -58,7 +58,7 @@ def fixed_artwork_host(test):
     host.configure(test.password)
     host.shape(SHAPE)
     host.tool([sys.executable, fixture.__file__, host.directory, "1"], "fixture.log")
-    host.xdo("mousemove", *MARKERS[0][0])
+    host.xdo("mousemove", *TARGET)
     source = make_cursor(SHAPE, 1)
 
     def ready():
@@ -66,9 +66,10 @@ def fixed_artwork_host(test):
         return actual.hotspot == source.hotspot and actual.image.tobytes() == source.image.tobytes()
 
     wait_for("Host did not install the unscaled artwork", ready)
+    original = capture_source(test, host, density=1)
     host.launch(test.binaries[test.case.host], "--server")
     wait_for("Fixed-artwork host did not start", listening)
-    return host, source
+    return host, original
 
 
 def view_only(test):
@@ -98,14 +99,19 @@ class CursorComparison(unittest.TestCase):
         reserve_users()
 
     def test_density(self):
-        source = make_cursor(SHAPE, REPLAY_DENSITY)
         for viewer in VIEWERS:
             with self.subTest(viewer=viewer):
                 case = Case(f"density-{viewer}", "density", controller=viewer, host="fixture")
                 with session(case) as test, replay_peer(test.password, capture_mouse=True) as peer:
+                    display = Desktop(test.directory, "host", REPLAY_DENSITY * PERCENT)
+                    host = test.resources.enter_context(display)
+                    host.start_fixture(SHAPE)
+                    host.xdo("mousemove", *TARGET)
+                    source = capture_source(test, host, density=REPLAY_DENSITY)
                     window = test.start_viewer(case)
                     scene = resize_default(test.viewer, window, case)
-                    peer.show(SHAPE)
+                    data = cursor_data(REPLAY_IDS["custom32"], source, REPLAY_DENSITY)
+                    peer.connection().send(cursor_data=data)
                     factor = 1 if viewer == "master" else 1 / REPLAY_DENSITY
                     sample = capture_native(test, scene, source, factor=factor)
                     buttons = protocol_click(test.viewer, peer, scene)
@@ -115,16 +121,18 @@ class CursorComparison(unittest.TestCase):
         for viewer in VIEWERS:
             with self.subTest(viewer=viewer):
                 case = Case(f"overlay-{viewer}", "overlay", controller=viewer, host="master",
-                            view=f"custom{CUSTOM_PERCENT}", zoom=True)
+                            view=f"custom{CUSTOM_PERCENT}", zoom=True, cursor=SHAPE)
                 with session(case) as test:
                     window, scene = view_only(test)
+                    source = capture_source(test, test.host, density=1, size=OVERLAY_SIZE)
                     start = capture_overlay(test, scene, "start")
                     shifted = drag_scrollbar(test.viewer, window, scene, view=case.view)
                     end = capture_overlay(test, shifted, "end")
                     self.assertEqual(cursor_image(test.host.display).pointer, TARGET)
                     video_dx = end["marker_x"] - start["marker_x"]
                     cursor_dx = end["hotspot_x"] - start["hotspot_x"]
-                    save_result(test, dict(start=start, end=end, video_dx=video_dx, cursor_dx=cursor_dx))
+                    save_result(test, dict(source=source.evidence(), start=start, end=end,
+                                           video_dx=video_dx, cursor_dx=cursor_dx))
                     self.assertLess(video_dx, -MIN_SCROLL_MOVEMENT)
                     if viewer == "master":
                         self.assertGreater(end["error"], OVERLAY_TOLERANCE)
