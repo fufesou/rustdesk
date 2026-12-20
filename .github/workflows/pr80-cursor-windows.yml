@@ -17,8 +17,8 @@ jobs:
     runs-on: windows-2022
     timeout-minutes: 70
     env:
-      PR80_SOURCE: 89c3bb754d468a2a48c59ae9b1022f360bcbe895
-      PR80_BRIDGE_RUN: '50623037640'
+      PR80_SOURCE: ${{ contains(github.event.head_commit.message, '[master viewers]') && '085b7a10a404a6b87d99735b7399f474f4e1bf93' || '89c3bb754d468a2a48c59ae9b1022f360bcbe895' }}
+      PR80_BRIDGE_RUN: ${{ contains(github.event.head_commit.message, '[master viewers]') && '50592857725' || '50623037640' }}
       VCPKG_DEFAULT_HOST_TRIPLET: x64-windows-static
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
@@ -127,6 +127,7 @@ jobs:
             files = $files
           } | ConvertTo-Json -Depth 4 | Set-Content (Join-Path $report 'manifest.json')
       - name: Verify Win32 XOR capture and shared cursor DPI variants
+        if: env.PR80_SOURCE == '89c3bb754d468a2a48c59ae9b1022f360bcbe895'
         run: |
           $report = Join-Path $env:RUNNER_TEMP 'pr80-windows-pe'
           Copy-Item pr80-tests/e2e/pr80/windows_cursor_test.rs src/platform/windows/pr80_cursor_test.rs

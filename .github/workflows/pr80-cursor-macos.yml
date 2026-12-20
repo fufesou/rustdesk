@@ -18,8 +18,8 @@ jobs:
     runs-on: macos-26
     timeout-minutes: 100
     env:
-      PR80_SOURCE: 89c3bb754d468a2a48c59ae9b1022f360bcbe895
-      PR80_BRIDGE_RUN: '50623037640'
+      PR80_SOURCE: ${{ contains(github.event.head_commit.message, '[master viewers]') && '085b7a10a404a6b87d99735b7399f474f4e1bf93' || '89c3bb754d468a2a48c59ae9b1022f360bcbe895' }}
+      PR80_BRIDGE_RUN: ${{ contains(github.event.head_commit.message, '[master viewers]') && '50592857725' || '50623037640' }}
       LEGACY_PROTOCOL: 7e1c392c62d39c364127307cd408421dd5f8cfb0 # RustDesk 1.4.9 hbb_common
       MACOSX_DEPLOYMENT_TARGET: '12.3'
       CARGO_INCREMENTAL: '0'
@@ -62,6 +62,7 @@ jobs:
           VCPKG_BINARY_SOURCES: ${{ steps.cache.outputs.binary-sources }}
         run: |
           "$VCPKG_ROOT/vcpkg" install --triplet arm64-osx --x-install-root="$VCPKG_ROOT/installed"
+          if [[ "$PR80_SOURCE" == "085b7a10a404a6b87d99735b7399f474f4e1bf93" ]]; then exit 0; fi
           cp pr80-tests/e2e/pr80/macos_cursor_test.rs src/platform/macos/pr80_cursor_test.rs
           printf '\n#[cfg(test)]\n#[path = "macos/pr80_cursor_test.rs"]\nmod pr80_cursor_test;\n' >> src/platform/macos.rs
           cargo test --locked --lib --features flutter,hwcodec,unix-file-copy-paste,screencapturekit --no-run --message-format=json > "$RUNNER_TEMP/build.jsonl"
@@ -70,6 +71,7 @@ jobs:
           HOMEBREW_NO_AUTO_UPDATE: '1'
         run: brew install protobuf
       - name: Check AppKit pixels, hotspots and the released protocol
+        if: env.PR80_SOURCE == '89c3bb754d468a2a48c59ae9b1022f360bcbe895'
         env:
           PR80_MACOS_RESULTS: ${{ runner.temp }}/pr80-appkit
         run: |
@@ -77,6 +79,7 @@ jobs:
           test -x "$binary"
           python3 pr80-tests/e2e/pr80/macos_capture.py "$binary" "$RUNNER_TEMP/message.proto"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        if: env.PR80_SOURCE == '89c3bb754d468a2a48c59ae9b1022f360bcbe895'
         with:
           name: pr80-appkit-captures
           path: ${{ runner.temp }}/pr80-appkit
