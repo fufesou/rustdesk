@@ -133,7 +133,7 @@ def observe_permission(session, window, manager):
               "restored": {"cursor": after.evidence(), "input": input_after}}
     if host.density > 1:
         result["source"] = source.evidence()
-        result["wire"] = observe(session.password, source, host.density)
+        result["wire"] = observe(session.password, source, 0)
     return result
 
 

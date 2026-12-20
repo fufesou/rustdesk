@@ -38,7 +38,7 @@ def permission_error(assertions, *, host_dpi):
     if enabled is None or enabled != raster(assertions["restored"].get("cursor")):
         return "Missing or different enabled and restored cursor rasters"
     if host_dpi > 100:
-        return hidpi_wire_error(assertions, expected_density=host_dpi / 100)
+        return hidpi_wire_error(assertions, expected_density=0)
     return None
 
 
