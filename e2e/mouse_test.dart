@@ -24,6 +24,8 @@ const traceTimeout = Duration(seconds: 14);
 const releaseBudget = Duration(milliseconds: 500);
 const dragStart = 140;
 const dragEnd = 420;
+const releaseChecks = 5;
+const boundaryHz = 250;
 const tolerance = 2;
 final directory = Platform.environment['TRACE_DIR']!;
 final fixed = Platform.environment['CASE'] == 'fix';
@@ -232,8 +234,13 @@ void main() {
       try {
         await checkTarget(listener, sender);
         final minimumSteps = <int, int>{};
-        for (final hz in [125, 250, 1000, 4000, 8000]) {
-          minimumSteps[hz] = await straightDrag(listener, sender, hz);
+        for (final hz in [125, boundaryHz, 1000, 4000, 8000]) {
+          final repeats = hz == boundaryHz ? releaseChecks : 1;
+          for (int round = 0; round < repeats; round++) {
+            final step = await straightDrag(listener, sender, hz);
+            minimumSteps.update(hz, (old) => old < step ? old : step,
+                ifAbsent: () => step);
+          }
         }
         // Keep measurements at every rate even when a baseline drag reverses.
         expect(minimumSteps.values, everyElement(greaterThan(0)),
