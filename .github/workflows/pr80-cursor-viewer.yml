@@ -6,6 +6,7 @@ on:
     paths:
       - .github/workflows/pr80-cursor-viewer.yml
       - e2e/pr80/native_viewer.py
+      - e2e/pr80/native_viewer_*.py
       - e2e/pr80/windows_viewer.cs
       - e2e/pr80/macos_viewer.swift
       - e2e/pr80/protocol.py
@@ -17,6 +18,76 @@ permissions:
   contents: read
 
 jobs:
+  comparison:
+    name: Linux cursor before and after
+    if: github.repository == 'fufesou/rustdesk'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      PR80_PACKAGES: /var/tmp/pr80-viewers
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            e2e/pr80
+            libs/base/protos
+      - name: Resolve the three Linux packages by source commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PYTHONPATH: e2e/pr80
+        run: |
+          mkdir "$RUNNER_TEMP/comparison"
+          python3 - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+          from inputs import download_artifact, find_build, package_file, sha256
+
+          sources = {
+              "master": "085b7a10a404a6b87d99735b7399f474f4e1bf93",
+              "previous": "361af63f20c4c090966997d319ad8aaf196b8172",
+              "fixed": "89c3bb754d468a2a48c59ae9b1022f360bcbe895",
+          }
+          packages = {}
+          for label, commit in sources.items():
+              build = find_build(commit)
+              if build is None:
+                  raise FileNotFoundError(f"No Linux artifact for {commit}")
+              run, name = build
+              folder = Path(os.environ["PR80_PACKAGES"]) / label
+              download_artifact(run["id"], name, folder)
+              packages[label] = dict(commit=commit, build=run["html_url"], sha256=sha256(package_file(folder)))
+          manifest = dict(runner=os.environ["ImageOS"], tests=os.environ["GITHUB_SHA"], packages=packages)
+          path = Path(os.environ["RUNNER_TEMP"]) / "comparison/packages.json"
+          path.write_text(json.dumps(manifest, indent=2) + "\n")
+          print(path.read_text())
+          PY
+      - name: Prepare the isolated desktops
+        run: |
+          bash e2e/pr80/linux-build.sh apt-update
+          sudo apt-get install -y -qq xvfb xdotool wmctrl openbox xsettingsd dbus-x11 x11-utils x11-xserver-utils \
+            libxcursor1 libxfixes3 libayatana-appindicator3-1 libegl1 libgl1-mesa-dri libyuv0 ffmpeg \
+            protobuf-compiler python3-protobuf python3-pil python3-zstandard
+          for deb in "$PR80_PACKAGES"/*/*.deb; do
+            sudo apt-get -y -qq satisfy "$(dpkg-deb -f "$deb" Depends)"
+            dpkg-deb -x "$deb" "$(dirname "$deb")"
+          done
+          protoc -I libs/base/protos --python_out="$RUNNER_TEMP" libs/base/protos/message.proto
+      - name: Compare installed pointers, clicks and stationary overlay positions
+        env:
+          PYTHONPATH: ${{ runner.temp }}
+          PR80_EVIDENCE: ${{ runner.temp }}/comparison
+        run: /usr/bin/python3 -u e2e/pr80/native_viewer_compare.py
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: always()
+        with:
+          name: pr80-comparison
+          path: ${{ runner.temp }}/comparison
+          if-no-files-found: error
+          retention-days: 7
+          overwrite: true
+
   viewer:
     if: github.repository == 'fufesou/rustdesk'
     runs-on: ${{ matrix.os }}
