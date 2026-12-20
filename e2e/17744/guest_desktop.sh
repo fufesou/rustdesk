@@ -95,6 +95,20 @@ cycle() {
     fi
 }
 
+if [[ ${4:-} == devices ]]; then
+    sudo -u sddm python3 - <<'PY'
+import json, os, pathlib, subprocess
+runtime = pathlib.Path(f"/run/user/{os.geteuid()}")
+ipc, = runtime.glob("sway-ipc.*.sock")
+devices = json.loads(subprocess.check_output(["swaymsg", "-s", ipc, "-r", "-t", "get_inputs"]))
+for device, language in [("AT Translated Set 2 keyboard", "German"), ("RustDesk UInput Keyboard", "English (US)")]:
+    layouts = [d.get("xkb_active_layout_name") for d in devices if d["name"] == device and d["type"] == "keyboard"]
+    if layouts != [language]:
+        raise AssertionError(f"{device} expected {language}, found {layouts}")
+    print(f"PASS: Sway uses {language} for {device}")
+PY
+    exit 0
+fi
 if [[ ${4:-} == cycle ]]; then
     cycle
     exit 0
@@ -103,6 +117,19 @@ sudo apt-get update -qq
 install_packages sddm kwin-wayland qt6-wayland qml6-module-qtquick qml6-module-qtqml-workerscript \
     dbus-x11 libgl1-mesa-dri libayatana-appindicator3-1
 dpkg-query -W sddm kwin-wayland
+compositor="kwin_wayland --no-lockscreen --no-global-shortcuts"
+if [[ $scenario == us-sway ]]; then
+    install_packages --no-install-recommends sway
+    dpkg-query -W sway
+    sudo tee /etc/sway/greeter.conf >/dev/null <<'EOF'
+xwayland disable
+default_border none
+seat seat0 keyboard_grouping none
+input type:keyboard xkb_layout us
+input "1:1:AT_Translated_Set_2_keyboard" xkb_layout de
+EOF
+    compositor="/usr/bin/env WLR_RENDERER=pixman /usr/bin/sway --unsupported-gpu -c /etc/sway/greeter.conf"
+fi
 if [[ $scenario == de-logout || $scenario == de-direct ]]; then
     install_packages --no-install-recommends plasma-session-wayland plasma-desktop xdg-desktop-portal-kde \
         xdg-desktop-portal libglib2.0-bin xwayland
@@ -132,7 +159,7 @@ sudo tee /etc/sddm.conf.d/99-greeter.conf >/dev/null <<EOF
 DisplayServer=wayland
 GreeterEnvironment=QT_QUICK_BACKEND=software
 [Wayland]
-CompositorCommand=kwin_wayland --no-lockscreen --no-global-shortcuts
+CompositorCommand=$compositor
 [Theme]
 Current=legacy-input
 EOF
@@ -150,6 +177,7 @@ Rectangle {
     width: 1024
     height: 768
     color: !field.activeFocus ? "yellow" : field.text === "" ? "#00ff00" :
+           field.text.indexOf("/") === 0 ? "#00ffff" :
            field.text === "-/yz@" ? "#ff00ff" : field.text === 'ß-zy"' ? "#ff0000" : "#0000ff"
     TextInput {
         id: field
