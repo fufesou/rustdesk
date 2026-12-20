@@ -87,9 +87,11 @@ cycle() {
     check_service
     echo "PASS: SDDM owns the new RustDesk listener"
     if sudo grep -zqE '^(WAYLAND_DISPLAY|DBUS_SESSION_BUS_ADDRESS)=.' "/proc/$pid/environ"; then
-        echo "Greeter listener has a display or session bus in its environment"
+        echo "Greeter still has a named display or session bus" >&2
+        return 1
     else
-        echo "Greeter listener has no named display or session bus"
+        [[ $? == 1 ]]
+        echo "PASS: greeter listener has no named display or session bus"
     fi
 }
 
