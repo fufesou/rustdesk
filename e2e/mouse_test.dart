@@ -82,6 +82,9 @@ class DirectSession {
     expect(direct, isTrue);
     expect(gFFI.ffiModel.pi.version, Platform.environment['HOST_VERSION']);
     expect(gFFI.ffiModel.pi.isWayland, Platform.isLinux);
+    if (Platform.isMacOS) {
+      print('MOUSE host scale=${gFFI.ffiModel.pi.displays.first.scale}');
+    }
     print(
         'MOUSE direct login ${gFFI.ffiModel.pi.platform} ${gFFI.ffiModel.pi.version} wayland=${gFFI.ffiModel.pi.isWayland}');
   }
@@ -193,8 +196,8 @@ Future<void> checkTarget(Listener input, Sender sender) async {
   if (fixed) {
     expect(sent, inInclusiveRange(3, 400));
     expect(tail.elapsed, lessThan(releaseBudget));
-    expect(x, closeTo(dragEnd, tolerance));
-    expect(int.parse(down.split(' ').last), closeTo(dragStart, tolerance));
+    expect(x, closeTo(hostX(dragEnd), tolerance));
+    expect(int.parse(down.split(' ').last), closeTo(hostX(dragStart), tolerance));
     expect(events.last, up);
   } else {
     expect(sent, greaterThanOrEqualTo(sampleCount));
@@ -202,6 +205,9 @@ Future<void> checkTarget(Listener input, Sender sender) async {
   }
   print('MOUSE verified ${fixed ? "fix" : "master"}');
 }
+
+int hostX(int x) =>
+    Platform.isMacOS ? (x / gFFI.ffiModel.pi.displays.first.scale).floor() : x;
 
 void main() {
   testWidgets('High rate absolute motion through the native RustDesk session',

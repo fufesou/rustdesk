@@ -31,7 +31,8 @@ class Motion {
         'stepPx min=${steps.first} max=${steps.last} '
         'firstX=${points.first.$2} lastX=${points.last.$2}');
     expect(steps.first, greaterThan(0));
-    expect(points.last.$2, closeTo(lineEnd, tolerance));
+    final end = source == 'cursor' ? hostX(lineEnd) : lineEnd;
+    expect(points.last.$2, closeTo(end, tolerance));
   }
 }
 
@@ -72,7 +73,7 @@ Future<void> straightDrag(Listener input, Sender sender, int hz) async {
   source.report(hz, 'input');
   sent.report(hz, 'sent');
   observeLine(hz, events);
-  expect(int.parse(up.split(' ').last), closeTo(lineEnd, tolerance));
+  expect(int.parse(up.split(' ').last), closeTo(hostX(lineEnd), tolerance));
   expect(events.last, up);
   if (fixed) expect(tail.elapsed, lessThan(releaseBudget));
 }

@@ -22,7 +22,7 @@ def configure():
     if WINDOWS:
         config = Path(os.environ["APPDATA"]) / "RustDesk/config"
     else:
-        config = Path.home() / "Library/Application Support/com.carriez.RustDesk"
+        config = Path.home() / "Library/Preferences/com.carriez.RustDesk"
     config.mkdir(parents=True, exist_ok=False)
     TRACE.mkdir()
     password = secrets.token_hex(16)
