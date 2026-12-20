@@ -102,9 +102,10 @@ install_packages sddm kwin-wayland qt6-wayland qml6-module-qtquick qml6-module-q
     dbus-x11 libgl1-mesa-dri libayatana-appindicator3-1
 dpkg-query -W sddm kwin-wayland
 if [[ $scenario == de-logout || $scenario == de-direct ]]; then
-    install_packages --no-install-recommends plasma-workspace plasma-desktop xdg-desktop-portal-kde \
+    install_packages --no-install-recommends plasma-session-wayland plasma-desktop xdg-desktop-portal-kde \
         xdg-desktop-portal libglib2.0-bin xwayland
-    dpkg-query -W plasma-workspace
+    dpkg-query -W plasma-workspace plasma-session-wayland
+    test -f /usr/share/wayland-sessions/plasma.desktop
     sudo useradd -m -s /bin/bash plasma
     printf 'plasma:%s\n' "$(openssl rand -hex 20)" | sudo chpasswd
 fi
@@ -193,12 +194,10 @@ systemctl show rustdesk -p InvocationID --value > "$HOME/service-invocation"
 wait_listener sddm >/dev/null
 echo "PASS: the SDDM account owns the RustDesk listener"
 if [[ $scenario == de-logout || $scenario == de-direct ]]; then
-    sessions=(/usr/share/wayland-sessions/plasma*.desktop)
-    test -f "${sessions[0]}"
     sudo tee -a /etc/sddm.conf.d/99-greeter.conf >/dev/null <<EOF
 [Autologin]
 User=plasma
-Session=$(basename "${sessions[0]}")
+Session=plasma.desktop
 Relogin=false
 EOF
 fi
