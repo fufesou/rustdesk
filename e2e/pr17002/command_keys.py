@@ -43,7 +43,8 @@ def snapshot():
 
 
 def press(code):
-    down, up = send_hardware_events(((str(code), KEY_DOWN), (str(code), KEY_UP)))
+    # Pace single taps after release. Sleeping while held can trigger repeats on a busy emulator.
+    down, up = send_hardware_events(((str(code), KEY_DOWN), (str(code), KEY_UP)), interval=0)
     held_ms = round((up - down) * MS_PER_SECOND)
     print(f"Android key {code} held for {held_ms} ms", flush=True)
     time.sleep(KEY_SETTLE_SECONDS)
@@ -166,21 +167,34 @@ def validate(row):
 def compare(master, pr):
     cases = [(mode, name) for mode in ("hidden", "open") for name in EXTRA_KEYS | COMMANDS]
     cases += [("predicting", name) for name in COMMANDS]
-    failures = []
+    findings = {"master only": [], "PR only": [], "both": []}
     for case, old, new in zip(cases, master, pr, strict=True):
         if any((entry["mode"], entry["key"]) != case for entry in (old, new)):
             raise AssertionError(f"Missing or reordered probe at {case}")
         previous, current = validate(old), validate(new)
-        if previous or current:
-            detail = f"{' '.join(case)} — master {previous or 'OK'}, PR {current or 'OK'}"
-            failures.append(detail)
+        if not previous and not current:
+            continue
+        detail = (f"{' '.join(case)} — master ({old['held_ms']} ms) {previous or 'OK'}, "
+                  f"PR ({new['held_ms']} ms) {current or 'OK'}")
+        if current:
+            findings["both" if previous else "PR only"].append(detail)
             print(f"FAIL {detail}", flush=True)
+        else:
+            findings["master only"].append(detail)
+            print(f"::warning::{detail}", flush=True)
+    report_comparison(len(cases), findings)
+
+
+def report_comparison(total, findings):
+    failures = len(findings["PR only"]) + len(findings["both"])
     with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
-        summary.write(f"Compared {len(cases)} pairs. {len(failures)} failed.\n")
-        for failure in failures:
-            summary.write(f"- {failure}\n")
+        summary.write(f"PR passed {total - failures}/{total} physical command checks.\n\n")
+        for group, details in findings.items():
+            summary.write(f"- Failures on {group}: {len(details)}\n")
+            for detail in details:
+                summary.write(f"  - {detail}\n")
     if failures:
-        raise AssertionError(f"{len(failures)} physical command comparisons failed")
+        raise AssertionError(f"{failures} physical command checks failed on the PR")
 
 
 if __name__ == "__main__":

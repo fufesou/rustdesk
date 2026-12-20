@@ -20,15 +20,15 @@ KOREAN_TAP_INTERVAL_SECONDS = 0.35
 SHIFT_TAB_EVENTS = ["Shift_L down False", "ISO_Left_Tab down True", "ISO_Left_Tab up True", "Shift_L up True"]
 
 
-def send_hardware_events(transitions):
+def send_hardware_events(transitions, *, interval=HARDWARE_KEY_INTERVAL_SECONDS):
     devices = re.findall(EMULATOR_KEYBOARD, shell("su", "0", "getevent", "-p"))
     if len(devices) != 1:
         raise RuntimeError(f"Expected one emulator hardware keyboard, found {devices!r}")
     (device,) = devices
     commands = []
     for code, value in transitions:
-        if commands:
-            commands.append(f"sleep {HARDWARE_KEY_INTERVAL_SECONDS}")
+        if commands and interval:
+            commands.append(f"sleep {interval}")
         commands.append(shlex.join(("sendevent", device, EV_KEY, code, value)))
         commands.append(shlex.join(("sendevent", device, *SYN_REPORT)))
         # Sample on Android just after SYN_REPORT, excluding the ADB round trip.

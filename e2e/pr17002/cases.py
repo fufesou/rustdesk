@@ -148,8 +148,11 @@ def korean_shift_tab(*, after_return=False):
 def korean_words():
     open_keyboard_in_editor()
     open_korean_keyboard()
+    type_korean_words("")
+
+
+def type_korean_words(prefix):
     bounds = keyboard_bounds()
-    prefix = ""
     for keys, word in (("dkssud", "안녕"), ("dkssudgktpdy", "안녕하세요")):
         for letter in keys:
             key(letter, bounds)
@@ -158,6 +161,7 @@ def korean_words():
         key("Return", bounds)
         prefix += word + "\n"
         expect_text(prefix, f"Return committed {word} on its own line")
+    return prefix
 
 
 def altgr_keyboard():
@@ -179,6 +183,7 @@ def native_keyboard():
     key("Return")
     prefix = ENGLISH_TEXT + "\n각\n"
     expect_text(prefix, "Native Return finished the Korean text")
+    prefix = type_korean_words(prefix)
     select_gboard_layout("QWERTY")
     key("a")
     expect_text(prefix + "a", "Gboard resumed English input after Korean")
