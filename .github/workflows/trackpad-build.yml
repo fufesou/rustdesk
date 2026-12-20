@@ -14,8 +14,8 @@ permissions:
   contents: read
 
 env:
-  MASTER: '15624fb6f84f6edd4fc4b2e45f3ef13e168c4383'
-  NATIVE_RUN: '50278137364'
+  MASTER: '085b7a10a404a6b87d99735b7399f474f4e1bf93'
+  NATIVE_RUN: '50592857725'
 
 defaults:
   run:
@@ -46,8 +46,8 @@ jobs:
         run: |
           case "$GITHUB_REF_NAME" in
             e2e/pr15650-android-trackpad)
-              pr=b4c99e0e50ca59c7fa9d88e863bbb0bb4668f0a6
-              tree=dfec9124ca54c43039e3f4e0e7d5c2e69c8d94f8 ;;
+              pr=4060543cbc13fbbf48337b50a86e59f02dc4fa51
+              tree=2207e1231ac143abc6ed343d35513cb1013d6d36 ;;
             e2e/pr17431-android-touchpad)
               pr=45d917c61405ab22228a659fdd70214cb236e2be
               tree=6753ca4d285f5e7828eb60965a4b24f3e9c886f0 ;;
