@@ -11,11 +11,11 @@ import unittest
 import fixture
 from assertions import await_view_style, click, connect, resize_default
 from cases import BINARY_PATH, RUNNER_TEMPORARY
-from desktop import Desktop, listening, reserve_users, run, wait_for
+from desktop import BORDER, Desktop, listening, reserve_users, run, wait_for
 from gui_cases import GuiRun, REMOTE_INPUT_QUIET_SECONDS
-from matrix import Case, OVERLAY_TOLERANCE
+from matrix import Case, OVERLAY_TARGETS, OVERLAY_TOLERANCE
 from native_viewer_capture import SHAPE, TARGET, capture_native, capture_overlay, save_result
-from overlay_scroll import CLIPPED_HEIGHT, CLIPPED_WIDTH, MIN_SCROLL_MOVEMENT, drag_scrollbar
+from overlay_scroll import CLIPPED_WIDTH, MIN_SCROLL_MOVEMENT, drag_scrollbar
 from protocol import REPLAY_DENSITY, observe, replay_peer
 from scene import HOST_SIZE, MARKERS, make_cursor
 from variants import protocol_click
@@ -80,10 +80,12 @@ def view_only(test):
     config, = (viewer.config / "peers").glob("*.toml")
     config.write_text("view_only = true\n" + config.read_text())
     window = connect(viewer, test.binaries[test.case.controller], test.password)
-    width, height = (round(side * SCROLL_SCALE) for side in HOST_SIZE)
-    viewer.fit_window(window, (width - CLIPPED_WIDTH, height - CLIPPED_HEIGHT))
+    width = round(HOST_SIZE[0] * SCROLL_SCALE)
+    viewer.fit_window(window, (width - CLIPPED_WIDTH, viewer.size[1] - 2 * BORDER))
     viewer.xdo("mousemove", viewer.size[0] - 1, viewer.size[1] - 1)
     scene = await_view_style(viewer, window, test.case.view)
+    # Establish independent host motion after the viewer has finished resizing.
+    test.host.xdo("mousemove", *OVERLAY_TARGETS[1])
     time.sleep(REMOTE_INPUT_QUIET_SECONDS)
     test.host.xdo("mousemove", *TARGET)
     return window, scene

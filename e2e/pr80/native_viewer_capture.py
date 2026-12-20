@@ -99,7 +99,13 @@ def capture_overlay(test, scene, phase):
         shot = frame(test.viewer.display, region)
         return all(color_bounds(shot, color, COLOR_ERROR) for color in CURSOR_COLORS[SHAPE])
 
-    wait_for("No stationary cursor on the video", visible)
+    try:
+        wait_for("No stationary cursor on the video", visible)
+    except AssertionError as error:
+        window = frame(test.viewer.display, scene.box)
+        bounds = [color_bounds(window, color, COLOR_ERROR) for color in CURSOR_COLORS[SHAPE]]
+        pointer = cursor_image(test.host.display).pointer
+        raise AssertionError(f"{error}. Host {pointer}, window {scene.box}, colors {bounds}, crop {region}") from error
     time.sleep(POLL_SECONDS * SETTLE_POLLS)
     if cursor_image(test.host.display).pointer != TARGET:
         raise AssertionError("The host pointer left its target during the drag")
