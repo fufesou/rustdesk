@@ -84,6 +84,17 @@ cycle() {
         trap - EXIT
     fi
     pid=$(wait_listener sddm)
+    # The service can replace the early greeter server when seat input becomes ready.
+    # Observe the next service refresh including its Wayland environment scan.
+    sleep 5
+    local settled
+    settled=$(wait_listener sddm)
+    if [[ $pid != "$settled" ]]; then
+        echo "The greeter listener changed before reconnect"
+    else
+        echo "The greeter listener survived the service refresh"
+    fi
+    pid=$settled
     echo "$pid" > "$HOME/checked-listener"
     check_service
     echo "PASS: SDDM owns the new RustDesk listener"
@@ -97,8 +108,11 @@ cycle() {
 }
 
 if [[ ${4:-} == first-lookup ]]; then
-    pid=$(wait_listener sddm)
-    test "$pid" = "$(cat "$HOME/checked-listener")"
+    pid=$(cat "$HOME/checked-listener")
+    current=$(wait_listener sddm)
+    if [[ $pid != "$current" ]]; then
+        echo "The greeter listener changed during input" >&2
+    fi
     marker="E2E first layout lookup pid=$pid "
     if ! observed=$(sudo grep -rhEo "${marker}keyboard=(true|false) kwin=(true|false)" /var/lib/sddm/.local/share/logs); then
         echo "No first KDE lookup recorded for this SDDM listener" >&2
@@ -106,6 +120,7 @@ if [[ ${4:-} == first-lookup ]]; then
     fi
     echo "First layout lookup for this SDDM listener: ${observed#"$marker"}"
     [[ $observed == "${marker}keyboard="*" kwin=true" ]]
+    test "$current" = "$pid"
     echo "PASS: KWin owned its name at the first RustDesk layout lookup"
     exit 0
 fi
