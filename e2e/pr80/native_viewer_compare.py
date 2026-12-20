@@ -14,11 +14,11 @@ from cases import BINARY_PATH, RUNNER_TEMPORARY
 from desktop import BORDER, Desktop, listening, reserve_users, run, wait_for
 from gui_cases import GuiRun, REMOTE_INPUT_QUIET_SECONDS
 from matrix import Case, OVERLAY_TARGETS, OVERLAY_TOLERANCE
-from native_viewer_capture import OVERLAY_SIZE, SHAPE, TARGET, capture_native, capture_overlay, capture_source, save_result
+from native_viewer_capture import SHAPE, TARGET, capture_native, capture_overlay, capture_source, save_result
 from overlay_scroll import CLIPPED_WIDTH, MIN_SCROLL_MOVEMENT, drag_scrollbar
 from protocol import REPLAY_DENSITY, REPLAY_IDS, cursor_data, observe, replay_peer
 from scene import HOST_SIZE, MARKERS, make_cursor
-from variants import protocol_click
+from variants import BASE_DENSITY, protocol_click
 from x11 import cursor_image, window_scaling
 
 
@@ -31,6 +31,8 @@ THEME_SIZE = 24
 CUSTOM_PERCENT = 150
 PERCENT = 100
 SCROLL_SCALE = CUSTOM_PERCENT / PERCENT
+CUSTOM_VIEW = f"custom{PERCENT}"
+SCROLL_VIEW = f"custom{CUSTOM_PERCENT}"
 
 
 @contextmanager
@@ -92,6 +94,22 @@ def view_only(test):
     return window, scene
 
 
+def replay_arrow(case, *, density, factor):
+    with session(case) as test, replay_peer(test.password, capture_mouse=True) as peer:
+        host = test.resources.enter_context(Desktop(test.directory, "host", density * PERCENT))
+        host.start_fixture(SHAPE)
+        host.xdo("mousemove", *TARGET)
+        source = capture_source(test, host, density=density)
+        window = test.start_viewer(case)
+        scene = resize_default(test.viewer, window, case)
+        data = cursor_data(REPLAY_IDS["custom32"], source, density)
+        peer.connection().send(cursor_data=data)
+        sample = capture_native(test, scene, source, factor=factor)
+        buttons = protocol_click(test.viewer, peer, scene)
+        save_result(test, dict(sample, wire_density=density, zoom=case.zoom, clicks=buttons))
+        return sample["installed"]
+
+
 class CursorComparison(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -99,32 +117,39 @@ class CursorComparison(unittest.TestCase):
         reserve_users()
 
     def test_density(self):
+        for name, view in (("density", "adaptive"), ("custom", CUSTOM_VIEW)):
+            with self.subTest(view=view):
+                self.compare_density(name, view)
+
+    def compare_density(self, name, view):
+        # A 1x input on master gives an independent same-view reference for the 2x input.
+        control = Case(f"{name}-reference", name, controller="master", host="fixture", view=view)
+        reference = replay_arrow(control, density=BASE_DENSITY, factor=1)
+        for viewer in VIEWERS:
+            case = Case(f"{name}-{viewer}", name, controller=viewer, host="fixture", view=view)
+            factor = 1 if viewer == "master" else 1 / REPLAY_DENSITY
+            actual = replay_arrow(case, density=REPLAY_DENSITY, factor=factor)
+            for key in ("size", "hotspot"):
+                expected = [round(value * factor * REPLAY_DENSITY) for value in reference[key]]
+                self.assertEqual(list(actual[key]), expected)
+
+    def test_zoom_at_full_size(self):
         for viewer in VIEWERS:
             with self.subTest(viewer=viewer):
-                case = Case(f"density-{viewer}", "density", controller=viewer, host="fixture")
-                with session(case) as test, replay_peer(test.password, capture_mouse=True) as peer:
-                    display = Desktop(test.directory, "host", REPLAY_DENSITY * PERCENT)
-                    host = test.resources.enter_context(display)
-                    host.start_fixture(SHAPE)
-                    host.xdo("mousemove", *TARGET)
-                    source = capture_source(test, host, density=REPLAY_DENSITY)
-                    window = test.start_viewer(case)
-                    scene = resize_default(test.viewer, window, case)
-                    data = cursor_data(REPLAY_IDS["custom32"], source, REPLAY_DENSITY)
-                    peer.connection().send(cursor_data=data)
-                    factor = 1 if viewer == "master" else 1 / REPLAY_DENSITY
-                    sample = capture_native(test, scene, source, factor=factor)
-                    buttons = protocol_click(test.viewer, peer, scene)
-                    save_result(test, dict(sample, wire_density=REPLAY_DENSITY, clicks=buttons))
+                case = Case(f"zoom-{viewer}", "zoom", controller=viewer, host="fixture", view=CUSTOM_VIEW, zoom=True)
+                replay_arrow(case, density=REPLAY_DENSITY, factor=1)
 
     def test_stationary_overlay(self):
+        # Use the native viewer at the same zoom to show the expected tip position.
+        control = Case("scroll-reference", "overlay", controller="master", host="fixture", view=SCROLL_VIEW, zoom=True)
+        replay_arrow(control, density=BASE_DENSITY, factor=SCROLL_SCALE)
         for viewer in VIEWERS:
             with self.subTest(viewer=viewer):
                 case = Case(f"overlay-{viewer}", "overlay", controller=viewer, host="master",
-                            view=f"custom{CUSTOM_PERCENT}", zoom=True, cursor=SHAPE)
+                            view=SCROLL_VIEW, zoom=True, cursor=SHAPE)
                 with session(case) as test:
                     window, scene = view_only(test)
-                    source = capture_source(test, test.host, density=1, size=OVERLAY_SIZE)
+                    source = capture_source(test, test.host, density=BASE_DENSITY)
                     start = capture_overlay(test, scene, "start")
                     shifted = drag_scrollbar(test.viewer, window, scene, view=case.view)
                     end = capture_overlay(test, shifted, "end")

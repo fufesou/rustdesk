@@ -14,9 +14,10 @@ from x11 import cursor_image, frame
 MARKER, YELLOW = MARKERS[0]
 TARGET_GAP = 6
 TARGET = (MARKER[0] + MARKER_HALF_SIZE + TARGET_GAP, MARKER[1])
-NATIVE_SIZE = (176, 144)
-OVERLAY_SIZE = (272, 144)
-START_SIZE = (520, 144)
+# Leave room on the left for the misplaced overlay and on the right for a 2x arrow.
+PANEL_SIZE = (256, 144)
+MARKER_IN_PANEL = (168, 56)
+START_SIZE = (520, PANEL_SIZE[1])
 SETTLE_POLLS = 3
 # At fractional zoom, the arrow's white fill blends with its black outline.
 HALF_COVERAGE = ARROW_FILL[0] // 2
@@ -44,9 +45,13 @@ def arrow_bounds(photo):
     return color_bounds(photo, ARROW_FILL, HALF_COVERAGE)
 
 
-def native_photo(display, path, cursor, *, size=NATIVE_SIZE):
-    origin = tuple(p - side // 2 for p, side in zip(cursor.pointer, size))
-    photo = screenshot(display, path, origin=origin, size=size, native=True)
+def panel_origin(marker):
+    return tuple(p - offset for p, offset in zip(marker, MARKER_IN_PANEL))
+
+
+def native_photo(display, path, cursor, *, marker_position):
+    origin = panel_origin(marker_position)
+    photo = screenshot(display, path, origin=origin, size=PANEL_SIZE, native=True)
     shown = color_bounds(photo, ARROW_FILL, COLOR_ERROR)
     marker = color_bounds(photo, YELLOW, FRAME_TOLERANCE)
     if not shown or not marker or marker[2] >= shown[0]:
@@ -54,17 +59,17 @@ def native_photo(display, path, cursor, *, size=NATIVE_SIZE):
     raster, = shape_pixels(cursor, SHAPE)
     for edge, value in enumerate(shown):
         axis = edge % 2
-        expected = size[axis] // 2 - cursor.hotspot[axis] + raster[edge]
+        expected = cursor.pointer[axis] - origin[axis] - cursor.hotspot[axis] + raster[edge]
         close(value, expected, PIXEL_ERROR, "Screen and XFixes cursor edges")
 
 
-def capture_source(test, host, *, density, size=NATIVE_SIZE):
+def capture_source(test, host, *, density):
     actual = cursor_image(host.display)
     expected = make_cursor(SHAPE, density)
     if actual.pointer != TARGET or actual.hotspot != expected.hotspot or actual.image != expected.image:
         raise AssertionError(f"Unexpected source cursor at capture time: {actual.evidence()}")
     path = test.evidence / f"{test.case.id}-source.png"
-    native_photo(host.display, path, actual, size=size)
+    native_photo(host.display, path, actual, marker_position=MARKER)
     return actual
 
 
@@ -83,7 +88,7 @@ def capture_native(test, scene, source, *, factor):
     if cursor.pointer != pointer:
         raise AssertionError("Pointer moved off the test target")
     path = test.evidence / f"{test.case.id}.png"
-    native_photo(viewer.display, path, cursor)
+    native_photo(viewer.display, path, cursor, marker_position=scene.screen_point(MARKER))
     validate_raster(cursor, source, SHAPE, factor)
     return {"source": source.evidence(), "installed": cursor.evidence(), "video_scale": scene.scales}
 
@@ -108,10 +113,12 @@ def overlay_measurement(photo, scene, origin):
 
 
 def capture_overlay(test, scene, phase):
-    # Keep the window's left edge in view even when the cursor lags far behind the marker.
-    size = START_SIZE if phase == "start" else OVERLAY_SIZE
-    left = scene.box[0] + BORDER
-    top = scene.screen_point(TARGET)[1] - size[1] // 2
+    left, top = panel_origin(scene.screen_point(MARKER))
+    size = PANEL_SIZE
+    if phase == "start":
+        # Measure the full separation before the drag in screen coordinates.
+        left = scene.box[0] + BORDER
+        size = START_SIZE
     region = (left, top, left + size[0], top + size[1])
 
     def visible():
@@ -127,6 +134,9 @@ def capture_overlay(test, scene, phase):
     time.sleep(POLL_SECONDS * SETTLE_POLLS)
     if cursor_image(test.host.display).pointer != TARGET:
         raise AssertionError("The host pointer left its target during the drag")
-    path = test.evidence / f"{test.case.id}-{phase}.png"
-    photo = screenshot(test.viewer.display, path, origin=(left, top), size=size, native=False)
+    if phase == "start":
+        photo = frame(test.viewer.display, region)
+    else:
+        path = test.evidence / f"{test.case.id}-{phase}.png"
+        photo = screenshot(test.viewer.display, path, origin=(left, top), size=size, native=False)
     return overlay_measurement(photo, scene, (left, top))
