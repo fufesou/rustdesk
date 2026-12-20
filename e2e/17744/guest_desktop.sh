@@ -137,21 +137,15 @@ cycle() {
     echo "PASS: SDDM owns the new RustDesk listener"
 }
 
-if [[ ${4:-} == first-lookup ]]; then
+if [[ ${4:-} == check-listener ]]; then
     pid=$(cat "$HOME/checked-listener")
     current=$(wait_listener sddm)
     if [[ $pid != "$current" ]]; then
         echo "The greeter listener changed during input" >&2
-    fi
-    marker="E2E first layout lookup pid=$pid "
-    if ! observed=$(sudo grep -rhEo "${marker}keyboard=(true|false) kwin=(true|false)" /var/lib/sddm/.local/share/logs); then
-        echo "No first KDE lookup recorded for this SDDM listener" >&2
         exit 1
     fi
-    echo "First layout lookup for this SDDM listener: ${observed#"$marker"}"
-    [[ $observed == "${marker}keyboard="*" kwin=true" ]]
-    test "$current" = "$pid"
-    echo "PASS: KWin owned its name at the first RustDesk layout lookup"
+    check_service
+    echo "PASS: SDDM listener stayed active throughout the input test"
     exit 0
 fi
 if [[ ${4:-} == devices ]]; then

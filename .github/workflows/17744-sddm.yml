@@ -19,10 +19,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        layout: [de, us, de-stale, de-logout, de-direct]
+        layout: [de, us, de-stale, de-logout, de-direct, us-sway]
     env:
-      SOURCE: '74ad12706c06ab1d48e64b4999fb257a40ced9c5'
-      BUILD: '50648908723'
+      SOURCE: '03edbeaf4f1adce87dad90a43abddc5f9c9f7d79'
+      BUILD: '50656328460'
       LAYOUT: ${{ matrix.layout }}
       PR118_BACKEND: installed-wayland
     steps:
@@ -96,7 +96,7 @@ jobs:
             python3 e2e/17744/legacy.py || input_result=$?
             ssh -i "$state/key" -p 2222 -o BatchMode=yes -o ConnectTimeout=5 -o StrictHostKeyChecking=yes \
               -o "UserKnownHostsFile=$state/known_hosts" e2e@127.0.0.1 \
-              "bash /mnt/pr118/guest_desktop.sh legacy wayland $LAYOUT first-lookup"
+              "bash /mnt/pr118/guest_desktop.sh legacy wayland $LAYOUT check-listener"
             if ((input_result)); then exit "$input_result"; fi
           done
       - name: Collect only allowlisted guest diagnostics
