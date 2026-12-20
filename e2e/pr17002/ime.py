@@ -39,10 +39,9 @@ TOOLBAR_START = HEIGHT * 0.85
 # Row offsets in pixels at DENSITY. The touchable region also includes the navigation bar.
 KEY_ROWS = [("qwertyuiop", .05, 113), ("asdfghjkl", .10, 200), ("zxcvbnm", .20, 288)]
 KEY_SPACING = .10
-ACTION_COLUMN = .92
 BOTTOM_ROW = 376
-ACTION_ROWS = {"Backspace": 288, "Return": BOTTOM_ROW}
-BOTTOM_COLUMNS = {" ": .5, ".": .80}
+ACTION_KEYS = {"Shift": (.08, 288), "Backspace": (.92, 288), "Return": (.92, BOTTOM_ROW),
+               " ": (.5, BOTTOM_ROW), ".": (.80, BOTTOM_ROW)}
 SUGGESTION_ROW = 34
 SPACE_LONG_PRESS_MS = 650
 
@@ -221,12 +220,11 @@ def keyboard_bounds():
 
 def key(letter, bounds=None):
     left, top, right = keyboard_bounds() if bounds is None else bounds
-    if letter in BOTTOM_COLUMNS:
-        return tap(left + BOTTOM_COLUMNS[letter] * (right - left), top + BOTTOM_ROW)
     for row, start, offset in KEY_ROWS:
         if letter in row:
             return tap(left + (start + KEY_SPACING * row.index(letter)) * (right - left), top + offset)
-    return tap(left + ACTION_COLUMN * (right - left), top + ACTION_ROWS[letter])
+    column, offset = ACTION_KEYS[letter]
+    return tap(left + column * (right - left), top + offset)
 
 
 def choose_tomorrow(label="candidates"):

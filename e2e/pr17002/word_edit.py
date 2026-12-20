@@ -7,7 +7,7 @@ import time
 
 from keyboard_setup import label_bounds, tap_center
 from ime import (
-    APP, EVIDENCE, HEIGHT, WIDTH, adb, choose_tomorrow, expect_text, key, keyboard_bounds, keyboard_is_visible,
+    APP, BUFFER, EVIDENCE, HEIGHT, WIDTH, adb, choose_tomorrow, expect_text, key, keyboard_bounds, keyboard_is_visible,
     open_keyboard, remote_keybar_is_visible, screen, screenshot, shell, wait_for, write_phone_options,
 )
 from report import report_pass
@@ -164,6 +164,28 @@ def replace_all_from_toolbar(previous):
     expect_text(("tomorrow", "tomorrow "), "Gboard candidate correction worked after toolbar Ctrl+A")
     tap_at_typing_pace("works", keyboard_bounds())
     expect_text("tomorrow works", "Typing continued after the toolbar shortcut and correction")
+
+
+def check_english_edits(previous):
+    bounds = keyboard_bounds()
+    tap_at_typing_pace(("Return", "Shift", *"hello ", "Shift", *"world"), bounds)
+    mixed = previous + "\nHello World"
+    expect_text(mixed, "Gboard Shift capitalized only the first letter of each word")
+    tap_at_typing_pace(("Return", *"hello", "Return", "Return", *"world"), bounds)
+    lines = mixed + "\nhello\n\nworld"
+    expect_text(lines, "Two Returns preserved one blank line and typing resumed")
+
+    prefix = lines + "\n"
+    tap_at_typing_pace(("Return", *"tomorow"), bounds)
+    expect_text(prefix + "tomorow", "The misspelling reached the editor before candidate selection")
+    choose_tomorrow("backspace-candidates")
+    expect_text((prefix + "tomorrow", prefix + "tomorrow "), "Gboard corrected the word before Backspace")
+    # Gboard may insert a space at selection or defer it until the next word.
+    corrected = BUFFER.read_text()
+    key("Backspace", bounds)
+    expect_text(corrected[:-1], "Backspace removed exactly one character after candidate selection")
+    tap_at_typing_pace("s" if corrected.endswith(" ") else "ws", bounds)
+    expect_text(prefix + "tomorrows", "Typing resumed after Backspace without damaging the preceding lines")
 
 
 def continuous_replacement(dismiss_keyboard):
