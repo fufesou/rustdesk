@@ -61,11 +61,12 @@ Future<int> straightDrag(Listener input, Sender sender, int hz) async {
   }
   input.onPointerUp!(
       PointerUpEvent(kind: PointerDeviceKind.mouse, position: point(lineEnd)));
-  sender.motion = null;
   final tail = Stopwatch()..start();
   await waitUntil(() => lines().any((s) => s.startsWith('up ')), 'no up');
   tail.stop();
   await Future<void>.delayed(settle);
+  // The last send can be waiting for a bridge call when the listener returns.
+  sender.motion = null;
   final events = lines();
   final up = events.singleWhere((s) => s.startsWith('up '));
   print(

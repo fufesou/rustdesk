@@ -156,16 +156,21 @@ Future<void> drag(Listener input) async {
   await waitUntil(
       () => trace.readAsStringSync().contains('down '), 'missing down');
   final clock = Stopwatch()..start();
+  var longestGap = 0;
+  var last = 0;
   for (int i = 0; i < sampleCount; i++) {
     while (clock.elapsedMicroseconds < i * samplePeriodUs) {
       await Future<void>.delayed(Duration.zero);
     }
+    final now = clock.elapsedMicroseconds;
+    if (now - last > longestGap) longestGap = now - last;
+    last = now;
     move(i == sampleCount - 1 ? dragEnd : 150 + i % 200);
   }
   input.onPointerUp!(
       PointerUpEvent(kind: PointerDeviceKind.mouse, position: point(dragEnd)));
   print(
-      'MOUSE injected $sampleCount drag samples in ${clock.elapsedMilliseconds} ms');
+      'MOUSE injected $sampleCount drag samples in ${clock.elapsedMilliseconds} ms maxInputGapUs=$longestGap');
 }
 
 Future<void> checkTarget(Listener input, Sender sender) async {
