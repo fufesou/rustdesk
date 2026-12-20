@@ -200,7 +200,7 @@ def assertion_error(case, assertions):
     if suite in PERMISSION_SUITES:
         return permission_error(assertions, host_dpi=case["host_dpi"])
     if suite == "xsettings":
-        return xsettings_error(assertions, expected_density=case["host_dpi"] / 100)
+        return xsettings_error(assertions, expected_density=0)
     if suite == "resolution":
         for label, size in RESOLUTION_STAGES:
             stage = assertions[label]

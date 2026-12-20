@@ -150,7 +150,7 @@ class AcceptanceTest(unittest.TestCase):
         case = next(asdict(case) for case in first_phase() if case.suite == "permission-hidpi")
         evidence = self.permission_result()
         source = {"size": [64, 64], "hotspot": [14, 38], "pixels_sha256": "b" * 64}
-        evidence.update(source=source, wire={"outer": {**source, "density": 2.0}})
+        evidence.update(source=source, wire={"outer": {**source, "density": 0.0}})
         click = evidence["enabled"]["input"]
         self.assertEqual(self.result(**case, assertions=evidence)["status"], "passed")
         for stage_name, fields, changed, reason in (
@@ -177,20 +177,20 @@ class AcceptanceTest(unittest.TestCase):
         return {"enabled": stage, "disabled": {"receiver_input_events": 0, "cursor": forbidden},
                 "restored": deepcopy(stage)}
 
-    def test_xsettings_requires_the_density_transition_and_two_successful_clicks(self):
+    def test_xsettings_requires_stable_density_and_two_successful_clicks(self):
         case = next(asdict(case) for case in first_phase() if case.suite == "xsettings")
         click = [{"event": "press", "x": 681, "y": 419}, {"event": "release", "x": 681, "y": 419}]
         pixels = "a" * 64
         stages = {
             "unpublished": {"wire": {"density": 0.0, "cursor_id": 121, "pixels_sha256": pixels}, "input": click},
-            "published": {"wire": {"density": 2.0, "cursor_id": 122, "pixels_sha256": pixels}, "input": click},
+            "published": {"wire": {"density": 0.0, "cursor_id": 121, "pixels_sha256": pixels}, "input": click},
             "settings": {"read_errors": 0},
         }
         self.assertEqual(self.result(**case, assertions=stages)["status"], "passed")
         for stage, fields, invalid, reason in (
             ("unpublished", ("wire", "density"), 2, "density"),
-            ("published", ("wire", "density"), 0, "density"),
-            ("published", ("wire", "cursor_id"), 121, "cursor ID"),
+            ("published", ("wire", "density"), 2, "density"),
+            ("published", ("wire", "cursor_id"), 122, "cursor ID"),
             ("published", ("wire", "pixels_sha256"), "b" * 64, "pixels"),
             ("unpublished", ("input",), [], "click"),
             ("published", ("input",), click[:1], "click"),

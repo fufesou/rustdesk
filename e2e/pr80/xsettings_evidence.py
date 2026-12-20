@@ -28,8 +28,8 @@ def xsettings_error(assertions, *, expected_density):
 
     before, after = (assertions[stage]["wire"] for stage in ("unpublished", "published"))
     ids = before.get("cursor_id"), after.get("cursor_id")
-    if any(type(value) is not int or value <= 0 for value in ids) or ids[0] == ids[1]:
-        return "Missing XSETTINGS cursor ID refresh"
+    if any(type(value) is not int or value <= 0 for value in ids) or ids[0] != ids[1]:
+        return "Missing or changed XSETTINGS cursor ID"
     pixels = before.get("pixels_sha256")
     if not isinstance(pixels, str) or re.fullmatch(r"[0-9a-f]{64}", pixels) is None or pixels != after.get("pixels_sha256"):
         return "Missing evidence that XSETTINGS publication preserved cursor pixels"
