@@ -2,15 +2,112 @@
 set -euo pipefail
 share=/mnt/pr118
 scenario=${3:?}
-layout=${scenario%-stale}
+layout=${scenario%%-*}
 [[ $layout == de || $layout == us ]]
 install_packages() {
     sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq "$@" >"$HOME/packages.log"
 }
+
+wait_session() {
+    local user=$1 class=$2 sid
+    for attempt in {1..90}; do
+        sid=$(loginctl show-seat seat0 -p ActiveSession --value)
+        if [[ -n $sid && $(loginctl show-session "$sid" -p Name --value) == "$user" &&
+              $(loginctl show-session "$sid" -p Type --value) == wayland &&
+              $(loginctl show-session "$sid" -p Class --value) == "$class" ]]; then
+            echo "PASS: active Wayland $class owned by $user"
+            return
+        fi
+        sleep 1
+    done
+    echo "Missing active Wayland session for $user" >&2
+    return 1
+}
+
+wait_listener() {
+    local user=$1 pid
+    for attempt in {1..75}; do
+        pid=$(sudo ss -Hlpt '( sport = :21118 )' | sed -nE 's/.*"rustdesk",pid=([0-9]+).*/\1/p' | head -n1)
+        if [[ -n $pid && $(ps -o euser= -p "$pid" | xargs) == "$user" ]]; then
+            echo "$pid"
+            return
+        fi
+        sleep 1
+    done
+    echo "Missing RustDesk listener for $user" >&2
+    return 1
+}
+
+check_service() {
+    local invocation
+    invocation=$(systemctl show rustdesk -p InvocationID --value)
+    [[ -n $invocation && $invocation == "$(cat "$HOME/service-invocation")" ]]
+    echo "PASS: RustDesk service invocation unchanged"
+}
+
+logout_plasma() {
+    local runtime="/run/user/$(id -u plasma)"
+    sudo -u plasma env XDG_RUNTIME_DIR="$runtime" DBUS_SESSION_BUS_ADDRESS="unix:path=$runtime/bus" \
+        gdbus call --session --dest org.kde.Shutdown --object-path /Shutdown --method org.kde.Shutdown.logout
+    wait_session sddm greeter
+}
+
+cycle() {
+    local pid
+    check_service
+    # SDDM auto-login runs once per display manager start. Leave RustDesk running.
+    sudo systemctl restart sddm
+    wait_session plasma user
+    pid=$(wait_listener plasma)
+    for attempt in {1..60}; do
+        if pgrep -u plasma -x plasmashell >/dev/null &&
+           sudo grep -zq '^WAYLAND_DISPLAY=.' "/proc/$pid/environ" &&
+           sudo grep -zq '^DBUS_SESSION_BUS_ADDRESS=.' "/proc/$pid/environ"; then
+            break
+        fi
+        sleep 1
+        pid=$(wait_listener plasma)
+    done
+    pgrep -u plasma -x plasmashell >/dev/null
+    sudo grep -zq '^WAYLAND_DISPLAY=.' "/proc/$pid/environ"
+    sudo grep -zq '^DBUS_SESSION_BUS_ADDRESS=.' "/proc/$pid/environ"
+    echo "PASS: Plasma Wayland server has a display and session bus"
+    if [[ $scenario == de-direct ]]; then
+        # Force consecutive seat observations without an empty seat in between.
+        sudo systemctl kill --kill-whom=main --signal=STOP rustdesk
+        trap 'sudo systemctl kill --kill-whom=main --signal=CONT rustdesk' EXIT
+        echo "Paused service main process until the greeter owns seat0"
+    fi
+    logout_plasma
+    if [[ $scenario == de-direct ]]; then
+        sudo systemctl kill --kill-whom=main --signal=CONT rustdesk
+        trap - EXIT
+    fi
+    pid=$(wait_listener sddm)
+    check_service
+    echo "PASS: SDDM owns the new RustDesk listener"
+    if sudo grep -zqE '^(WAYLAND_DISPLAY|DBUS_SESSION_BUS_ADDRESS)=.' "/proc/$pid/environ"; then
+        echo "Greeter listener has a display or session bus in its environment"
+    else
+        echo "Greeter listener has no named display or session bus"
+    fi
+}
+
+if [[ ${4:-} == cycle ]]; then
+    cycle
+    exit 0
+fi
 sudo apt-get update -qq
 install_packages sddm kwin-wayland qt6-wayland qml6-module-qtquick qml6-module-qtqml-workerscript \
     dbus-x11 libgl1-mesa-dri libayatana-appindicator3-1
 dpkg-query -W sddm kwin-wayland
+if [[ $scenario == de-logout || $scenario == de-direct ]]; then
+    install_packages --no-install-recommends plasma-workspace plasma-desktop xdg-desktop-portal-kde \
+        xdg-desktop-portal libglib2.0-bin xwayland
+    dpkg-query -W plasma-workspace
+    sudo useradd -m -s /bin/bash plasma
+    printf 'plasma:%s\n' "$(openssl rand -hex 20)" | sudo chpasswd
+fi
 sudo systemctl stop sddm
 home=$(getent passwd sddm | cut -d: -f6)
 sudo install -d -o sddm -g sddm "$home/.config" "$home/.config/rustdesk"
@@ -50,7 +147,7 @@ Rectangle {
     width: 1024
     height: 768
     color: !field.activeFocus ? "yellow" : field.text === "" ? "#00ff00" :
-           field.text === "-/yz" ? "#ff00ff" : field.text === "ß-zy" ? "#ff0000" : "#0000ff"
+           field.text === "-/yz@" ? "#ff00ff" : field.text === 'ß-zy"' ? "#ff0000" : "#0000ff"
     TextInput {
         id: field
         focus: true
@@ -62,18 +159,7 @@ Rectangle {
 }
 EOF
 sudo systemctl restart sddm
-for attempt in {1..45}; do
-    sid=$(loginctl list-sessions --no-legend | awk '$3 == "sddm" && $4 == "seat0" {print $1; exit}')
-    if [[ -n $sid && $(loginctl show-session "$sid" -p Type --value) == wayland ]]; then
-        break
-    fi
-    sleep 1
-done
-test -n "$sid"
-loginctl show-session "$sid" -p Class -p Type -p Active
-test "$(loginctl show-session "$sid" -p Type --value)" = wayland
-test "$(loginctl show-session "$sid" -p Class --value)" = greeter
-test "$(loginctl show-session "$sid" -p Active --value)" = yes
+wait_session sddm greeter
 if [[ $scenario == de-stale ]]; then
     sudo -u sddm python3 - <<'PY'
 import os, socket
@@ -97,15 +183,22 @@ EOF
 sudo install -d -m 700 /root/.config/rustdesk
 sudo install -m 600 RustDesk*.toml /root/.config/rustdesk/
 sudo install -m 600 -o sddm -g sddm RustDesk*.toml "$home/.config/rustdesk/"
+if [[ $scenario == de-logout || $scenario == de-direct ]]; then
+    sudo install -d -m 700 -o plasma -g plasma /home/plasma/.config{,/rustdesk}
+    sudo install -m 600 -o plasma -g plasma RustDesk*.toml /home/plasma/.config/rustdesk/
+fi
 install_packages "$share/rustdesk.deb"
 sudo systemctl restart rustdesk
-for attempt in {1..60}; do
-    pid=$(sudo ss -Hlpt '( sport = :21118 )' | sed -nE 's/.*"rustdesk",pid=([0-9]+).*/\1/p' | head -n1)
-    if [[ -n "$pid" && $(ps -o euser= -p "$pid" | xargs) == sddm ]]; then
-        echo "PASS: the SDDM account owns the RustDesk listener"
-        exit 0
-    fi
-    sleep 1
-done
-echo 'Missing greeter listener' >&2
-exit 1
+systemctl show rustdesk -p InvocationID --value > "$HOME/service-invocation"
+wait_listener sddm >/dev/null
+echo "PASS: the SDDM account owns the RustDesk listener"
+if [[ $scenario == de-logout || $scenario == de-direct ]]; then
+    sessions=(/usr/share/wayland-sessions/plasma*.desktop)
+    test -f "${sessions[0]}"
+    sudo tee -a /etc/sddm.conf.d/99-greeter.conf >/dev/null <<EOF
+[Autologin]
+User=plasma
+Session=$(basename "${sessions[0]}")
+Relogin=false
+EOF
+fi

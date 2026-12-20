@@ -19,7 +19,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        layout: [de, us, de-stale]
+        layout: [de-logout, de-direct]
     env:
       SOURCE: '6e4584ab597c330394d4c1a742c43eeae577a9ea'
       BUILD: '50632579827'
@@ -77,7 +77,20 @@ jobs:
           python3 -m pip install --target "$deps" --only-binary=:all: grpcio-tools==1.76.0 imageio-ffmpeg==0.6.0
           PYTHONPATH="$deps" python3 -m grpc_tools.protoc -Ilibs/base/protos "--python_out=$deps" libs/base/protos/message.proto
           export PYTHONPATH="$deps:$GITHUB_WORKSPACE/controller/e2e/pr116:$GITHUB_WORKSPACE/inputs/e2e/pr120"
-          python3 e2e/17744/legacy.py
+          state="$RUNNER_TEMP/guest"
+          cycles=1
+          if [[ $LAYOUT == de-logout || $LAYOUT == de-direct ]]; then
+            cycles=3
+          fi
+          for ((cycle=1; cycle<=cycles; cycle++)); do
+            if ((cycles > 1)); then
+              echo "Plasma Wayland logout $cycle of $cycles ($LAYOUT)"
+              ssh -i "$state/key" -p 2222 -o BatchMode=yes -o ConnectTimeout=5 -o StrictHostKeyChecking=yes \
+                -o "UserKnownHostsFile=$state/known_hosts" e2e@127.0.0.1 \
+                "bash /mnt/pr118/guest_desktop.sh legacy wayland $LAYOUT cycle"
+            fi
+            python3 e2e/17744/legacy.py
+          done
       - name: Collect only allowlisted guest diagnostics
         if: always()
         run: |
