@@ -45,11 +45,33 @@ check_service() {
     echo "PASS: RustDesk service invocation unchanged"
 }
 
-logout_plasma() {
+plasma_session() {
     local runtime="/run/user/$(id -u plasma)"
-    sudo -u plasma env XDG_RUNTIME_DIR="$runtime" DBUS_SESSION_BUS_ADDRESS="unix:path=$runtime/bus" \
-        gdbus call --session --dest org.kde.Shutdown --object-path /Shutdown --method org.kde.Shutdown.logout
+    sudo -u plasma env XDG_RUNTIME_DIR="$runtime" DBUS_SESSION_BUS_ADDRESS="unix:path=$runtime/bus" "$@"
+}
+
+logout_plasma() {
+    plasma_session gdbus call --session --dest org.kde.Shutdown --object-path /Shutdown --method org.kde.Shutdown.logout
     wait_session sddm greeter
+}
+
+check_endpoints() {
+    local pid=$1 phase=$2 display runtime="/run/user/$(id -u sddm)"
+    if sudo grep -zqE '^(WAYLAND_DISPLAY|DBUS_SESSION_BUS_ADDRESS)=.' "/proc/$pid/environ"; then
+        # A later service refresh may discover SDDM's own portal after the seat transition.
+        if [[ $phase != replacement ]]; then
+            echo "The initial greeter listener inherited a display or session bus" >&2
+            return 1
+        fi
+        sudo grep -zqE "^DBUS_SESSION_BUS_ADDRESS=unix:path=$runtime/bus(,.*)?$" "/proc/$pid/environ"
+        display=$(sudo grep -zoE '^WAYLAND_DISPLAY=wayland-[0-9]+$' "/proc/$pid/environ" | tr -d '\0')
+        sudo test -S "$runtime/${display#WAYLAND_DISPLAY=}"
+        sudo test -S "$runtime/bus"
+        echo "PASS: replacement listener has SDDM's own session bus and Wayland socket"
+    else
+        [[ $? == 1 ]]
+        echo "PASS: $phase greeter listener has no named display or session bus"
+    fi
 }
 
 cycle() {
@@ -61,6 +83,7 @@ cycle() {
     pid=$(wait_listener plasma)
     for attempt in {1..60}; do
         if pgrep -u plasma -x plasmashell >/dev/null &&
+           plasma_session systemctl --user is-active --quiet plasma-workspace.target &&
            sudo grep -zq '^WAYLAND_DISPLAY=.' "/proc/$pid/environ" &&
            sudo grep -zq '^DBUS_SESSION_BUS_ADDRESS=.' "/proc/$pid/environ"; then
             break
@@ -69,6 +92,7 @@ cycle() {
         pid=$(wait_listener plasma)
     done
     pgrep -u plasma -x plasmashell >/dev/null
+    plasma_session systemctl --user is-active plasma-workspace.target
     sudo grep -zq '^WAYLAND_DISPLAY=.' "/proc/$pid/environ"
     sudo grep -zq '^DBUS_SESSION_BUS_ADDRESS=.' "/proc/$pid/environ"
     echo "PASS: Plasma Wayland server has a display and session bus"
@@ -84,6 +108,7 @@ cycle() {
         trap - EXIT
     fi
     pid=$(wait_listener sddm)
+    check_endpoints "$pid" initial
     # The service can replace the early greeter server when seat input becomes ready.
     # Observe the next service refresh including its Wayland environment scan.
     sleep 5
@@ -91,6 +116,7 @@ cycle() {
     settled=$(wait_listener sddm)
     if [[ $pid != "$settled" ]]; then
         echo "The greeter listener changed before reconnect"
+        check_endpoints "$settled" replacement
     else
         echo "The greeter listener survived the service refresh"
     fi
@@ -98,13 +124,6 @@ cycle() {
     echo "$pid" > "$HOME/checked-listener"
     check_service
     echo "PASS: SDDM owns the new RustDesk listener"
-    if sudo grep -zqE '^(WAYLAND_DISPLAY|DBUS_SESSION_BUS_ADDRESS)=.' "/proc/$pid/environ"; then
-        echo "Greeter still has a named display or session bus" >&2
-        return 1
-    else
-        [[ $? == 1 ]]
-        echo "PASS: greeter listener has no named display or session bus"
-    fi
 }
 
 if [[ ${4:-} == first-lookup ]]; then
