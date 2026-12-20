@@ -55,19 +55,27 @@ logout_plasma() {
     wait_session sddm greeter
 }
 
+session_endpoints() {
+    sudo grep -zoE '^(WAYLAND_DISPLAY|DBUS_SESSION_BUS_ADDRESS)=.+' "/proc/$1/environ" | tr '\0' '\n' | sort
+}
+
 check_endpoints() {
-    local pid=$1 phase=$2 display runtime="/run/user/$(id -u sddm)"
+    local pid=$1 phase=$2 portal endpoints
     if sudo grep -zqE '^(WAYLAND_DISPLAY|DBUS_SESSION_BUS_ADDRESS)=.' "/proc/$pid/environ"; then
         # A later service refresh may discover SDDM's own portal after the seat transition.
         if [[ $phase != replacement ]]; then
             echo "The initial greeter listener inherited a display or session bus" >&2
             return 1
         fi
-        sudo grep -zqE "^DBUS_SESSION_BUS_ADDRESS=unix:path=$runtime/bus(,.*)?$" "/proc/$pid/environ"
-        display=$(sudo grep -zoE '^WAYLAND_DISPLAY=wayland-[0-9]+$' "/proc/$pid/environ" | tr -d '\0')
-        sudo test -S "$runtime/${display#WAYLAND_DISPLAY=}"
-        sudo test -S "$runtime/bus"
-        echo "PASS: replacement listener has SDDM's own session bus and Wayland socket"
+        endpoints=$(session_endpoints "$pid")
+        for portal in $(pgrep -u sddm -f '(^|/)xdg-desktop-portal'); do
+            if [[ $endpoints == "$(session_endpoints "$portal")" ]]; then
+                echo "PASS: replacement listener endpoints match SDDM's portal"
+                return
+            fi
+        done
+        echo "Replacement listener endpoints do not match an SDDM portal" >&2
+        return 1
     else
         [[ $? == 1 ]]
         echo "PASS: $phase greeter listener has no named display or session bus"
@@ -93,6 +101,9 @@ cycle() {
     done
     pgrep -u plasma -x plasmashell >/dev/null
     plasma_session systemctl --user is-active plasma-workspace.target
+    # Let the Plasma startup jobs finish before asking KDE to end the session.
+    sleep 5
+    pid=$(wait_listener plasma)
     sudo grep -zq '^WAYLAND_DISPLAY=.' "/proc/$pid/environ"
     sudo grep -zq '^DBUS_SESSION_BUS_ADDRESS=.' "/proc/$pid/environ"
     echo "PASS: Plasma Wayland server has a display and session bus"
