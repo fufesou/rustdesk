@@ -192,40 +192,43 @@ def replace_all_from_toolbar(previous):
 
 def check_english_edits(previous):
     bounds = keyboard_bounds()
-    tap_at_typing_pace(("Return", "Shift", *"hello ", "Shift", *"world"), bounds)
+
+    def type_and_check(buttons, expected, case):
+        tap_at_typing_pace(buttons, bounds)
+        expect_text(expected, case)
+
     mixed = previous + "\nHello World"
-    expect_text(mixed, "Gboard Shift capitalized only the first letter of each word")
-    tap_at_typing_pace(("Return", *"hello", "Return", "Return", *"world"), bounds)
+    type_and_check(("Return", "Shift", *"hello ", "Shift", *"world"), mixed, "Gboard Shift capitalized each word")
     lines = mixed + "\nhello\n\nworld"
-    expect_text(lines, "Two Returns preserved one blank line and typing resumed")
+    type_and_check(("Return", *"hello", "Return", "Return", *"world"), lines, "Two Returns preserved one blank line")
 
     prefix = lines + "\n"
-    tap_at_typing_pace(("Return", *"tomorow"), bounds)
-    expect_text(prefix + "tomorow", "The misspelling reached the editor before candidate selection")
+    type_and_check(("Return", *"tomorow"), prefix + "tomorow", "The editor received tomorow before correction")
     choose_candidate("tomorrow", "backspace-candidates")
     expect_text((prefix + "tomorrow", prefix + "tomorrow "), "Gboard corrected the word before Backspace")
     # Gboard may insert a space at selection or defer it until the next word.
     corrected = BUFFER.read_text()
     key("Backspace", bounds)
     expect_text(corrected[:-1], "Backspace removed exactly one character after candidate selection")
-    tap_at_typing_pace("s" if corrected.endswith(" ") else "ws", bounds)
-    expect_text(prefix + "tomorrows", "Typing resumed after Backspace without damaging the preceding lines")
+    type_and_check("s" if corrected.endswith(" ") else "ws", prefix + "tomorrows", "Typing resumed after Backspace")
 
     sentence = prefix + "tomorrows\nin "
-    tap_at_typing_pace(("Return", *"in teh"), bounds)
-    expect_text(sentence + "teh", "The editor received teh before the same-length correction")
+    type_and_check(("Return", *"in teh"), sentence + "teh", "The editor received teh before the same-length correction")
     choose_candidate("the", "same-length-candidates")
     expect_text((sentence + "the", sentence + "the "), "Gboard replaced teh with the and preserved the prefix")
-    tap_at_typing_pace("end", bounds)
-    expect_text(sentence + "the end", "Typing continued after the same-length correction")
+    type_and_check("end", sentence + "the end", "Typing continued after the same-length correction")
 
     greeting = sentence + "the end\nhello "
-    tap_at_typing_pace(("Return", *"hello world"), bounds)
-    expect_text(greeting + "world", "The editor contained hello world before the swipe")
+    type_and_check(("Return", *"hello world"), greeting + "world", "The editor contained hello world before the swipe")
     swipe_delete_word(bounds)
     expect_text(greeting, "Swiping left from Backspace removed only the last word and kept the space")
-    tap_at_typing_pace("rustdesk", bounds)
-    expect_text(greeting + "rustdesk", "Typing resumed at the deleted word without changing earlier text")
+    type_and_check("rustdesk", greeting + "rustdesk", "Typing resumed at the deleted word without changing earlier text")
+
+    message = greeting + "rustdesk\n"
+    type_and_check(("Return", *"send it"), message + "send it", "Gboard typed send it before consecutive Backspaces")
+    for remaining in ("send i", "send ", "send", "sen"):
+        type_and_check(("Backspace",), message + remaining, f"Backspace left {remaining!r} across the word boundary")
+    type_and_check("t it", message + "sent it", "Retyping across the word boundary preserved all previous lines")
 
 
 def continuous_replacement(dismiss_keyboard):
