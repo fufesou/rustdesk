@@ -99,7 +99,7 @@ class GuiRun:
         directory.mkdir()
         snapshot, evidence = check_cursor(self.viewer, self.case, window, source=source, shape=shape, evidence=directory)
         evidence["input"] = click(self.viewer, self.host, snapshot, target=MARKERS[1][0])
-        evidence["wire"] = observe(self.password, source, self.host.density if self.case.host == "pr" else 0)
+        evidence["wire"] = observe(self.password, source, 0)
         display = evidence["wire"]["display"]
         if tuple(display["size"]) != self.host.size:
             raise AssertionError(f"Connected peer display had unexpected size {display['size']}")

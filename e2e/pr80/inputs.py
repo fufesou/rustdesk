@@ -10,8 +10,8 @@ import time
 
 
 SOURCES = {
-    "pr": "ea7ecddc989b2c48e883e5d564c42eaf47868da8",
-    "master": "6879717d2f2ff9b38f0f36fdc1e3f08725786554",
+    "pr": "89c3bb754d468a2a48c59ae9b1022f360bcbe895",
+    "master": "085b7a10a404a6b87d99735b7399f474f4e1bf93",
     "1.4.9": "6c578292e8ebbbec708b76986ba8c4bc7c509747",
 }
 RELEASE = "rustdesk-1.4.9-x86_64.deb"

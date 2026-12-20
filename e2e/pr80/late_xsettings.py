@@ -8,7 +8,7 @@ import struct
 from assertions import check_cursor, click, resize_default
 from desktop import PORT, Desktop, case_user, run, wait_for
 from fixture import MARKERS, ROOT, WINDOW
-from protocol import matches
+from protocol import matches, observe
 from wire import Channel, LOOPBACK, TIMEOUT, login, variant
 from x11 import ATOM, INT, OWNER, PTR, X11, XID, bind, connection, window_scaling
 
@@ -100,9 +100,11 @@ def late_xsettings(session):
             before = check_stage(session, window, source, wire=before_wire, published=False)
 
             publish(host.density)
-            after_wire = sample_cursor(channel, source, host.density)
-            if before_wire["cursor_id"] == after_wire["cursor_id"]:
-                raise AssertionError("Publishing the window scale did not refresh the unchanged cursor's ID")
+            # The active viewer keeps its shape. A fresh subscriber receives the full snapshot.
+            current = observe(session.password, source, 0)
+            after_wire = {"cursor_id": current["cursor_id"], **current["outer"]}
+            if before_wire["cursor_id"] != after_wire["cursor_id"]:
+                raise AssertionError("Publishing window scale changed an unmodified X11 cursor's ID")
             after = check_stage(session, window, source, wire=after_wire, published=True)
         errors = settings_read_errors(host)
         if errors:
