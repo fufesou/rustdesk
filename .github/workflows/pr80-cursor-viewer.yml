@@ -91,20 +91,41 @@ jobs:
   viewer:
     if: github.repository == 'fufesou/rustdesk'
     runs-on: ${{ matrix.os }}
+    name: ${{ matrix.os }} ${{ matrix.version }} ${{ matrix.view }} zoom-${{ matrix.zoom }}
     timeout-minutes: 12
     strategy:
       fail-fast: false
       matrix:
+        os: [windows-2022, macos-26]
+        version: [master, pr]
+        view: [original, adaptive, custom75]
+        zoom: ["off", "on"]
         include:
           - os: windows-2022
-            build: '50044996076'
-            commit: fcc83d9de3afaddb2e042311b9691a6e1747f36d
+            version: pr
+            build: '50635148035'
+            commit: f9ff1fe9df4abd0813df3b252d245ecaa1018fd2
             package: pr80-peer-windows-x64
             viewer: bundle/rustdesk.exe
             probe: probe.exe
           - os: macos-26
-            build: '50045514369'
-            commit: 3e31af3c2d565dba468ffc711b1365504e74a39f
+            version: pr
+            build: '50635147998'
+            commit: f9ff1fe9df4abd0813df3b252d245ecaa1018fd2
+            package: pr80-peer-macos-arm64
+            viewer: bundle/RustDesk.app/Contents/MacOS/RustDesk
+            probe: probe
+          - os: windows-2022
+            version: master
+            build: '50635648803'
+            commit: bd9de618bf4acc2c9df78ef6c16e31a7207295bf
+            package: pr80-peer-windows-x64
+            viewer: bundle/rustdesk.exe
+            probe: probe.exe
+          - os: macos-26
+            version: master
+            build: '50635648879'
+            commit: bd9de618bf4acc2c9df78ef6c16e31a7207295bf
             package: pr80-peer-macos-arm64
             viewer: bundle/RustDesk.app/Contents/MacOS/RustDesk
             probe: probe
@@ -126,7 +147,7 @@ jobs:
           test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/${{ matrix.build }}" --jq .head_sha)" = "${{ matrix.commit }}"
           python -m pip install grpcio-tools==1.78.0 imageio-ffmpeg==0.6.0 Pillow==12.0.0 zstandard==0.25.0
           python -m grpc_tools.protoc -I libs/base/protos --python_out=e2e/pr80 libs/base/protos/message.proto
-          python -c "import sys; sys.path.insert(0,'e2e/pr80'); from inputs import SOURCES; print('PR80_SOURCE=' + SOURCES['pr'])" >> "$GITHUB_ENV"
+          python -c "import sys; sys.path.insert(0,'e2e/pr80'); from inputs import SOURCES; print('PR80_SOURCE=' + SOURCES['${{ matrix.version }}'])" >> "$GITHUB_ENV"
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
         with:
           github-token: ${{ github.token }}
@@ -161,10 +182,17 @@ jobs:
           (cd bundle && shasum -a 256 -c SHA256SUMS && tar -xzf RustDesk.app.tar.gz)
           xcrun swiftc e2e/pr80/macos_viewer.swift -o probe
       - name: Check installed cursors, received clicks and ID replay
+        env:
+          PR80_VERSION: ${{ matrix.version }}
+          PR80_VIEW: ${{ matrix.view }}
+          PR80_ZOOM: ${{ matrix.zoom }}
         run: python -u e2e/pr80/native_viewer.py "${{ matrix.viewer }}" "${{ matrix.probe }}" results.json
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        if: always()
         with:
-          name: pr80-viewer-${{ matrix.os }}
-          path: results.json
+          name: pr80-viewer-${{ matrix.os }}-${{ matrix.version }}-${{ matrix.view }}-${{ matrix.zoom }}
+          path: |
+            results.json
+            evidence/*.png
           if-no-files-found: error
           retention-days: 7

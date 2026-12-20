@@ -50,7 +50,31 @@ class WindowsViewer
         return (uint)((int.Parse(coordinate) + 0.5) * AxisRange / GetSystemMetrics(axis));
     }
 
-    static void ReadCursor()
+    [DllImport("user32.dll", SetLastError = true)]
+    static extern bool DrawIconEx(IntPtr dc, int x, int y, IntPtr icon, int w, int h, uint step, IntPtr brush, uint flags);
+
+    static void Capture(string path, CursorInfo cursor, IconInfo icon)
+    {
+        const int x = 96, y = 80;
+        const uint normal = 3;
+        using (var shot = new Bitmap(256, 192))
+        {
+            using (var graphics = Graphics.FromImage(shot))
+            {
+                graphics.CopyFromScreen(cursor.Position.X - x, cursor.Position.Y - y, 0, 0, shot.Size);
+                var dc = graphics.GetHdc();
+                try
+                {
+                    if (!DrawIconEx(dc, x - (int)icon.X, y - (int)icon.Y, cursor.Handle, 0, 0, 0, IntPtr.Zero, normal))
+                        throw new Win32Exception();
+                }
+                finally { graphics.ReleaseHdc(dc); }
+            }
+            shot.Save(path, System.Drawing.Imaging.ImageFormat.Png);
+        }
+    }
+
+    static void ReadCursor(string path = null)
     {
         var cursor = new CursorInfo { Size = Marshal.SizeOf(typeof(CursorInfo)) };
         if (!GetCursorInfo(ref cursor)) throw new Win32Exception();
@@ -69,6 +93,7 @@ class WindowsViewer
                 Console.WriteLine("monochrome {0} {1}", cursor.Position.X, cursor.Position.Y);
                 return;
             }
+            if (path != null) Capture(path, cursor, icon);
             using (var image = Image.FromHbitmap(icon.Color))
             {
                 var color = image.GetPixel(image.Width / 2, image.Height / 2);
@@ -90,6 +115,9 @@ class WindowsViewer
         {
             case "display":
                 Console.WriteLine("{0} {1}", GetSystemMetrics(ScreenWidth), GetDpiForSystem() / (double)BaseDpi);
+                break;
+            case "capture":
+                ReadCursor(args[1]);
                 break;
             case "cursor":
                 ReadCursor();
