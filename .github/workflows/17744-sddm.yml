@@ -20,7 +20,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {layout: de, build: 50592857725, sha: '085b7a10a404a6b87d99735b7399f474f4e1bf93'}
+          - {layout: de, build: 50630061735, sha: '69fdd8ecd2e8abcdd06b5d89793f9a3408efe595'}
+          - {layout: us, build: 50630061735, sha: '69fdd8ecd2e8abcdd06b5d89793f9a3408efe595'}
     env:
       SOURCE: ${{ matrix.sha }}
       BUILD: ${{ matrix.build }}
