@@ -3,11 +3,11 @@
 import json
 import time
 
-from PIL import Image
+from PIL import Image, ImageChops
 
 from assertions import COLOR_ERROR, PIXEL_ERROR, close, shape_pixels, validate_raster
 from desktop import BORDER, POLL_SECONDS, run, wait_for
-from scene import ARROW as SHAPE, ARROW_FILL, FRAME_TOLERANCE, MARKERS, MARKER_HALF_SIZE, center, color_bounds, make_cursor
+from scene import ARROW as SHAPE, ARROW_FILL, FRAME_TOLERANCE, MARKERS, MARKER_HALF_SIZE, center, color_bounds, color_mask, make_cursor
 from x11 import cursor_image, frame
 
 
@@ -80,6 +80,11 @@ def plain_arrow(desktop, point, path, *, expected, density=1):
     offset = tuple(tip * density - hot for tip, hot in zip(PLAIN_TIP, expected.hotspot))
     raster, = shape_pixels(expected, SHAPE)
     edges = tuple(value + offset[i % 2] for i, value in enumerate(raster))
+    # A black system pointer can have a white outline with the same bounds.
+    solid = color_mask(expected.image.convert("RGB"), ARROW_FILL, 0)
+    if not solid.getbbox():
+        raise AssertionError("XFixes arrow has no solid white fill")
+    region = (*offset, offset[0] + solid.width, offset[1] + solid.height)
     origin = tuple(p - tip * density for p, tip in zip(point, PLAIN_TIP))
     size = tuple(side * density for side in PLAIN_SIZE)
     attempts = 0
@@ -99,6 +104,10 @@ def plain_arrow(desktop, point, path, *, expected, density=1):
         shown = color_bounds(photo, ARROW_FILL, COLOR_ERROR)
         if not shown or any(abs(a - b) > PIXEL_ERROR for a, b in zip(shown, edges)):
             print(f"{sample.name}: expected {edges}, saw {shown}, checking again", flush=True)
+            return None
+        visible = color_mask(photo.crop(region), ARROW_FILL, COLOR_ERROR)
+        if ImageChops.subtract(solid, visible).getbbox():
+            print(f"{sample.name}: missing white arrow pixels, checking again", flush=True)
             return None
         sample.rename(path)
         return actual

@@ -89,7 +89,7 @@ jobs:
           overwrite: true
 
   viewer:
-    if: github.repository == 'fufesou/rustdesk'
+    if: github.repository == 'fufesou/rustdesk' && !contains(github.event.head_commit.message, '[linux only]')
     runs-on: ${{ matrix.os }}
     name: ${{ matrix.os }} ${{ matrix.version }} ${{ matrix.view }} zoom-${{ matrix.zoom }}
     timeout-minutes: 12
