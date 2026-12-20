@@ -84,6 +84,7 @@ cycle() {
         trap - EXIT
     fi
     pid=$(wait_listener sddm)
+    echo "$pid" > "$HOME/checked-listener"
     check_service
     echo "PASS: SDDM owns the new RustDesk listener"
     if sudo grep -zqE '^(WAYLAND_DISPLAY|DBUS_SESSION_BUS_ADDRESS)=.' "/proc/$pid/environ"; then
@@ -95,6 +96,19 @@ cycle() {
     fi
 }
 
+if [[ ${4:-} == first-lookup ]]; then
+    pid=$(wait_listener sddm)
+    test "$pid" = "$(cat "$HOME/checked-listener")"
+    marker="E2E first layout lookup pid=$pid "
+    if ! observed=$(sudo grep -rhEo "${marker}keyboard=(true|false) kwin=(true|false)" /var/lib/sddm/.local/share/logs); then
+        echo "No first KDE lookup recorded for this SDDM listener" >&2
+        exit 1
+    fi
+    echo "First layout lookup for this SDDM listener: ${observed#"$marker"}"
+    [[ $observed == "${marker}keyboard="*" kwin=true" ]]
+    echo "PASS: KWin owned its name at the first RustDesk layout lookup"
+    exit 0
+fi
 if [[ ${4:-} == devices ]]; then
     sudo -u sddm python3 - <<'PY'
 import json, os, pathlib, subprocess
@@ -221,7 +235,7 @@ fi
 install_packages "$share/rustdesk.deb"
 sudo systemctl restart rustdesk
 systemctl show rustdesk -p InvocationID --value > "$HOME/service-invocation"
-wait_listener sddm >/dev/null
+wait_listener sddm > "$HOME/checked-listener"
 echo "PASS: the SDDM account owns the RustDesk listener"
 if [[ $scenario == de-logout || $scenario == de-direct ]]; then
     sudo tee -a /etc/sddm.conf.d/99-greeter.conf >/dev/null <<EOF
