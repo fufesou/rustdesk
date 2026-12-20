@@ -1,7 +1,7 @@
 name: Windows named pipe native and posted 536
 on:
   push:
-    branches: [test/ipc-17500-late-read-261220]
+    branches: [test/ipc-17500-mio-2014-261220]
 permissions:
   contents: read
 jobs:
@@ -22,7 +22,7 @@ jobs:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
         with:
           repository: fufesou/mio
-          ref: 692fe20db831014763cbb4eb7d139464b67abaf8
+          ref: ec28b6db15852b358bdfd7fd5a6327072fc3173b
           path: backport
           persist-credentials: false
       - name: Build three native and three test-only IOCP variants
@@ -111,3 +111,30 @@ jobs:
               }
           }
           if ($failed.Count) { throw "Failed trials $failed" }
+  mio:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-11-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          repository: fufesou/mio
+          ref: ec28b6db15852b358bdfd7fd5a6327072fc3173b
+          persist-credentials: false
+      - name: Verify source and build the Windows test targets
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          if ((git rev-parse HEAD:src/sys/windows/named_pipe.rs) -ne '3ccc8eaa3227b354e3343b806003b9614eefcffd') { throw 'Mio source mismatch' }
+          if ((git rev-parse HEAD:tests/win_named_pipe_io.rs) -ne '49644594a67e4997bbed7b8bde9aa80e0d92d555') { throw 'Baseline test mismatch' }
+          rustc -vV
+          cargo test --all-features --lib --test win_named_pipe --test win_named_pipe_io --no-run
+          cargo test --locked --release --all-features --lib --test win_named_pipe --test win_named_pipe_io --no-run
+      - name: Debug library and pipe tests
+        timeout-minutes: 1
+        run: cargo test --locked --all-features --lib --test win_named_pipe --test win_named_pipe_io
+      - name: Release library and pipe tests
+        timeout-minutes: 1
+        run: cargo test --locked --release --all-features --lib --test win_named_pipe --test win_named_pipe_io

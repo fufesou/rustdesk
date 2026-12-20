@@ -10,7 +10,7 @@ CRATES = {
     "1.2.6": "2cdc282e00476816b4c0672d24e3cbf09caf9fef4916d8910fd9ffcefaebdc0b",
 }
 PIPE = Path("src/sys/windows/named_pipe.rs")
-BLOB = "c08c6cfe77c945a42efe95e58adf47bb3e2bf40c"
+BLOB = "3ccc8eaa3227b354e3343b806003b9614eefcffd"
 
 # Adapted from the experiment at tokio-rs/mio#2058 (issuecomment-7244841002).
 # Only a direct ReadFile error enters here. A real pending read already owns its IOCP packet.
