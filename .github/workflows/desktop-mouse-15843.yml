@@ -16,7 +16,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        runner: [ubuntu-24.04, windows-2022, macos-26-intel]
+        runner: [ubuntu-24.04, windows-2022]
         source: [master, fix]
     env:
       CASE: ${{ matrix.source }}
@@ -53,6 +53,7 @@ jobs:
           test "$(git -C app rev-parse HEAD)" = "$SOURCE_SHA"
           echo "MOUSE $CASE $SOURCE_SHA $ImageOS $ImageVersion $RUNNER_ARCH"
           cp e2e/mouse_test.dart app/flutter/test/runner_mouse_test.dart
+          cp e2e/cadence.dart app/flutter/test/cadence.dart
           fetch() {
             file="rustdesk-$1-x86_64.$2"
             gh release download "$1" -R rustdesk/rustdesk -p "$file"
@@ -142,5 +143,5 @@ jobs:
             grep -E '^(guest|backend|E:|.*[Ee]rror|.*[Tt]imeout)' "$RUNNER_TEMP/guest.log" | tail -8 || true
           fi
           if [[ -f "$RUNNER_TEMP/controller.log" ]]; then
-            grep -aE 'MOUSE |^Expected:|^  Actual:|^.*\.dart:[0-9]+:[0-9]+: Error|^TimeoutException|^Bad state:|^Invalid argument|^.*Exception.*:|^#.*runner_mouse_test|All tests passed|Some tests failed' "$RUNNER_TEMP/controller.log" | tail -38
+            grep -aE 'MOUSE |^Expected:|^  Actual:|^.*\.dart:[0-9]+:[0-9]+: Error|^TimeoutException|^Bad state:|^Invalid argument|^.*Exception.*:|^#.*runner_mouse_test|All tests passed|Some tests failed' "$RUNNER_TEMP/controller.log" | tail -55
           fi

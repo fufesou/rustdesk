@@ -12,6 +12,8 @@ import 'package:flutter_hbb/models/model.dart';
 import 'package:flutter_hbb/models/platform_model.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+part 'cadence.dart';
+
 const address = '127.0.0.1:21118';
 const loginTimeout = Duration(seconds: 42);
 const settle = Duration(milliseconds: 150);
@@ -30,6 +32,7 @@ class Sender extends RustdeskImpl {
   Sender(DynamicLibrary library) : super.raw(RustdeskPlatform(library));
   int moves = 0;
   int lastX = -1;
+  Motion? motion;
   final buttons = <String>[];
 
   @override
@@ -39,6 +42,7 @@ class Sender extends RustdeskImpl {
     if (event['type'] == '') {
       moves++;
       lastX = int.parse(event['x']);
+      motion?.sample(lastX);
     } else {
       buttons.add(event['type']);
     }
@@ -210,6 +214,9 @@ void main() {
       await session.connect();
       try {
         await checkTarget(listener, sender);
+        for (final hz in [125, 250, 1000, 4000, 8000]) {
+          await straightDrag(listener, sender, hz);
+        }
         return true;
       } finally {
         await session.close();
