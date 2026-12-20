@@ -86,12 +86,13 @@ jobs:
           def central = URI.create(System.getenv('TRACKPAD_MAVEN_CENTRAL_URL'))
           def configureCentral = { repositories ->
               repositories.withType(MavenArtifactRepository).configureEach { repository ->
-                  if (repository.url?.host == 'repo.maven.apache.org') {
+                  if (repository.url?.host in ['repo.maven.apache.org', 'jcenter.bintray.com']) {
                       repository.url = central
                   }
               }
           }
-          gradle.settingsEvaluated { settings ->
+          // Settings plugins resolve their classpath during settings evaluation.
+          gradle.beforeSettings { settings ->
               configureCentral(settings.dependencyResolutionManagement.repositories)
               configureCentral(settings.pluginManagement.repositories)
           }
