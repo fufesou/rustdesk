@@ -18,8 +18,8 @@ jobs:
     runs-on: macos-26
     timeout-minutes: 100
     env:
-      PR80_SOURCE: ea7ecddc989b2c48e883e5d564c42eaf47868da8
-      PR80_BRIDGE_RUN: '50042054105'
+      PR80_SOURCE: 89c3bb754d468a2a48c59ae9b1022f360bcbe895
+      PR80_BRIDGE_RUN: '50623037640'
       LEGACY_PROTOCOL: 7e1c392c62d39c364127307cd408421dd5f8cfb0 # RustDesk 1.4.9 hbb_common
       MACOSX_DEPLOYMENT_TARGET: '12.3'
       CARGO_INCREMENTAL: '0'
