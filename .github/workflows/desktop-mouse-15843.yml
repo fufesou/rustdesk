@@ -1,0 +1,146 @@
+name: Desktop mouse 15843
+on:
+  push:
+    branches: [e2e/15843-mouse-moves]
+permissions:
+  contents: read
+  actions: read
+defaults:
+  run:
+    shell: bash
+jobs:
+  desktop:
+    if: github.repository == 'fufesou/rustdesk'
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, windows-2022, macos-26-intel]
+        source: [master, fix]
+    env:
+      CASE: ${{ matrix.source }}
+      SOURCE_SHA: ${{ matrix.source == 'fix' && 'd9aa7792506373716ba4f11b86f60f9fd25b9554' || 'ce7424b360ac757a23796f218100bed6f667d576' }}
+      HOST_VERSION: ${{ matrix.runner == 'windows-2022' && '1.4.9' || '1.5.5' }}
+      FLUTTER_SUPPRESS_ANALYTICS: 'true'
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          sparse-checkout: e2e
+          persist-credentials: false
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          ref: ${{ env.SOURCE_SHA }}
+          path: app
+          persist-credentials: false
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        if: runner.os == 'Linux'
+        with:
+          ref: 065cc47599769bc25afe0b6f11ab0d89dee073d5
+          path: guest
+          sparse-checkout: e2e/pr118
+          persist-credentials: false
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          github-token: ${{ github.token }}
+          run-id: '50640512595'
+          name: bridge-artifact
+          path: app
+      - name: Record build and download official packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "$(git -C app rev-parse HEAD)" = "$SOURCE_SHA"
+          echo "MOUSE $CASE $SOURCE_SHA $ImageOS $ImageVersion $RUNNER_ARCH"
+          cp e2e/mouse_test.dart app/flutter/test/runner_mouse_test.dart
+          fetch() {
+            file="rustdesk-$1-x86_64.$2"
+            gh release download "$1" -R rustdesk/rustdesk -p "$file"
+            python3 -c 'import hashlib,pathlib,sys; digest=hashlib.sha256(pathlib.Path(sys.argv[1]).read_bytes()).hexdigest(); print(sys.argv[1],digest); sys.exit(digest!=sys.argv[2])' "$file" "$3"
+          }
+          case "$RUNNER_OS" in
+            Linux) fetch 1.5.5 deb 351ad84e10042e061170287ef5332c9fd8d2c8a41596441ea1fefbc452f4f26f ;;
+            Windows)
+              fetch 1.4.9 msi c87d2f4cef2a5acd6003b6507dcfbf5d5168a256db082cd90b54d35193224aaa
+              fetch 1.5.5 msi ce62a2b8a9071c295eb7a8661854005caeca502a27d99fee377ebc5e775efa8b
+              ;;
+            macOS) fetch 1.5.5 dmg 394f9951c073bc5c6e26a99fe91da84f97287fb4ba933f626bd1afeb90a0120c ;;
+          esac
+      - name: Extract Windows SDK and portable components from the official MSIs
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $archive = Join-Path $env:RUNNER_TEMP 'flutter.zip'
+          Invoke-WebRequest -Uri 'https://storage.googleapis.com/flutter_infra_release/releases/stable/windows/flutter_windows_3.24.5-stable.zip' -OutFile $archive
+          & "$env:SystemRoot\System32\tar.exe" -xf $archive -C $env:RUNNER_TEMP
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Join-Path $env:RUNNER_TEMP 'flutter\bin' | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+          foreach ($v in @('1.4.9','1.5.5')) {
+            $msi = (Resolve-Path "rustdesk-$v-x86_64.msi").Path
+            $dest = Join-Path $env:RUNNER_TEMP "rd-$v"
+            $job = Start-Process msiexec -ArgumentList "/a `"$msi`" /qn TARGETDIR=`"$dest`"" -Wait -PassThru
+            if ($job.ExitCode -ne 0) {throw "Extraction failed $($job.ExitCode)"}
+            if ($v -eq '1.4.9') {
+              "HOST=$((Get-ChildItem -Path $dest -Filter rustdesk.exe -Recurse | Select-Object -First 1).FullName)" >> $env:GITHUB_ENV
+            } else {
+              "LIBRARY=$((Get-ChildItem -Path $dest -Filter librustdesk.dll -Recurse | Select-Object -First 1).FullName)" >> $env:GITHUB_ENV
+            }
+          }
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2
+        if: runner.os != 'Windows'
+        with:
+          flutter-version: '3.24.5'
+          channel: stable
+      - name: Compile the selected controller
+        run: |
+          sdk=$(dirname "$(dirname "$(command -v flutter)")")
+          git -C "$sdk" apply "$GITHUB_WORKSPACE/app/.github/patches/flutter_3.24.4_dropdown_menu_enableFilter.diff"
+          cd app/flutter
+          flutter pub get --enforce-lockfile
+          if [[ "$CASE" == fix ]]; then
+            flutter test --no-pub -r expanded test/desktop_mouse_move_test.dart
+          fi
+      - name: Start native macOS release
+        if: runner.os == 'macOS'
+        run: |
+          hdiutil attach rustdesk-1.5.5-x86_64.dmg -nobrowse -mountpoint "$RUNNER_TEMP/disk"
+          bundle="$RUNNER_TEMP/disk/RustDesk.app/Contents"
+          echo "HOST=$bundle/MacOS/RustDesk" >> "$GITHUB_ENV"
+          lib=$(find "$bundle" -name liblibrustdesk.dylib | head -1)
+          test -f "$lib"
+          echo "LIBRARY=$lib" >> "$GITHUB_ENV"
+      - name: Observe native cursor and drag release
+        if: runner.os != 'Linux'
+        working-directory: app/flutter
+        run: python3 -u ../../e2e/desktop.py
+      - name: Observe evdev on a real GNOME Wayland guest
+        if: runner.os == 'Linux'
+        env:
+          PR118_BACKEND: installed-wayland
+        run: |
+          pkg="$PWD/rustdesk-1.5.5-x86_64.deb"
+          sudo apt-get update -qq
+          sudo apt-get -y -qq satisfy "$(dpkg-deb -f "$pkg" Depends)"
+          sudo apt-get install -y -qq dbus-x11 libayatana-appindicator3-1 libegl1 libgl1-mesa-dri xvfb xauth acl cloud-image-utils qemu-system-x86 qemu-utils
+          sudo setfacl -m "u:$(id -u):rw" /dev/kvm
+          dpkg-deb -x "$pkg" "$RUNNER_TEMP/controller"
+          export LIBRARY="$RUNNER_TEMP/controller/usr/share/rustdesk/lib/librustdesk.so"
+          fixture=guest/e2e/pr118
+          sed -i '/^def record_order(codes, event, order):/a\    global last_x\n    if event.type == codes.EV_ABS and event.code == codes.ABS_X:\n        last_x = event.value' "$fixture/wheel_probe.py"
+          sed -i 's/{kind} {micros}/{kind} {micros} {last_x}/' "$fixture/wheel_probe.py"
+          export TRACE_DIR="$RUNNER_TEMP/guest/share"
+          bash "$fixture/boot_guest.sh" "$RUNNER_TEMP/guest" "$pkg" legacy > "$RUNNER_TEMP/guest.log" 2>&1
+          cd app/flutter
+          XDG_SESSION_TYPE=x11 LD_LIBRARY_PATH="$(dirname "$LIBRARY")" \
+            dbus-run-session -- xvfb-run -a -s '-screen 0 1280x800x24 -nolisten tcp' \
+            flutter --no-version-check test --no-pub -r expanded test/runner_mouse_test.dart \
+            > "$RUNNER_TEMP/controller.log" 2>&1
+      - name: Report measurements without session details
+        if: always()
+        run: |
+          if [[ -f "$RUNNER_TEMP/guest.log" ]]; then
+            grep -E '^(guest|backend|E:|.*[Ee]rror|.*[Tt]imeout)' "$RUNNER_TEMP/guest.log" | tail -8 || true
+          fi
+          if [[ -f "$RUNNER_TEMP/controller.log" ]]; then
+            grep -aE 'MOUSE |^Expected:|^  Actual:|^.*\.dart:[0-9]+:[0-9]+: Error|^TimeoutException|^Bad state:|^Invalid argument|^.*Exception.*:|^#.*runner_mouse_test|All tests passed|Some tests failed' "$RUNNER_TEMP/controller.log" | tail -38
+          fi

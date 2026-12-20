@@ -1,0 +1,220 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:ffi';
+import 'dart:io';
+
+import 'package:flutter/gestures.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flutter_hbb/common.dart';
+import 'package:flutter_hbb/common/widgets/remote_input.dart';
+import 'package:flutter_hbb/generated_bridge.dart';
+import 'package:flutter_hbb/models/model.dart';
+import 'package:flutter_hbb/models/platform_model.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+const address = '127.0.0.1:21118';
+const loginTimeout = Duration(seconds: 42);
+const settle = Duration(milliseconds: 150);
+const sampleCount = 4000;
+const samplePeriodUs = 250;
+const traceTimeout = Duration(seconds: 14);
+const releaseBudget = Duration(milliseconds: 500);
+const dragStart = 140;
+const dragEnd = 420;
+const tolerance = 2;
+final directory = Platform.environment['TRACE_DIR']!;
+final fixed = Platform.environment['CASE'] == 'fix';
+final trace = File('$directory/mouse-order.txt');
+
+class Sender extends RustdeskImpl {
+  Sender(DynamicLibrary library) : super.raw(RustdeskPlatform(library));
+  int moves = 0;
+  int lastX = -1;
+  final buttons = <String>[];
+
+  @override
+  Future<void> sessionSendMouse(
+      {required SessionID sessionId, required String msg, dynamic hint}) {
+    final event = jsonDecode(msg);
+    if (event['type'] == '') {
+      moves++;
+      lastX = int.parse(event['x']);
+    } else {
+      buttons.add(event['type']);
+    }
+    return super.sessionSendMouse(sessionId: sessionId, msg: msg, hint: hint);
+  }
+}
+
+class DirectSession {
+  final ready = Completer<void>();
+  final sessionId = gFFI.sessionId;
+  late final StreamSubscription<EventToUI> subscription;
+  bool direct = false;
+  bool received = false;
+
+  Future<void> connect() async {
+    gFFI.id = address;
+    final error = bind.sessionAddSync(
+        sessionId: sessionId,
+        id: address,
+        isFileTransfer: false,
+        isViewCamera: false,
+        isPortForward: false,
+        isRdp: false,
+        isTerminal: false,
+        switchUuid: '',
+        forceRelay: false,
+        password: File('$directory/password').readAsStringSync().trim(),
+        isSharedPassword: false,
+        connToken: null,
+        loginMethod: '');
+    expect(error, isEmpty);
+    subscription = bind
+        .sessionStart(sessionId: sessionId, id: address)
+        .listen(receive, onError: ready.completeError);
+    await ready.future.timeout(loginTimeout);
+    expect(direct, isTrue);
+    expect(gFFI.ffiModel.pi.version, Platform.environment['HOST_VERSION']);
+    expect(gFFI.ffiModel.pi.isWayland, Platform.isLinux);
+    print(
+        'MOUSE direct login ${gFFI.ffiModel.pi.platform} ${gFFI.ffiModel.pi.version} wayland=${gFFI.ffiModel.pi.isWayland}');
+  }
+
+  Future<void> receive(EventToUI event) async {
+    if (event is EventToUI_Rgba) {
+      bind.sessionNextRgba(sessionId: sessionId, display: event.field0);
+    }
+    if (event is! EventToUI_Event || event.field0 == 'close') return;
+    final msg = jsonDecode(event.field0) as Map<String, dynamic>;
+    if (msg['name'] == 'connection_ready') direct = msg['direct'] == 'true';
+    if (msg['name'] == 'peer_info' && !received) {
+      received = true;
+      try {
+        await gFFI.ffiModel.handlePeerInfo(msg, address, false);
+        await gFFI.ffiModel.updateCurDisplay(sessionId);
+        ready.complete();
+      } catch (error, stack) {
+        ready.completeError(error, stack);
+      }
+    }
+    if (msg['name'] == 'msgbox' && !ready.isCompleted) {
+      print('MOUSE login message ${msg['type']} ${msg['text']}');
+      if (msg['type'] == 'error')
+        ready.completeError(StateError('Login refused'));
+    }
+  }
+
+  Future<void> close() async {
+    await bind.sessionClose(sessionId: sessionId);
+    unawaited(subscription.cancel());
+  }
+}
+
+Offset point(int x) {
+  final c = gFFI.canvasModel;
+  return Offset(CanvasModel.leftToEdge + c.x + (x + 0.25) * c.scale,
+      CanvasModel.topToEdge + c.y + 310.25 * c.scale);
+}
+
+Future<void> waitUntil(bool Function() condition, String what) async {
+  final elapsed = Stopwatch()..start();
+  while (!condition()) {
+    if (elapsed.elapsed > traceTimeout) throw TimeoutException(what);
+    await Future<void>.delayed(const Duration(milliseconds: 10));
+  }
+}
+
+Future<void> drag(Listener input) async {
+  input.onPointerHover!(PointerHoverEvent(
+      kind: PointerDeviceKind.mouse, position: point(dragStart)));
+  await Future<void>.delayed(settle);
+  // Flutter reports button transitions on move as well. This route exercises
+  // the drag handler without asking a headless engine for other app windows.
+  void move(int x) => input.onPointerMove!(PointerMoveEvent(
+      kind: PointerDeviceKind.mouse,
+      buttons: kPrimaryMouseButton,
+      position: point(x)));
+  move(dragStart);
+  await waitUntil(
+      () => trace.readAsStringSync().contains('down '), 'missing down');
+  final clock = Stopwatch()..start();
+  for (int i = 0; i < sampleCount; i++) {
+    while (clock.elapsedMicroseconds < i * samplePeriodUs) {
+      await Future<void>.delayed(Duration.zero);
+    }
+    move(i == sampleCount - 1 ? dragEnd : 150 + i % 200);
+  }
+  input.onPointerUp!(
+      PointerUpEvent(kind: PointerDeviceKind.mouse, position: point(dragEnd)));
+  print(
+      'MOUSE injected $sampleCount drag samples in ${clock.elapsedMilliseconds} ms');
+}
+
+Future<void> checkTarget(Listener input, Sender sender) async {
+  if (Platform.isLinux) {
+    expect(File('$directory/portal-approved').existsSync(), isTrue);
+    File('$directory/observe-mouse').writeAsStringSync('observe');
+  }
+  await waitUntil(trace.existsSync, 'missing OS observer');
+  await Future<void>.delayed(settle);
+  final initial = sender.moves;
+  await drag(input);
+  final tail = Stopwatch()..start();
+  await waitUntil(
+      () => trace.readAsStringSync().contains('up '), 'missing release');
+  tail.stop();
+  await Future<void>.delayed(settle);
+  final events = trace.readAsLinesSync();
+  final down = events.singleWhere((s) => s.startsWith('down '));
+  final up = events.singleWhere((s) => s.startsWith('up '));
+  final sent = sender.moves - initial;
+  final moves = events.where((s) => s.startsWith('move ')).length;
+  final x = int.parse(up.split(' ').last);
+  print(
+      'MOUSE samples=$sampleCount sent=$sent observedMoves=$moves releaseTailMs=${tail.elapsedMilliseconds} downX=${down.split(' ').last} upX=$x lastSentX=${sender.lastX}');
+  expect(sender.buttons, ['down', 'up']);
+  expect(sender.lastX, closeTo(dragEnd, tolerance));
+  if (fixed) {
+    expect(sent, inInclusiveRange(3, 400));
+    expect(tail.elapsed, lessThan(releaseBudget));
+    expect(x, closeTo(dragEnd, tolerance));
+    expect(int.parse(down.split(' ').last), closeTo(dragStart, tolerance));
+    expect(events.last, up);
+  } else {
+    expect(sent, greaterThanOrEqualTo(sampleCount));
+    if (Platform.isLinux) expect(tail.elapsedMilliseconds, greaterThan(1000));
+  }
+  print('MOUSE verified ${fixed ? "fix" : "master"}');
+}
+
+void main() {
+  testWidgets('High rate absolute motion through the native RustDesk session',
+      (tester) async {
+    isTest = true;
+    final sender =
+        Sender(DynamicLibrary.open(Platform.environment['LIBRARY']!));
+    platformFFI.setBindingForTesting(sender);
+    await initGlobalFFI();
+    await tester.pumpWidget(RawPointerMouseRegion(
+        inputModel: gFFI.inputModel, child: const SizedBox.expand()));
+    final listener = tester.widget<Listener>(find
+        .descendant(
+            of: find.byType(RawPointerMouseRegion),
+            matching: find.byType(Listener))
+        .first);
+    final result = await tester.runAsync(() async {
+      await bind.mainInit(
+          appDir: Platform.environment['RUNNER_TEMP']!, customClientConfig: '');
+      final session = DirectSession();
+      await session.connect();
+      try {
+        await checkTarget(listener, sender);
+        return true;
+      } finally {
+        await session.close();
+      }
+    });
+    expect(result, isTrue);
+  }, timeout: const Timeout(Duration(seconds: 100)));
+}
