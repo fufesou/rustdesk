@@ -38,7 +38,13 @@ function Get-ProbeRole {
 
 function Invoke-NativeProbe([string] $Variant, [string] $Digest) {
     $path = Join-Path $PSScriptRoot "native-$Variant.exe"
-    if ((Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash -ne $Digest) {
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    try {
+        $hash = $sha.ComputeHash([System.IO.File]::ReadAllBytes($path))
+    } finally {
+        $sha.Dispose()
+    }
+    if ([BitConverter]::ToString($hash).Replace('-', '') -ne $Digest) {
         throw "SHA-256 mismatch for $Variant."
     }
     $process = New-Object System.Diagnostics.Process
