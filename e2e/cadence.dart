@@ -9,7 +9,7 @@ class Motion {
 
   void sample(int x) => points.add((clock.elapsedMicroseconds, x));
 
-  void report(int hz, String source) {
+  int report(int hz, String source) {
     final gaps = <int>[];
     final steps = <int>[];
     var (time, x) = points.first;
@@ -30,13 +30,13 @@ class Motion {
         'over8.33ms=${above(120)} over16.67ms=${above(60)} '
         'stepPx min=${steps.first} max=${steps.last} '
         'firstX=${points.first.$2} lastX=${points.last.$2}');
-    expect(steps.first, greaterThan(0));
     final end = source == 'cursor' ? hostX(lineEnd) : lineEnd;
     expect(points.last.$2, closeTo(end, tolerance));
+    return steps.first;
   }
 }
 
-Future<void> straightDrag(Listener input, Sender sender, int hz) async {
+Future<int> straightDrag(Listener input, Sender sender, int hz) async {
   input.onPointerHover!(PointerHoverEvent(
       kind: PointerDeviceKind.mouse, position: point(dragStart)));
   await Future<void>.delayed(settle);
@@ -70,15 +70,16 @@ Future<void> straightDrag(Listener input, Sender sender, int hz) async {
   final up = events.singleWhere((s) => s.startsWith('up '));
   print(
       'MOUSE hz=$hz releaseTailMs=${tail.elapsedMilliseconds} upX=${up.split(' ').last}');
-  source.report(hz, 'input');
-  sent.report(hz, 'sent');
-  observeLine(hz, events);
+  expect(source.report(hz, 'input'), greaterThan(0));
+  expect(sent.report(hz, 'sent'), greaterThan(0));
+  final minimumStep = observeLine(hz, events);
   expect(int.parse(up.split(' ').last), closeTo(hostX(lineEnd), tolerance));
   expect(events.last, up);
   if (fixed) expect(tail.elapsed, lessThan(releaseBudget));
+  return minimumStep;
 }
 
-void observeLine(int hz, List<String> events) {
+int observeLine(int hz, List<String> events) {
   final observed = Motion();
   final start = events.indexWhere((s) => s.startsWith('down '));
   expect(start, greaterThanOrEqualTo(0));
@@ -90,5 +91,5 @@ void observeLine(int hz, List<String> events) {
         : (double.parse(fields[1]) * second).round();
     observed.points.add((time, int.parse(fields.last)));
   }
-  observed.report(hz, Platform.isLinux ? 'evdev' : 'cursor');
+  return observed.report(hz, Platform.isLinux ? 'evdev' : 'cursor');
 }

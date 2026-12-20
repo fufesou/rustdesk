@@ -231,9 +231,13 @@ void main() {
       await session.connect();
       try {
         await checkTarget(listener, sender);
+        final minimumSteps = <int, int>{};
         for (final hz in [125, 250, 1000, 4000, 8000]) {
-          await straightDrag(listener, sender, hz);
+          minimumSteps[hz] = await straightDrag(listener, sender, hz);
         }
+        // Keep measurements at every rate even when a baseline drag reverses.
+        expect(minimumSteps.values, everyElement(greaterThan(0)),
+            reason: 'Minimum observed step in px per input rate $minimumSteps');
         return true;
       } finally {
         await session.close();
