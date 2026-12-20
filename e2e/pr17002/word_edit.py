@@ -120,7 +120,7 @@ def gboard_cursor():
 
 def tap_space(bounds):
     # Use the GTK editor's clock so each Space can be matched to the receiver log.
-    trace = {"monotonic_ns": time.monotonic_ns(), "tap": key(" ", bounds)}
+    trace = {"before_space": gboard_cursor(), "monotonic_ns": time.monotonic_ns(), "tap": key(" ", bounds)}
     next_tap = time.monotonic() + TAP_INTERVAL_SECONDS
     trace["after_space"] = gboard_cursor()
     with (EVIDENCE / "space-taps.jsonl").open("a") as log:
