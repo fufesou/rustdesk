@@ -42,7 +42,6 @@ KEY_SPACING = .10
 BOTTOM_ROW = 376
 ACTION_KEYS = {"Shift": (.08, 288), "Backspace": (.92, 288), "Return": (.92, BOTTOM_ROW),
                " ": (.5, BOTTOM_ROW), ".": (.80, BOTTOM_ROW)}
-SUGGESTION_ROW = 34
 SPACE_LONG_PRESS_MS = 650
 
 
@@ -134,16 +133,17 @@ def configure_phone(setup_keyboard):
     shell("am", "start", "-W", "-a", "android.intent.action.MAIN", "-n", f"{APP}/.MainActivity")
 
 
-def screen():
+def screen(*, all_windows=False):
     # uiautomator can exit successfully without writing a hierarchy when the UI is busy.
-    report = shell(f": > {UI_DUMP} && uiautomator dump {UI_DUMP}")
+    options = "--windows " if all_windows else ""
+    report = shell(f": > {UI_DUMP} && uiautomator dump {options}{UI_DUMP}")
     if not report.endswith(f"dumped to: {UI_DUMP}"):
         raise UiDumpError(f"uiautomator did not finish the dump: {report!r}")
     try:
         root = ET.fromstring(adb("exec-out", "cat", UI_DUMP))
     except ET.ParseError as error:
         raise UiDumpError(f"Invalid UI hierarchy XML: {error}") from error
-    if root.tag != "hierarchy":
+    if root.tag != ("displays" if all_windows else "hierarchy"):
         raise UiDumpError(f"Unexpected UI hierarchy root: {root.tag!r}")
     return root
 
@@ -225,13 +225,6 @@ def key(letter, bounds=None):
             return tap(left + (start + KEY_SPACING * row.index(letter)) * (right - left), top + offset)
     column, offset = ACTION_KEYS[letter]
     return tap(left + column * (right - left), top + offset)
-
-
-def choose_tomorrow(label="candidates"):
-    left, top, right = keyboard_bounds()
-    screenshot(label)
-    # The English Gboard offers "tomorrow" in the middle slot for "tomorow".
-    tap((left + right) / 2, top + SUGGESTION_ROW)
 
 
 def long_press_space():

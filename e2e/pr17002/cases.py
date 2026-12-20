@@ -12,7 +12,6 @@ from ime import (
     LEFT_ARROW_EVENTS,
     WAIT_SECONDS,
     WIDTH,
-    choose_tomorrow,
     command,
     expect_text,
     key,
@@ -32,7 +31,7 @@ from hardware import (
     expect_shift_tab, send_hardware_chord, send_hardware_events, verify_german_altgr, verify_korean_shift_tab,
 )
 from keyboard_setup import enable_german_hardware, enable_korean, gboard_bounds, tap_gboard_label
-from word_edit import check_english_edits, prepare_direct_touch, replace_all_from_toolbar, replace_word
+from word_edit import check_english_edits, choose_candidate, prepare_direct_touch, replace_all_from_toolbar, replace_word
 
 RGBA_8888 = 1
 BYTES_PER_PIXEL = 4
@@ -86,7 +85,7 @@ def english_keyboard():
     for letter in "tomorow":
         key(letter)
     expect_text("des\na\ntomorow", "Gboard typing after reopening reached the X11 editor")
-    choose_tomorrow()
+    choose_candidate("tomorrow")
     # Gboard can defer the space after a candidate until the next letter.
     expect_text(("des\na\ntomorrow", "des\na\ntomorrow "), "Selecting the Gboard candidate corrected the composing word")
     for letter in "works":
