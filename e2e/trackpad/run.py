@@ -200,6 +200,7 @@ def exercise(suite, peer):
             suite.exercise()
             reconnect(suite)
             suite.deferred_presses("mouse")
+            suite.cover_gestures("mouse")
         except (AssertionError, RuntimeError):
             describe_state()
             raise
@@ -209,6 +210,7 @@ def exercise(suite, peer):
             connect(suite.api)
             suite.check("touch mode drag", stroke("touch", "left", suite.density), "drag")
             suite.deferred_presses("touch")
+            suite.cover_gestures("touch")
         except (AssertionError, RuntimeError):
             describe_state()
             raise

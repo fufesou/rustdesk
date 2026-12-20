@@ -208,3 +208,23 @@ class Comparison:
         probe("short classified cancel", [frame("swipe", DOWN), frame("swipe", MOVE, MICRO_MOVE),
                                           frame("swipe", CANCEL, MICRO_MOVE)], "no click")
         probe("classified without pad capability", stroke("unlisted", "up", self.density), "up")
+
+    def cover_gestures(self, mode):
+        if self.pr != "15650":
+            return
+
+        def probe(name, sequence, expected):
+            self.check(f"{mode} mode {name}", sequence, expected, probe=True)
+
+        # No classification or declared pad ID. Only the primary button differs
+        # between the two FINGER inputs. A mouse-tool drag is the control.
+        down, up = frame("finger", DOWN), frame("finger", UP)
+        probe("buttonless tap", [down, up], "click")
+        probe("buttonless hold", [down + ",hold", up], "right click")
+        for direction in DIRECTIONS:
+            probe(f"buttonless {direction}", stroke("finger", direction, self.density), direction)
+        probe("primary hold without pad", [frame("unclassified", DOWN) + ",hold",
+                                           frame("unclassified", UP)], "right click")
+        if mode == "touch":
+            probe("primary drag without pad", stroke("unclassified", "left", self.density), "drag")
+        probe("mouse tool drag", stroke("mouse", "left", self.density), "drag")
