@@ -71,9 +71,13 @@ class Case:
 def first_phase():
     for viewer, host, view, zoom, cursor in product(DPIS, DPIS, VIEWS, (False, True), CURSORS):
         toggle = "on" if zoom else "off"
-        yield Case(f"x11-cold-{viewer}-{host}-{view}-zoom-{toggle}-{cursor}",
-                   f"cold-{viewer}-{host}", controller_dpi=viewer, host_dpi=host,
-                   view=view, zoom=zoom, cursor=cursor)
+        for build in ("pr", "master"):
+            yield Case(f"x11-cold-{viewer}-{host}-{view}-zoom-{toggle}-{cursor}-{build}",
+                       f"cold-{viewer}-{host}", controller=build, host=build,
+                       controller_dpi=viewer, host_dpi=host, view=view, zoom=zoom, cursor=cursor)
+    for build, zoom in product(("pr", "master"), (False, True)):
+        yield Case(f"x11-half-zoom-{int(zoom)}-{build}", "cold-100-100", controller=build, host=build,
+                   view="custom50", zoom=zoom)
     for controller, host in PEERS:
         yield Case(f"x11-compat-{controller}-to-{host}", "compat", controller=controller, host=host)
     for controller, host in (("pr", "1.4.9"), ("1.4.9", "pr")):

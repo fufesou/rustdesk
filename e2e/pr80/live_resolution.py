@@ -1,6 +1,6 @@
 """Change the receiver's RandR output while the same Flutter viewer stays connected."""
 
-from assertions import ADAPTIVE_SIZE, assert_native_shape, await_view_style, click
+from assertions import ADAPTIVE_SIZE, assert_native_shape, await_view_style, capture_pointer, click
 from desktop import Desktop, PORT, run, wait_for
 from fixture import MARKERS
 from matrix import RESOLUTION_STAGES
@@ -22,6 +22,7 @@ def measure(session, window, label, size):
     scene = await_view_style(viewer, window, case.view, source_size=output)
     source = host.source_cursor(case.cursor)
     actual = assert_native_shape(viewer, case, scene, source=source, shape=case.cursor)
+    capture_pointer(viewer, actual, session.evidence / f"{label}-pointer.png")
     events = click(viewer, host, scene, target=MARKERS[1][0])
     scene.save(session.evidence / f"{label}-view.png")
     actual.image.save(session.evidence / f"{label}-cursor.png")

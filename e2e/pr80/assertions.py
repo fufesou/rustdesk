@@ -213,9 +213,19 @@ def click(viewer, host, snapshot, *, target):
                              f"viewport {snapshot.box}, video scale {snapshot.scales}") from error
 
 
+def capture_pointer(viewer, cursor, path):
+    from native_viewer_capture import screenshot
+
+    # Include the actual installed pointer. A plain frame grab omits it.
+    x, y = cursor.pointer
+    origin = (max(0, x - 96), max(0, y - 80))
+    screenshot(viewer.display, path, origin=origin, size=(256, 192), native=True)
+
+
 def check_cursor(viewer, case, window, *, source, shape, evidence):
     snapshot = await_view_style(viewer, window, case.view)
     actual = assert_native_shape(viewer, case, snapshot, source=source, shape=shape)
+    capture_pointer(viewer, actual, evidence / "pointer.png")
     actual.image.save(evidence / f"native-{shape}.png")
     source.image.save(evidence / f"source-{shape}.png")
     snapshot.save(evidence / f"view-{shape}.png")
