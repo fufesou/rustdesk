@@ -1,0 +1,159 @@
+name: Windows 10 native named pipe comparison
+on:
+  push:
+    branches:
+      - test/17500-win10-hosted
+      - test/17500-win10-1909
+      - test/17500-win10-22H2
+  workflow_dispatch:
+    inputs:
+      target:
+        description: Windows 10 requires a dedicated, disposable x64 runner
+        type: choice
+        required: true
+        default: hosted
+        options: [hosted, '1909', '22H2']
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    if: github.event.deleted != true
+    runs-on: windows-2022
+    timeout-minutes: 15
+    outputs:
+      target: ${{ steps.target.outputs.release }}
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          persist-credentials: false
+      - id: target
+        shell: pwsh
+        env:
+          RELEASE: ${{ inputs.target }}
+        run: |
+          $release = $env:RELEASE
+          if ($env:GITHUB_EVENT_NAME -eq 'push') {
+              $release = $env:GITHUB_REF_NAME -replace '^test/17500-win10-', ''
+          }
+          if ($release -cnotin 'hosted', '1909', '22H2') { throw 'Unknown target' }
+          "release=$release" >> $env:GITHUB_OUTPUT
+      - uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9
+        with:
+          toolchain: stable
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          repository: fufesou/mio
+          ref: ec28b6db15852b358bdfd7fd5a6327072fc3173b
+          path: backport
+          persist-credentials: false
+      - name: Build native x64 probes with the static MSVC runtime
+        shell: pwsh
+        env:
+          CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: -C target-feature=+crt-static
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $target = 'x86_64-pc-windows-msvc'
+          $hashes = @{}
+          $mio = git -C backport rev-parse HEAD
+          rustc -vV
+          python prepare.py
+          New-Item -ItemType Directory kit | Out-Null
+          foreach ($version in 'stock', 'backport', 'latest') {
+              $case = "native-$version"
+              $manifest = "$case/Cargo.toml"
+              cargo build --manifest-path $manifest --target $target --target-dir "$case/target"
+              $tree = cargo tree -i mio --manifest-path $manifest --locked --target $target
+              $tree
+              if (!$tree[0].Contains((Resolve-Path "$case/mio").Path)) { throw "Wrong Mio for $case" }
+              $path = "kit/$case.exe"
+              Copy-Item "$case/target/$target/debug/pipe-probe.exe" $path
+              $hash = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash
+              if ($hashes.ContainsValue($hash)) { throw "Duplicate binary for $case" }
+              $hashes[$version] = $hash
+          }
+          Copy-Item -Path Test-Windows10.ps1, WINDOWS-10.md -Destination kit
+          @{ probe=$env:GITHUB_SHA; mio=$mio; sha256=$hashes } |
+              ConvertTo-Json | Set-Content -LiteralPath kit/manifest.json -Encoding ascii
+          Get-Content kit/manifest.json
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: windows-10-native-x64
+          path: kit/
+          if-no-files-found: error
+
+  hosted:
+    needs: package
+    name: Verify downloaded kit on Windows Server 2022
+    runs-on: windows-2022
+    timeout-minutes: 6
+    steps:
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: windows-10-native-x64
+          path: C:\PipeProbe
+      - name: Reject Server as a Windows 10 result
+        shell: powershell
+        working-directory: C:\PipeProbe
+        run: |
+          foreach ($version in '1909','22H2') {
+              try {
+                  .\Test-Windows10.ps1 -Target $version
+                  throw "Accepted Server as $version"
+              } catch {
+                  if ($_.Exception.Message -notlike "Wrong OS for $version.*") { throw }
+                  Write-Host "Confirmed build check for $version"
+              }
+          }
+      - name: Run the packaged probes under two accounts on this hosted VM
+        shell: pwsh
+        working-directory: C:\PipeProbe
+        run: |
+          $random = [Convert]::ToBase64String([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
+          $password = ConvertTo-SecureString ("Qa7!" + $random) -AsPlainText -Force
+          $user = New-LocalUser -Name PipeTrial -Password $password
+          $group = Get-LocalGroup -SID 'S-1-5-32-545'
+          if ($user.SID.Value -notin (Get-LocalGroupMember -Group $group).SID.Value) {
+              Add-LocalGroupMember -Group $group -Member $user
+          }
+          foreach ($role in 'Administrator','Standard') {
+              $log = "$env:RUNNER_TEMP\$role"
+              $params = @{
+                  FilePath = "$env:WINDIR\System32\WindowsPowerShell\v1.0\powershell.exe"
+                  ArgumentList = "-NoProfile -NonInteractive -File .\Test-Windows10.ps1 -Target HostedCheck -ExpectedRole $role"
+                  WorkingDirectory = 'C:\PipeProbe'
+                  WindowStyle = 'Hidden'
+                  RedirectStandardOutput = "$log.out"
+                  RedirectStandardError = "$log.err"
+                  PassThru = $true
+              }
+              if ($role -eq 'Standard') {
+                  $params.Credential = [PSCredential]::new("$env:COMPUTERNAME\PipeTrial", $password)
+              }
+              $process = Start-Process @params
+              if (!$process.WaitForExit(195000)) { $process.Kill($true); throw 'Kit timed out' }
+              $process.WaitForExit()
+              $lines = Get-Content -LiteralPath "$log.out"
+              $lines
+              Get-Content -LiteralPath "$log.err"
+              if ($process.ExitCode -ne 0 -or !($lines -match "^target=HostedCheck .*role=$role ") -or
+                  !($lines -match '^result=')) { throw "Kit validation failed under $role" }
+          }
+
+  win10:
+    needs: [package, hosted]
+    if: needs.package.outputs.target != 'hosted' && github.actor == github.repository_owner
+    name: Native Windows 10 ${{ needs.package.outputs.target }} x64
+    runs-on: [self-hosted, Windows, X64, 'rustdesk-17500-${{ needs.package.outputs.target }}']
+    timeout-minutes: 6
+    steps:
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: windows-10-native-x64
+          path: kit
+      - name: Compare under the runner's current account
+        shell: powershell
+        env:
+          RELEASE: ${{ needs.package.outputs.target }}
+        run: .\kit\Test-Windows10.ps1 -Target $env:RELEASE
