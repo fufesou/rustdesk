@@ -19,6 +19,9 @@ PANEL_SIZE = (256, 144)
 MARKER_IN_PANEL = (168, 56)
 START_SIZE = (520, PANEL_SIZE[1])
 SETTLE_POLLS = 3
+PLAIN_POINT = (520, 190)
+PLAIN_SIZE = (256, 192)
+PLAIN_TIP = (96, 80)
 # At fractional zoom, the arrow's white fill blends with its black outline.
 HALF_COVERAGE = ARROW_FILL[0] // 2
 
@@ -70,6 +73,30 @@ def capture_source(test, host, *, density):
         raise AssertionError(f"Unexpected source cursor at capture time: {actual.evidence()}")
     path = test.evidence / f"{test.case.id}-source.png"
     native_photo(host.display, path, actual, marker_position=MARKER)
+    return actual
+
+
+def plain_arrow(desktop, point, path, *, density=1):
+    desktop.xdo("mousemove", *point)
+
+    def installed():
+        cursor = cursor_image(desktop.display)
+        return cursor if cursor.pointer == point and all(shape_pixels(cursor, SHAPE)) else None
+
+    actual = wait_for("Expected an arrow over plain video", installed)
+    origin = tuple(p - tip * density for p, tip in zip(point, PLAIN_TIP))
+    size = tuple(side * density for side in PLAIN_SIZE)
+    photo = screenshot(desktop.display, path, origin=origin, size=size, native=True)
+    if any(color_bounds(photo, color, FRAME_TOLERANCE) for _, color in MARKERS):
+        raise AssertionError("Video marker inside arrow panel")
+    shown = color_bounds(photo, ARROW_FILL, COLOR_ERROR)
+    if not shown:
+        raise AssertionError("Arrow missing from screen grab")
+    raster, = shape_pixels(actual, SHAPE)
+    for edge, value in enumerate(shown):
+        axis = edge % 2
+        expected = PLAIN_TIP[axis] * density - actual.hotspot[axis] + raster[edge]
+        close(value, expected, PIXEL_ERROR, "Screen and XFixes cursor edges")
     return actual
 
 

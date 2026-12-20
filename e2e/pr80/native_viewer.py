@@ -13,11 +13,11 @@ import sys
 import time
 
 import imageio_ffmpeg
-from PIL import ImageCms, ImageGrab
+from PIL import Image, ImageCms, ImageGrab
 
 from inputs import SOURCES
 from protocol import DUAL_CURSOR_ID, REPLAY_DENSITY, check_click, cursor_data, replay_peer
-from scene import CURSOR_COLORS, HOTSPOTS, MARKERS, PORT, make_cursor, video_markers
+from scene import ARROW, ARROW_FILL, CURSOR_COLORS, HOTSPOTS, MARKERS, PORT, color_bounds, make_cursor, video_markers
 from wire import LOOPBACK, TIMEOUT
 
 
@@ -28,6 +28,8 @@ POLL_SECONDS = 0.2
 VIEW = os.environ["PR80_VIEW"]
 ZOOM = os.environ["PR80_ZOOM"] == "on"
 CUSTOM_PERCENT = 75
+ARROW_ID = 80005
+PLAIN_POINT = (520, 190)
 
 
 def configure():
@@ -101,7 +103,7 @@ class Desktop:
         while time.monotonic() < deadline:
             last = self.command("cursor")
             if (len(last) == 7 and all(abs(a - b) <= tolerance for a, b in zip(last[:4], expected))
-                    and all(abs(a - b) <= COLOR_ERROR for a, b in zip(last[4:], color))):
+                    and (color is None or all(abs(a - b) <= COLOR_ERROR for a, b in zip(last[4:], color)))):
                 return {"size": last[:2], "hotspot": last[2:4], "center_rgb": last[4:]}
             time.sleep(POLL_SECONDS)
         raise AssertionError(f"System cursor {last}, expected {expected}, RGB {color}")
@@ -115,6 +117,25 @@ def capture(desktop, point, name):
         x, y = point
         subprocess.run(["/usr/sbin/screencapture", "-x", "-C", f"-R{x - 96},{y - 80},256,192", path],
                        check=True, timeout=TIMEOUT)
+    return path
+
+
+def capture_arrow(desktop, peer, marker, *, scale, factor):
+    source = make_cursor(ARROW, REPLAY_DENSITY)
+    point = tuple(round(p + (dest - start) * scale)
+                  for p, dest, start in zip(marker, PLAIN_POINT, MARKERS[0][0]))
+    peer.connection().send(cursor_data=cursor_data(ARROW_ID, source, REPLAY_DENSITY))
+    desktop.command("move", *point)
+    tip = tuple(value * factor for value in source.hotspot)
+    actual = desktop.cursor(source.image.width * factor, tip, None)
+    # The arrow center can be transparent. Check the visible fill in the capture instead.
+    path = capture(desktop, point, ARROW)
+    with Image.open(path) as photo:
+        rgb = photo.convert("RGB")
+        if not color_bounds(rgb, ARROW_FILL, COLOR_ERROR) or any(
+                color_bounds(rgb, color, COLOR_ERROR) for _, color in MARKERS):
+            raise AssertionError("Expected the white pointer alone on the video background")
+    return dict(actual, source=source.evidence())
 
 
 def verify(desktop, peer):
@@ -165,7 +186,8 @@ def verify(desktop, peer):
                                         click=lambda: desktop.command("click"), wait_for=wait_for)
         results[name] = observed
         print(name, observed, flush=True)
-    return {"source": SOURCES[version], "video_scale": scale, "view": VIEW, "zoom": ZOOM,
+    arrow = capture_arrow(desktop, peer, points[0], scale=scale, factor=size * factor / REPLAY_DENSITY)
+    return {"source": SOURCES[version], "arrow": arrow, "video_scale": scale, "view": VIEW, "zoom": ZOOM,
             "platform": sys.platform, "dpr": desktop.dpr, "stages": results}
 
 

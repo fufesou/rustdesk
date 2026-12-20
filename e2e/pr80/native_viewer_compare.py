@@ -9,12 +9,14 @@ import time
 import unittest
 
 import fixture
-from assertions import await_view_style, click, connect, resize_default
+from assertions import assert_native_shape, await_view_style, click, connect, resize_default
 from cases import BINARY_PATH, RUNNER_TEMPORARY
 from desktop import BORDER, Desktop, listening, reserve_users, run, wait_for
 from gui_cases import GuiRun, REMOTE_INPUT_QUIET_SECONDS
 from matrix import Case, OVERLAY_TARGETS, OVERLAY_TOLERANCE
-from native_viewer_capture import SHAPE, TARGET, capture_native, capture_overlay, capture_source, save_result
+from native_viewer_capture import (
+    PLAIN_POINT, SHAPE, TARGET, capture_native, capture_overlay, capture_source, plain_arrow, save_result,
+)
 from overlay_scroll import CLIPPED_WIDTH, MIN_SCROLL_MOVEMENT, drag_scrollbar
 from protocol import REPLAY_DENSITY, REPLAY_IDS, cursor_data, observe, replay_peer
 from scene import HOST_SIZE, MARKERS, make_cursor
@@ -100,11 +102,15 @@ def replay_arrow(case, *, density, factor):
         host.start_fixture(SHAPE)
         host.xdo("mousemove", *TARGET)
         source = capture_source(test, host, density=density)
+        original = plain_arrow(host, PLAIN_POINT, EVIDENCE / f"{case.id}-host.png", density=density)
+        if source.image != original.image:
+            raise AssertionError("Host artwork changed before replay")
         window = test.start_viewer(case)
         scene = resize_default(test.viewer, window, case)
         data = cursor_data(REPLAY_IDS["custom32"], source, density)
         peer.connection().send(cursor_data=data)
         sample = capture_native(test, scene, source, factor=factor)
+        plain_arrow(test.viewer, scene.screen_point(PLAIN_POINT), EVIDENCE / f"{case.id}-plain.png")
         buttons = protocol_click(test.viewer, peer, scene)
         save_result(test, dict(sample, wire_density=density, zoom=case.zoom, clicks=buttons))
         return sample["installed"]
@@ -166,17 +172,41 @@ class CursorComparison(unittest.TestCase):
                         self.assertLessEqual(max(start["error"], end["error"]), OVERLAY_TOLERANCE)
                         self.assertAlmostEqual(cursor_dx, video_dx, delta=OVERLAY_TOLERANCE)
 
+    def test_x11_modes(self):
+        for view in ("adaptive", "custom75", "original", "custom50"):
+            for zoom in (False, True):
+                for version in VIEWERS:
+                    label = f"plain-{view}-{'on' if zoom else 'off'}-{version}"
+                    case = Case(label, "cold-arrow", controller=version, host=version,
+                                view=view, zoom=zoom, cursor=SHAPE)
+                    with self.subTest(case=label), session(case) as test:
+                        test.host = test.resources.enter_context(Desktop(test.directory, "host", case.host_dpi))
+                        test.start_host()
+                        source = plain_arrow(test.host, PLAIN_POINT, EVIDENCE / f"{label}-host.png")
+                        self.assertEqual(source.image, make_cursor(SHAPE, BASE_DENSITY).image)
+                        window = test.start_viewer(case)
+                        scene = resize_default(test.viewer, window, case)
+                        installed = assert_native_shape(test.viewer, case, scene, source=source, shape=SHAPE)
+                        point = scene.screen_point(PLAIN_POINT)
+                        sample = plain_arrow(test.viewer, point, EVIDENCE / f"{label}.png")
+                        self.assertEqual(installed.image, sample.image)
+                        buttons = click(test.viewer, test.host, scene, target=MARKERS[1][0])
+                        save_result(test, dict(source=source.evidence(), installed=sample.evidence(),
+                                               zoom=zoom, video_scale=scene.scales, clicks=buttons))
+
     def test_x11_window_scale(self):
         for host in VERSIONS:
             with self.subTest(host=host):
                 case = Case(f"x11-{host}", "x11", controller="fixed", host=host, host_dpi=WINDOW_DPI)
                 with session(case) as test:
                     desktop, source = fixed_artwork_host(test)
+                    plain_arrow(desktop, PLAIN_POINT, EVIDENCE / f"{case.id}-host.png")
                     window = test.start_viewer(case)
                     scene = resize_default(test.viewer, window, case)
                     density = desktop.density if host == "previous" else 0
                     factor = 1 / density if density else 1
                     sample = capture_native(test, scene, source, factor=factor)
+                    plain_arrow(test.viewer, scene.screen_point(PLAIN_POINT), EVIDENCE / f"{case.id}-plain.png")
                     buttons = click(test.viewer, desktop, scene, target=MARKERS[1][0])
                     wire = observe(test.password, source, density)
                     save_result(test, dict(sample, wire_density=wire["outer"]["density"], clicks=buttons))
