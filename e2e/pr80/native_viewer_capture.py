@@ -18,6 +18,8 @@ NATIVE_SIZE = (176, 144)
 OVERLAY_SIZE = (272, 144)
 START_SIZE = (520, 144)
 SETTLE_POLLS = 3
+# At fractional zoom, the arrow's white fill blends with its black outline.
+HALF_COVERAGE = ARROW_FILL[0] // 2
 
 
 def save_result(test, result):
@@ -39,13 +41,13 @@ def screenshot(display, path, *, origin, size, native):
 
 
 def arrow_bounds(photo):
-    return color_bounds(photo, ARROW_FILL, COLOR_ERROR)
+    return color_bounds(photo, ARROW_FILL, HALF_COVERAGE)
 
 
 def native_photo(display, path, cursor, *, size=NATIVE_SIZE):
     origin = tuple(p - side // 2 for p, side in zip(cursor.pointer, size))
     photo = screenshot(display, path, origin=origin, size=size, native=True)
-    shown = arrow_bounds(photo)
+    shown = color_bounds(photo, ARROW_FILL, COLOR_ERROR)
     marker = color_bounds(photo, YELLOW, FRAME_TOLERANCE)
     if not shown or not marker or marker[2] >= shown[0]:
         raise AssertionError("Expected a separate arrow to the right of the square")
