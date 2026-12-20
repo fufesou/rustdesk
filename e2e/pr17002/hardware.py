@@ -31,8 +31,11 @@ def send_hardware_events(transitions):
             commands.append(f"sleep {HARDWARE_KEY_INTERVAL_SECONDS}")
         commands.append(shlex.join(("sendevent", device, EV_KEY, code, value)))
         commands.append(shlex.join(("sendevent", device, *SYN_REPORT)))
+        # Sample on Android just after SYN_REPORT, excluding the ADB round trip.
+        commands.append('read -r uptime rest < /proc/uptime && echo "$uptime"')
     # Release on Android without waiting on X11, so a busy runner cannot hold a key across a repeat.
-    shell(shlex.join(("su", "0", "sh", "-c", " && ".join(commands))))
+    samples = shell(shlex.join(("su", "0", "sh", "-c", " && ".join(commands))))
+    return tuple(map(float, samples.splitlines()))
 
 
 def send_hardware_chord(modifier, keycode):

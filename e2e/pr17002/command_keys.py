@@ -24,6 +24,7 @@ EXTRA_KEYS = {"Menu": 127, "Pause": 119, "Scroll_Lock": 70, "KP_Left": 75, "KP_U
 EVENTS = EVIDENCE / "command-events.jsonl"
 RESULTS = EVIDENCE / "commands.jsonl"
 KEY_SETTLE_SECONDS = 0.5
+MS_PER_SECOND = 1000
 NO_COMPOSITION = [-1, -1]
 WORD = "hello"
 
@@ -42,8 +43,11 @@ def snapshot():
 
 
 def press(code):
-    send_hardware_events(((str(code), KEY_DOWN), (str(code), KEY_UP)))
+    down, up = send_hardware_events(((str(code), KEY_DOWN), (str(code), KEY_UP)))
+    held_ms = round((up - down) * MS_PER_SECOND)
+    print(f"Android key {code} held for {held_ms} ms", flush=True)
     time.sleep(KEY_SETTLE_SECONDS)
+    return held_ms
 
 
 def verify_initial_num_lock():
@@ -69,6 +73,11 @@ def verify_keypad_numbers():
         press(NUM_LOCK)
 
 
+def verify_return(previous, case):
+    key("Return")
+    wait_for(f"{case}: expected a single newline after Return", lambda: BUFFER.read_text() == previous + "\n")
+
+
 def probe(mode, name, code):
     before = snapshot()
     if before["shown"] != (mode != "hidden"):
@@ -80,18 +89,19 @@ def probe(mode, name, code):
         raise AssertionError(f"{name} started with unexpected composition: {before}")
     text = BUFFER.read_text()
     offset = len(read_events())
-    press(code)
+    held_ms = press(code)
     after = snapshot()
-    result = {"mode": mode, "key": name, "before": before, "after": after,
+    result = {"mode": mode, "key": name, "held_ms": held_ms, "before": before, "after": after,
               "text": text, "result": BUFFER.read_text()}
+    if name == "Escape":
+        print(mode, name, before, read_events()[offset:], after, flush=True)
     if mode == "predicting":
         if not after["shown"]:
             open_keyboard_in_editor()
         key("x")
         time.sleep(KEY_SETTLE_SECONDS)
         result["continued"] = BUFFER.read_text()
-        key("Return")
-        time.sleep(KEY_SETTLE_SECONDS)
+        verify_return(result["continued"], name)
     result["events"] = [event for event in read_events()[offset:] if event[0] not in ("x", "Return")]
     with RESULTS.open("a") as output:
         print(json.dumps(result, ensure_ascii=False), file=output)
@@ -111,8 +121,7 @@ def exercise():
         open_keyboard_in_editor()
     verify_keypad_numbers()
     # On master the first word after the digit padding is outside Gboard's composing range.
-    key("Return")
-    wait_for("Gboard Return did not start a line", lambda: BUFFER.read_text().endswith("\n"))
+    verify_return(BUFFER.read_text(), "After keypad input")
     for name, code in COMMANDS.items():
         previous = BUFFER.read_text()
         tap_at_typing_pace(WORD, keyboard_bounds())
