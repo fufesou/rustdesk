@@ -65,6 +65,16 @@ def layout_diagnostics(uid):
     print("GDM layout messages:", {key: matches.count(key) for key in sorted(set(matches))})
 
 
+def system_keyboard():
+    endpoint = "org.freedesktop.locale1"
+    localed = dbus.SystemBus().get_object(endpoint, "/org/freedesktop/locale1", introspect=False)
+    props = localed.GetAll(endpoint, dbus_interface="org.freedesktop.DBus.Properties", timeout=3)
+    layout = str(props["X11Layout"])
+    print("GDM system keyboard: German" if layout == "de" else "GDM system keyboard: other")
+    print("GDM system keyboard fields present:",
+          all(key in props for key in ("X11Model", "X11Layout", "X11Variant", "X11Options")))
+
+
 def main(stage):
     uid = os.geteuid()
     assert pwd.getpwuid(uid).pw_name in ("gdm", "gdm-greeter")
@@ -76,6 +86,7 @@ def main(stage):
         print("Greeter sockets:", sum(sock.is_socket() for sock in Path(f"/run/user/{uid}").glob("wayland-*")))
     if stage == "ready":
         layout_diagnostics(uid)
+        system_keyboard()
     session = dbus.bus.BusConnection(shell[b"DBUS_SESSION_BUS_ADDRESS"].decode())
     print("GNOME Shell on GDM bus:", bool(session.name_has_owner("org.gnome.Shell")))
     sockets = [s for s in Path(f"/run/user/{uid}/at-spi").glob("bus*") if s.is_socket()]

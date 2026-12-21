@@ -22,8 +22,8 @@ jobs:
         release: [noble]
         login: [layout-sensitive, after-logout]
     env:
-      SOURCE: 'c105d905bf58156a5bff33a703a76c885cbd6844'
-      BUILD: '50728964503'
+      SOURCE: '6ed66058dc79fb444a5624079fb7ffd0747de796'
+      BUILD: '50730686227'
       LOGIN: ${{ matrix.login }}
       CYCLES: 5
       RELEASE: ${{ matrix.release }}
