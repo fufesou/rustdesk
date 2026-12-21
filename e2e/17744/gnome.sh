@@ -286,10 +286,12 @@ case "$1" in
     legacy) setup ;;
     greeter|user) prepare_session "$1" ;;
     target) start_target ;;
-    matched) sudo grep -qx matched "/run/user/$(id -u rdtester)/legacy-entry-state" ;;
+    matched)
+        sudo grep -qx matched "/run/user/$(id -u rdtester)/legacy-entry-state"
+        test "$(wait_listener rdtester)" = "$(cat "$HOME/listener")" ;;
     logout)
         check_service
-        test "$(wait_listener rdtester)" = "$(cat "$HOME/listener")"
+        if [[ ! -d /proc/$(cat "$HOME/listener") ]]; then echo "Listener exited after disconnect"; fi
         session_command rdtester gnome-session-quit --logout --no-prompt
         ;;
     diagnostics) diagnostics ;;

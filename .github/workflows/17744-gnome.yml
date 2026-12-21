@@ -26,7 +26,7 @@ jobs:
       BUILD: ${{ matrix.version == 'master' && '50644754883' || '50656328460' }}
       BUILD_REPO: ${{ matrix.version == 'master' && 'rustdesk/rustdesk' || 'fufesou/rustdesk' }}
       LOGIN: hex
-      CYCLES: 10
+      CYCLES: 12
       RELEASE: ${{ matrix.release }}
       PR118_BACKEND: installed-wayland
     steps:
@@ -54,6 +54,12 @@ jobs:
           path: inputs
           sparse-checkout: e2e/pr120
           persist-credentials: false
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          ref: 050eaa057c84756a0737ac446dddc9d8002d35f9
+          path: console
+          sparse-checkout: e2e/pr119
+          persist-credentials: false
       - name: Verify the source and digest of the CI deb
         env:
           GH_TOKEN: ${{ github.token }}
@@ -74,6 +80,7 @@ jobs:
           sudo setfacl -m "u:$(id -u):rw" /dev/kvm
           fixture=guest/e2e/pr118
           cp e2e/17744/gnome.sh "$fixture/guest_desktop.sh"
+          sed -i 's| -display none | -display none -qmp unix:$state/monitor,server=on,wait=off |' "$fixture/boot_guest.sh"
           sed -i "s/^image=noble-/image=$RELEASE-/;s|cloud-images.ubuntu.com/noble/current|cloud-images.ubuntu.com/$RELEASE/current|" "$fixture/boot_guest.sh"
           bash "$fixture/boot_guest.sh" "$RUNNER_TEMP/guest" "$RUNNER_TEMP/host/"*.deb legacy
       - name: Verify repeated Legacy input across GNOME logout
@@ -81,7 +88,7 @@ jobs:
           deps="$RUNNER_TEMP/deps"
           python3 -m pip install --target "$deps" --only-binary=:all: grpcio-tools==1.76.0 imageio-ffmpeg==0.6.0
           PYTHONPATH="$deps" python3 -m grpc_tools.protoc -Ilibs/base/protos "--python_out=$deps" libs/base/protos/message.proto
-          export PYTHONPATH="$deps:$GITHUB_WORKSPACE/controller/e2e/pr116:$GITHUB_WORKSPACE/inputs/e2e/pr120"
+          export PYTHONPATH="$deps:$GITHUB_WORKSPACE/controller/e2e/pr116:$GITHUB_WORKSPACE/inputs/e2e/pr120:$GITHUB_WORKSPACE/console/e2e/pr119"
           python3 -u e2e/17744/gnome.py
       - name: Collect allowlisted session diagnostics
         if: always()
