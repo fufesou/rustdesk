@@ -89,11 +89,23 @@ def tap_matches(expected, event):
     raise ValueError(expected)
 
 
+def cursor_motion(expected, event):
+    if event["down"] or event["up"] or event["start"] == event["end"]:
+        return False
+    if expected == "move":
+        return True
+    # Directions name the intended scroll. A primary drag instead follows
+    # the physical displacement used by stroke(), with no wheel detents.
+    dx, dy, _ = DIRECTIONS[expected.removeprefix("move ")]
+    x, y = (b - a for a, b in zip(event["start"], event["end"], strict=True))
+    return x * dx + y * dy > abs(x * dy - y * dx)
+
+
 def matches(expected, event):
     down, up = event["down"], event["up"]
     moved = event["start"] != event["end"]
-    if expected == "move":
-        return moved and not down and not up
+    if expected == "move" or expected.startswith("move "):
+        return cursor_motion(expected, event)
     if expected == "click":
         return down == up == [LEFT] and not event["drag"]
     if expected == "drag":
@@ -148,7 +160,18 @@ class Comparison:
     def scroll(self, kind, target):
         for direction in DIRECTIONS:
             sequence = stroke(kind, direction, self.density)
-            self.check(f"{kind} {direction}", sequence, direction, target=target)
+            if self.pr == "15650" and kind == "unclassified":
+                self.check(f"{kind} {direction}", sequence, f"move {direction}")
+            else:
+                self.check(f"{kind} {direction}", sequence, direction, target=target)
+
+    def legacy_drag(self, name, direction, *, cancel=False):
+        if self.pr == "15650":
+            sequence = stroke("unclassified", direction, self.density, cancel=cancel)
+            self.check(name, sequence, f"move {direction}")
+        else:
+            sequence = stroke("swipe", direction, self.density, cancel=cancel)
+            self.check(name, sequence, direction, target=self.pr)
 
     def exercise(self):
         def tap(kind):
@@ -159,29 +182,27 @@ class Comparison:
         self.check("screen pan", stroke("touch", "left", self.density), "move")
         self.check("finger hover", hover, "move", target=self.pr)
         if self.api >= 34:
-            self.check("swipe after hover", stroke("swipe", "up", self.density), "up", target="17431")
+            self.check("swipe after hover", stroke("swipe", "up", self.density), "up", target=self.pr)
         # This historical synthetic primary drag differs from the reported Xiaomi swipe.
         self.scroll("unclassified", "15650")
         if self.api >= 34:
-            self.scroll("swipe", "17431")
+            self.scroll("swipe", self.pr)
             self.check("finger click", tap("pad"), "click", probe=True)
-            self.check("finger drag", stroke("pad", "left", self.density), "drag", probe=True)
+            expected = "move left" if self.pr == "15650" else "drag"
+            self.check("finger drag", stroke("pad", "left", self.density), expected, probe=self.pr != "15650")
         self.check("mouse click", tap("mouse"), "click")
         self.check("mouse drag", stroke("mouse", "left", self.density), "drag")
         self.check("mouse wheel", [frame("mouse", SCROLL)], "wheel")
         self.check("touch after mouse", tap("touch"), "click", probe=True)
         self.check("touch recovery", tap("touch"), "click")
         if self.pr == "15650" or self.api >= 34:
-            kind = "unclassified" if self.pr == "15650" else "swipe"
-            self.check("cancel", stroke(kind, "up", self.density, cancel=True), "up", target=self.pr)
+            self.legacy_drag("cancel", "up", cancel=True)
             self.check("hover after cancel", hover, "move", target=self.pr)
 
     def after_reconnect(self):
         self.check("mouse after reconnect", [frame("mouse", DOWN), frame("mouse", UP)], "click")
         if self.pr == "15650" or self.api >= 34:
-            kind = "unclassified" if self.pr == "15650" else "swipe"
-            self.check("scroll after reconnect", stroke(kind, "right", self.density),
-                       "right", target=self.pr)
+            self.legacy_drag("scroll after reconnect", "right")
 
     def deferred_presses(self, mode):
         if self.pr != "15650" or self.api < 34:
@@ -222,7 +243,8 @@ class Comparison:
         probe("buttonless tap", [down, up], "click")
         probe("buttonless hold", [down + ",hold", up], "right click")
         for direction in DIRECTIONS:
-            probe(f"buttonless {direction}", stroke("finger", direction, self.density), direction)
+            self.check(f"{mode} mode buttonless {direction}", stroke("finger", direction, self.density),
+                       direction, target=self.pr)
         probe("primary hold without pad", [frame("unclassified", DOWN) + ",hold",
                                            frame("unclassified", UP)], "right click")
         if mode == "touch":

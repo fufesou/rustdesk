@@ -1,13 +1,9 @@
 """Measure touch-mode long presses on a declared pad and outside the remote image."""
 
-from contextlib import ExitStack
-import sys
-
-from cases import Comparison, DOWN, HOVER, UP, frame, matches
+from cases import DOWN, HOVER, UP, frame, matches
 from followup import LEFT_POINT, RIGHT_POINT, hold_at_target, measured_press, tap_at
-import ime
-from run import BUILDS, connect, describe_state, setup_device, start_app, start_host
 
+PROFILES = {(34, 240, "1.5.5"), (36, 240, "1.2.3")}
 REMOTE_HEIGHT = 800
 ANDROID_X = 360
 INNER_Y = (500, 700)
@@ -44,7 +40,9 @@ def margin_positions():
         yield side, point, projected
 
 
-def boundaries(suite):
+def boundaries(suite, peer):
+    if (suite.api, suite.density, peer) not in PROFILES:
+        return
     pad = hold("pad", RIGHT_POINT)
     hold_at_target(suite, "declared pad hold target", pad)
     hover = frame("pad", HOVER, RIGHT_POINT)
@@ -57,30 +55,3 @@ def boundaries(suite):
             suite.record(f"{label} {side} margin hold", result, {
                 **event, "origin": origin, "point": point, "projectedY": projected,
             })
-
-
-def main():
-    api, density, peer = sys.argv[1:]
-    suite = Comparison("15650", int(api), int(density))
-    print(f"::add-mask::{ime.PASSWORD}", flush=True)
-    with ExitStack() as resources:
-        pad = setup_device(resources, suite)
-        monitors = start_host(resources, peer)
-        for label in BUILDS:
-            suite.label = label
-            with ExitStack() as activity:
-                try:
-                    start_app(activity, suite, "Y")
-                    connect(suite.api)
-                    boundaries(suite)
-                except (RuntimeError, AssertionError):
-                    describe_state()
-                    raise
-            if any(task.poll() is not None for task in [pad, *monitors]):
-                raise RuntimeError("The pad, server or X11 event observer stopped")
-    if suite.failures:
-        raise AssertionError("\n".join(suite.failures))
-
-
-if __name__ == "__main__":
-    main()

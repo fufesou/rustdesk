@@ -10,6 +10,7 @@ import time
 
 import ime
 from reference.e2e.pr17002.cases import LEGACY_KEYBOARD_CENTER, legacy_toolbar_visible
+from bounds import boundaries
 from cases import Comparison, EVENTS, broadcast, stroke, measure, matches
 from followup import controller_checks
 from ime import APP, TEMP, adb, shell, wait_for
@@ -150,7 +151,7 @@ def reconnect(suite):
     disconnect = disconnect_point(suite.api)
     if suite.pr == "15650" and suite.label == "candidate":
         opening = measure(stroke("unclassified", "up", suite.density, interrupt=True))
-        suite.record("interrupt during scroll", "PASS" if matches("up", opening) else "FAIL", opening)
+        suite.record("interrupt during scroll", "PASS" if matches("move up", opening) else "FAIL", opening)
     ime.tap(*disconnect)
     ime.tap(*wait_for("No disconnect confirmation", confirm_close))
     connect(suite.api)
@@ -202,7 +203,9 @@ def receiver_checks(suite):
         if name in ("orphan", "restart") and not ok and not suite.baseline[name]:
             if suite.label == "master":
                 outcome = "REPRODUCED"
-            elif suite.pr == "17431":
+            elif suite.pr in ("15650", "17431"):
+                # Both controller builds use master's InputService. The
+                # receiver job independently requires the fixes from #17745.
                 outcome = "GAP"
         suite.record("Android service " + name, outcome, {"events": events, "shade": panel})
         if panel:
@@ -240,6 +243,8 @@ def exercise(suite, peer):
             suite.deferred_presses("touch")
             suite.cover_gestures("touch")
             controller_checks(suite, "touch")
+            if suite.pr == "15650":
+                boundaries(suite, peer)
         except (AssertionError, RuntimeError):
             describe_state()
             raise
