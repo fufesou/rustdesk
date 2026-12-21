@@ -3,6 +3,7 @@ import os
 from pathlib import Path
 import pwd
 import subprocess
+import sys
 
 import dbus
 
@@ -34,6 +35,45 @@ def inspect(bus, name, properties):
         print("GDM display probe:", name, error.get_dbus_name())
 
 
+def inspect_journal():
+    import json
+    import re
+    from collections import Counter
+
+    signals = re.compile(
+        r"JS ERROR|Error (?:looking up|opening|reading|initializing|registering)|Failed to "
+        r"(?:start|activate|register|connect|stop|post|create|acquire|set|initialize|open|bind)"
+        r"|[Tt]imed out|[Tt]imeout|NoReply|GNOME Shell started|[Ss]tarting GNOME Shell|[Rr]eset by peer|"
+        r"GdmDisplay|[Ss]ession never registered|[Nn]ot responding|[Nn]o reply|"
+        r"TypeError|ReferenceError|[A-Za-z_.]{1,48} is (?:not a function|null|undefined)|"
+        r"org\.(?:gnome|freedesktop)\.[A-Za-z.]+|(?:[A-Za-z0-9_]+/){1,3}[A-Za-z0-9_.-]+\.js:[0-9]+"
+    )
+    uid = str(pwd.getpwnam("gdm").pw_uid)
+    raw = subprocess.check_output(["journalctl", "-b", "--since", "150 seconds ago", "--no-pager",
+                                   "-o", "json", "--output-fields=MESSAGE,_COMM,_UID"])
+    rows = Counter()
+    for line in raw.splitlines():
+        record = json.loads(line)
+        name = record.get("_COMM", "")
+        if name not in ("gnome-shell", "gnome-session-b", "gdm3", "gdm", "dbus-daemon",
+                        "systemd", "gdm-session-wor", "gdm-wayland-ses", "rustdesk", "gsd-power"):
+            continue
+        role = "greeter" if record.get("_UID") == uid else "system" if record.get("_UID") == "0" else "user"
+        message = record.get("MESSAGE", "")
+        if not isinstance(message, str):
+            continue
+        parts = signals.findall(message)
+        if parts and (name == "gnome-shell" or any("." not in part for part in parts)):
+            rows[role, name, " ".join(dict.fromkeys(parts))] += 1
+    for (role, name, tags), count in rows.items():
+        print(f"GDM event: {role} {name} {tags} ({count})")
+
+
+if sys.argv[1:] == ["journal"]:
+    inspect_journal()
+    sys.exit(0)
+
 bus = shell_bus()
+inspect(bus, "org.gnome.SessionManager", ("SessionIsActive",))
 inspect(bus, "org.gnome.Shell", ("OverviewActive",))
 inspect(bus, "org.gnome.Mutter.DisplayConfig", ("PowerSaveMode",))

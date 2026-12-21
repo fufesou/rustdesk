@@ -91,10 +91,15 @@ def diagnose_black_console():
     result = subprocess.run(SSH + ["sudo -u gdm python3 -"], input=probe, timeout=18)
     if result.returncode:
         print("GDM display probe: unavailable, exit", result.returncode)
+    subprocess.run(SSH + ["sudo python3 - journal"], input=probe, check=True, timeout=16)
     with virtual_console(GUEST / "monitor") as stream:
         qmp(stream, "send-key", keys=[{"type": "qcode", "data": "shift"}])
     time.sleep(4)
     print("GDM center after diagnostic local Shift:", local_console())
+    # Stop only in the failed disposable guest, after recording the real failure.
+    subprocess.run(SSH + ["sudo systemctl stop rustdesk"], check=True, timeout=30)
+    time.sleep(8)
+    print("GDM center after stopping RustDesk:", local_console())
 
 
 def check_local_greeter():
@@ -109,46 +114,6 @@ def check_local_greeter():
             diagnose_black_console()
             raise TimeoutError("GDM console stayed black before any input or remote connection")
         time.sleep(2)
-
-
-def inspect_prompt(session, display, stage):
-    """Allowlisted UI labels only, before the disposable password is entered."""
-    labels = ("username", "user name", "password", "sign in", "next", "cancel", "not listed",
-              "rdtester", "rustdesk", "connection", "settings", "welcome", "unlock", "remote")
-
-    start = time.monotonic()
-    waiting = False
-
-    def inspect(message):
-        nonlocal waiting
-        if not message.HasField("video_frame"):
-            return False
-        for frame in message.video_frame.vp8s.frames:
-            if frame.key:
-                pixels = decode_frame(frame.data, display, "scale=1600:1200")
-                remote = center_range(pixels, 1600, 1200)
-                local = local_console()
-                elapsed = round(time.monotonic() - start, 1)
-                print(f"GDM center {stage} at {elapsed}s: remote={remote} console={local}")
-                if remote[1] < BLACK_LIMIT or local[1] < BLACK_LIMIT:
-                    if not waiting:
-                        display_status()
-                        waiting = True
-                    time.sleep(1)
-                    session.send(proto.Message(misc=proto.Misc(refresh_video=True)))
-                    continue
-                if waiting:
-                    print("GDM display became visible without input")
-                image = b"P6\n1600 1200\n255\n" + pixels
-                ocr = subprocess.run(["tesseract", "stdin", "stdout", "--psm", "11"],
-                                     input=image, check=True, capture_output=True, timeout=10)
-                seen = [name for name in labels if name.encode() in ocr.stdout.lower()]
-                print(f"UI labels {stage}: {seen}")
-                return True
-        return False
-
-    session.send(proto.Message(misc=proto.Misc(refresh_video=True)))
-    session.wait_for("visible local and remote GDM prompt", inspect)
 
 
 def check_marker(session, display, changed):
@@ -182,23 +147,6 @@ def local_login(password):
     print("PASS: GDM accepted the local keyboard login")
 
 
-def login(password):
-    with socket.socket() as sock:
-        session, display = connect(sock)
-        time.sleep(4)
-        inspect_prompt(session, display, "before username")
-        type_text(session, "rdtester")
-        session.press_key(proto.Return)
-        time.sleep(3)
-        inspect_prompt(session, display, "after username")
-        type_text(session, password)
-        session.press_key(proto.Return)
-        print("Submitted a disposable account through the native GDM prompt")
-        time.sleep(2)
-    guest("user")
-    print("PASS: GDM accepted the Legacy login and opened GNOME Wayland")
-
-
 def require_entry_state(expected):
     assert expected in ("focused", "matched")
     command = f'sudo grep -qx {expected} "/run/user/$(id -u rdtester)/legacy-entry-state"'
@@ -222,52 +170,61 @@ def local_desktop():
     print("PASS: GNOME Wayland received the exact local text -/yz@")
 
 
-def check_desktop():
+def legacy_desktop(session, display):
+    session.press_key(proto.Escape)
+    time.sleep(1)
+    guest("target")
+    for mask in (MOUSE_MOVE, LEFT_DOWN, LEFT_UP):
+        click = proto.MouseEvent(mask=mask, x=display.x + display.width // 5, y=display.y + 18)
+        session.send(proto.Message(mouse_event=click))
+        time.sleep(0.2)
+    check_marker(session, display, False)
+    print("PASS: focused empty GTK entry on GNOME Wayland")
+    type_text(session, TEXT)
+    time.sleep(0.6)
+
+
+def check_desktop(mode, last):
     with socket.socket() as sock:
         session, display = connect(sock)
-        session.press_key(proto.Escape)
-        time.sleep(1)
-        guest("target")
-        for mask in (MOUSE_MOVE, LEFT_DOWN, LEFT_UP):
-            click = proto.MouseEvent(mask=mask, x=display.x + display.width // 5, y=display.y + 18)
-            session.send(proto.Message(mouse_event=click))
-            time.sleep(0.2)
-        check_marker(session, display, False)
-        print("PASS: focused empty GTK entry on GNOME Wayland")
-        type_text(session, TEXT)
-        time.sleep(0.6)
+        if mode == "view":
+            local_desktop()
+        else:
+            legacy_desktop(session, display)
         check_marker(session, display, True)
         guest("matched")
-        print("PASS: GNOME Wayland received the exact Legacy text -/yz@")
+        print("PASS: remote and guest GTK markers both verified")
+        if mode == "connected" and not last:
+            guest("logout")
+            print("Requested GNOME logout with the RustDesk connection open")
+            guest("greeter")
+            return
         session.disconnect()
+        if mode == "settled" and not last:
+            print("Waiting 12 seconds between disconnect and logout")
+            time.sleep(12)
+        if not last:
+            guest("logout")
+            print("Requested GNOME logout after disconnect")
+            guest("greeter")
 
 
 def main():
-    remote = os.environ["REMOTE"]
-    assert remote in ("local", "desktop", "both")
-    if remote != "local":
-        os.environ["RD_E2E_PASSWORD"] = (GUEST / "share/password").read_text().strip()
-    print(f"GDM scenario: remote {remote}, hex login control")
+    mode = os.environ["REMOTE"]
+    assert mode in ("view", "immediate", "settled", "connected")
+    os.environ["RD_E2E_PASSWORD"] = (GUEST / "share/password").read_text().strip()
+    print(f"GDM scenario: {mode}, QEMU keyboard login, RustDesk desktop")
     password = secrets.token_hex(10)
     subprocess.run(SSH + ["sudo chpasswd"], input=f"rdtester:{password}\n",
                    text=True, check=True, timeout=15)
     cycles = int(os.environ["CYCLES"])
+    guest("greeter")
     for cycle in range(1, cycles + 1):
         print(f"GDM login and desktop check {cycle}/{cycles}")
-        guest("greeter")
         check_local_greeter()
-        if remote == "both":
-            login(password)
-        else:
-            local_login(password)
-        if remote == "local":
-            local_desktop()
-        else:
-            check_desktop()
-        if cycle < cycles:
-            guest("logout")
-            print("Requested GNOME logout from the active user session")
-    print(f"PASS: {cycles} native GDM logins with remote {remote} across logout")
+        local_login(password)
+        check_desktop(mode, cycle == cycles)
+    print(f"PASS: {cycles} native GDM logins with desktop mode {mode}")
 
 
 if __name__ == "__main__":
