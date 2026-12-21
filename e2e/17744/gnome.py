@@ -39,6 +39,29 @@ def type_text(session, text):
         time.sleep(0.14)
 
 
+def inspect_prompt(session, display, stage):
+    """Allowlisted UI labels only, before the disposable password is entered."""
+    labels = ("username", "user name", "password", "sign in", "next", "cancel", "not listed",
+              "rdtester", "rustdesk", "connection", "settings", "welcome", "unlock", "remote")
+
+    def inspect(message):
+        if not message.HasField("video_frame"):
+            return False
+        for frame in message.video_frame.vp8s.frames:
+            if frame.key:
+                pixels = decode_frame(frame.data, display, "scale=1600:1200")
+                image = b"P6\n1600 1200\n255\n" + pixels
+                ocr = subprocess.run(["tesseract", "stdin", "stdout", "--psm", "11"],
+                                     input=image, check=True, capture_output=True, timeout=10)
+                seen = [name for name in labels if name.encode() in ocr.stdout.lower()]
+                print(f"UI labels {stage}: {seen}")
+                return True
+        return False
+
+    session.send(proto.Message(misc=proto.Misc(refresh_video=True)))
+    session.wait_for("GDM video sample", inspect)
+
+
 def check_marker(session, display, changed):
     # The connection manager can cover the center. Require a large area of the GTK window.
     def matches(message):
@@ -63,11 +86,13 @@ def check_marker(session, display, changed):
 def login(password):
     guest("greeter")
     with socket.socket() as sock:
-        session, _ = connect(sock)
-        time.sleep(1)
+        session, display = connect(sock)
+        time.sleep(4)
+        inspect_prompt(session, display, "before username")
         type_text(session, "rdtester")
         session.press_key(proto.Return)
         time.sleep(3)
+        inspect_prompt(session, display, "after username")
         type_text(session, password)
         session.press_key(proto.Return)
         print("Submitted a disposable account through the native GDM prompt")
@@ -98,8 +123,8 @@ def check_desktop():
 
 def main():
     os.environ["RD_E2E_PASSWORD"] = (GUEST / "share/password").read_text().strip()
-    plain = os.environ["SCENARIO"] == "candidate-plain-login"
-    print("GDM scenario: ASCII login control" if plain else "GDM scenario: layout-sensitive login")
+    plain = os.environ["RELEASE"] == "noble"
+    print("GDM scenario: hex login control" if plain else "GDM scenario: layout-sensitive login")
     password = secrets.token_hex(10) + ("" if plain else TEXT)
     subprocess.run(SSH + ["sudo chpasswd"], input=f"rdtester:{password}\n",
                    text=True, check=True, timeout=15)

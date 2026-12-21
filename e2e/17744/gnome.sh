@@ -7,10 +7,12 @@ install_packages() {
 }
 
 configure_gnome() {
-    sudo install -d /etc/dconf/profile /etc/dconf/db/local.d
+    sudo install -d /etc/dconf/profile /etc/dconf/db/local.d /etc/dconf/db/gdm.d
     printf '%s\n' user-db:user system-db:local | sudo tee /etc/dconf/profile/user >/dev/null
-    printf '%s\n' user-db:user system-db:local |
+    printf '%s\n' user-db:user system-db:local system-db:gdm file-db:/usr/share/gdm/greeter-dconf-defaults |
         sudo tee /etc/dconf/profile/gdm >/dev/null
+    printf '%s\n' '[org/gnome/login-screen]' 'disable-user-list=true' |
+        sudo tee /etc/dconf/db/gdm.d/01-legacy-input >/dev/null
     sudo tee /etc/dconf/db/local.d/01-legacy-input >/dev/null <<'EOF'
 [org/gnome/login-screen]
 disable-user-list=true
@@ -146,9 +148,22 @@ check_service() {
 prepare_session() {
     local user
     user=$(wait_session "$1")
-    wait_listener "$user" >/dev/null
-    sleep 5
+    if [[ $user == rdtester ]]; then
+        for attempt in {1..60}; do
+            if session_command "$user" systemctl --user is-active --quiet graphical-session.target; then
+                break
+            fi
+            sleep 1
+        done
+        session_command "$user" systemctl --user is-active graphical-session.target
+    fi
+    local first
+    first=$(wait_listener "$user")
+    sleep 10
     wait_listener "$user" > "$HOME/listener"
+    if [[ $first != "$(cat "$HOME/listener")" ]]; then
+        echo "Listener changed while the session was starting"
+    fi
     check_service
     check_environment "$user"
     echo "PASS: RustDesk listener owned by the active $1"
