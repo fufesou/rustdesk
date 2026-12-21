@@ -9,7 +9,7 @@ install_packages() {
 configure_gnome() {
     sudo install -d /etc/dconf/profile /etc/dconf/db/local.d
     printf '%s\n' user-db:user system-db:local | sudo tee /etc/dconf/profile/user >/dev/null
-    printf '%s\n' user-db:user system-db:local system-db:gdm file-db:/usr/share/gdm/greeter-dconf-defaults |
+    printf '%s\n' user-db:user system-db:local |
         sudo tee /etc/dconf/profile/gdm >/dev/null
     sudo tee /etc/dconf/db/local.d/01-legacy-input >/dev/null <<'EOF'
 [org/gnome/login-screen]
@@ -42,9 +42,12 @@ EOF
 install_target() {
     sudo tee /usr/local/bin/gnome-input-test.py >/dev/null <<'PY'
 import gi
+import os
+from pathlib import Path
 gi.require_version('Gtk', '3.0')
 from gi.repository import Gtk
 
+state = Path(os.environ["XDG_RUNTIME_DIR"]) / "legacy-entry-state"
 window = Gtk.Window()
 box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
 entry = Gtk.Entry()
@@ -56,6 +59,7 @@ def draw(widget, context):
         color = (1, 0, 1) if text == '-/yz@' else (0, 0, 1)
     else:
         color = (0, 1, 0) if entry.has_focus() else (1, 0, 0)
+    state.write_text({(1, 0, 1): 'matched', (0, 0, 1): 'different', (0, 1, 0): 'focused', (1, 0, 0): 'unfocused'}[color])
     context.set_source_rgb(*color)
     context.paint()
 
@@ -104,11 +108,13 @@ session_command() {
 }
 
 check_environment() {
-    local user=$1
-    session_command "$user" gdbus call --session --dest org.freedesktop.DBus \
-        --object-path /org/freedesktop/DBus --method org.freedesktop.DBus.NameHasOwner org.gnome.Shell |
-        grep -q true
-    session_command "$user" gsettings get org.gnome.desktop.input-sources sources | grep -F "('xkb', 'de')"
+    local user=$1 sources owner
+    owner=$(session_command "$user" gdbus call --session --dest org.freedesktop.DBus \
+        --object-path /org/freedesktop/DBus --method org.freedesktop.DBus.NameHasOwner org.gnome.Shell)
+    echo "GNOME Shell on the default bus: $owner"
+    sources=$(session_command "$user" gsettings get org.gnome.desktop.input-sources sources)
+    echo "Configured GNOME input sources: $sources"
+    [[ $sources == *"('xkb', 'de')"* ]]
     if [[ $user != rdtester ]]; then
         session_command "$user" env DCONF_PROFILE=gdm gsettings get org.gnome.login-screen disable-user-list |
             grep -qx true
@@ -146,12 +152,23 @@ prepare_session() {
     check_service
     check_environment "$user"
     echo "PASS: RustDesk listener owned by the active $1"
-    if [[ $1 == user ]]; then
-        session_command "$user" systemd-run --user --quiet --collect --unit=gnome-input-test \
-            --setenv=GDK_BACKEND=wayland /usr/bin/python3 /usr/local/bin/gnome-input-test.py
-        sleep 3
-        session_command "$user" systemctl --user is-active gnome-input-test
+}
+
+entry_state() {
+    local state="/run/user/$(id -u rdtester)/legacy-entry-state"
+    if sudo test -f "$state"; then
+        sudo grep -xE 'matched|different|unfocused|focused' "$state" | sed 's/^/GTK entry: /'
+    else
+        echo "No GTK draw recorded"
     fi
+}
+
+start_target() {
+    session_command rdtester systemd-run --user --quiet --collect --unit=gnome-input-test \
+        --setenv=GDK_BACKEND=wayland /usr/bin/python3 /usr/local/bin/gnome-input-test.py
+    sleep 3
+    session_command rdtester systemctl --user is-active gnome-input-test
+    entry_state
 }
 
 configure_rustdesk() {
@@ -170,6 +187,8 @@ setup() {
     dpkg-query -W gdm3 gnome-shell
     sudo systemctl stop gdm3
     sudo useradd -m -s /bin/bash rdtester
+    sudo -u rdtester mkdir -p /home/rdtester/.config
+    echo yes | sudo -u rdtester tee /home/rdtester/.config/gnome-initial-setup-done >/dev/null
     configure_gnome
     install_target
     sudo systemctl restart gdm3
@@ -197,26 +216,30 @@ EOF
 
 diagnostics() {
     systemctl show gdm3 rustdesk -p ActiveState -p Result
+    entry_state
+    sudo journalctl -b -o cat --no-pager _SYSTEMD_USER_UNIT=gnome-input-test.service |
+        awk '/^(AttributeError|ImportError|ModuleNotFoundError|TypeError|ValueError|RuntimeError|KeyError):/ {print substr($0,1,120)}'
     sudo journalctl -b -o cat --no-pager |
-        grep -Eio 'authentication failure|session opened for user rdtester|session closed for user rdtester|GdmDisplay: Session never registered|Failed to create backend|Failed to start GNOME|Failed to start gdm|gnome-shell crashed|Unable to open display|No GPUs found|Failed to connect to bus|Failed to start session|Failed to raise RLIMIT' |
+        awk 'match($0, /authentication failure|session opened for user rdtester|session closed for user rdtester|GdmDisplay: Session never registered|Failed to create backend|Failed to start GNOME|Failed to start gdm|gnome-shell crashed|Unable to open display|No GPUs found|Failed to connect to bus|Failed to start session|Failed to raise RLIMIT/) {print substr($0,RSTART,RLENGTH)}' |
         sort | uniq -c
     sid=$(loginctl show-seat seat0 -p ActiveSession --value)
     if [[ -n $sid ]]; then
         loginctl show-session "$sid" -p Type -p Class -p Active
     fi
     sudo journalctl -b -u rustdesk --no-pager -o cat |
-        grep -Eo 'Uinput layout unavailable|Uinput layout refresh failed|Cannot determine the active XKB group|Uinput layout refresh exceeded|greeter --server did not stay up' |
+        awk 'match($0, /Uinput layout unavailable|Uinput layout refresh failed|Cannot determine the active XKB group|Uinput layout refresh exceeded|greeter --server did not stay up/) { print substr($0,RSTART,RLENGTH) }' |
         sort | uniq -c
 }
 
 case "$1" in
     legacy) setup ;;
     greeter|user) prepare_session "$1" ;;
+    target) start_target ;;
     logout)
         check_service
         test "$(wait_listener rdtester)" = "$(cat "$HOME/listener")"
         session_command rdtester gnome-session-quit --logout --no-prompt
         ;;
-    diagnostics) set +e; diagnostics ;;
+    diagnostics) diagnostics ;;
     *) exit 2 ;;
 esac

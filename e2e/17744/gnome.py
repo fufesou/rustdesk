@@ -60,6 +60,7 @@ def check_desktop():
         session, display = connect(sock)
         session.press_key(proto.Escape)
         time.sleep(1)
+        guest("target")
         session.expect_marker(display, False)
         print("PASS: focused empty GTK entry on GNOME Wayland")
         type_text(session, TEXT)
