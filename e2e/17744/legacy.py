@@ -75,6 +75,8 @@ def submit(password):
 
 def set_password(suffix):
     password = secrets.token_hex(10) + suffix
+    if os.environ["MODE"] == "mixed":
+        password = "ÄÖÜäöüß-/yz@" + password
     subprocess.run(SSH + ["sudo chpasswd"], input=f"plasma:{password}\n",
                    text=True, check=True, timeout=15)
     return password
@@ -85,7 +87,8 @@ def main():
     guest("greeter")
     guest("fresh")
     switch = os.environ["MODE"] == "after-logout"
-    password = set_password("-/yz@" if switch else NATIVE)
+    suffix = "-/yz@" if switch else NATIVE
+    password = set_password("" if os.environ["MODE"] == "mixed" else suffix)
     for cycle in range(1, CYCLES + 1):
         print(f"SDDM login and logout {cycle}/{CYCLES}")
         submit(password)
