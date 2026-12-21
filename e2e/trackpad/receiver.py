@@ -9,7 +9,13 @@ CONTINUING_STROKES_API = 26
 SETTLE = 0.65
 DOWN, UP, MOVE, CANCEL = "0", "1", "2", "3"
 WITHOUT_START = ("orphan", "extra-end", "extra-update")
+CALIBRATION_POINT = ("330", "560")
 CHECKS = (
+    ("open pan before mouse drag", "interrupt", "open"),
+    ("mouse drag replacing pan", "extra-mouse", "replacement"),
+    ("idle pan interrupt after mouse drag", "extra-start-break", "none"),
+    ("open pan before interrupted mouse drag", "interrupt", "open"),
+    ("interrupt mouse drag replacing pan", "extra-mouse-break", "replacement"),
     ("normal pan", "valid", "pan"),
     ("orphan end", "extra-end", "none"),
     ("open pan", "interrupt", "open"),
@@ -23,11 +29,6 @@ CHECKS = (
     ("pan after interrupt", "valid", "pan"),
     ("normal mouse drag", "extra-mouse", "drag"),
     ("mouse drag across interrupt", "extra-mouse-break", "drag"),
-    ("open pan before mouse drag", "interrupt", "open"),
-    ("mouse drag replacing pan", "extra-mouse", "replacement"),
-    ("idle pan interrupt after mouse drag", "extra-start-break", "none"),
-    ("open pan before interrupted mouse drag", "interrupt", "open"),
-    ("interrupt mouse drag replacing pan", "extra-mouse-break", "replacement"),
 )
 
 
@@ -60,6 +61,18 @@ def restore_focus():
     wait_for("Gesture target did not regain focus", app_focused)
 
 
+def calibrate_target():
+    restore_focus()
+    shell("input", "tap", *CALIBRATION_POINT)
+
+    def received_tap():
+        value = broadcast("receiver-read")
+        return value.startswith("touches-0,") and value.endswith(",1,")
+
+    wait_for("The Android target did not receive the calibration tap", received_tap)
+    print("The foreground target received a local DOWN and UP", flush=True)
+
+
 def expected_events(kind, events, api):
     if kind == "none" or (kind in ("open", "release") and api < CONTINUING_STROKES_API):
         return not events
@@ -83,10 +96,11 @@ def split_receiver_checks(suite, service, shade_open):
     shell("settings", "put", "secure", "accessibility_enabled", "1")
     wait_for("Receiver unavailable", lambda: broadcast("receiver-init") == "listening")
     time.sleep(SETTLE)
+    calibrate_target()
     opened_at = time.monotonic()
     for name, command, kind in CHECKS:
         now = time.monotonic()
-        if command not in WITHOUT_START:
+        if command not in WITHOUT_START and command != "extra-start-break":
             opened_at = now
         events, panel = observed_events(command, shade_open, now - opened_at)
         ok = not panel and expected_events(kind, events, suite.api)
