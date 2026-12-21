@@ -26,6 +26,8 @@ public final class Replay extends Instrumentation {
     private static final int LONG_PRESS_MS = 750, TAP_GAP_MS = 350, DOUBLE_TAP_GAP_MS = 100;
     private static final int X = 330, Y = 560;
     private static final int PAN_START = 4, PAN_UPDATE = 5, PAN_END = 6;
+    private static final int POINTER_MOVE = 0, LEFT_DOWN = 9, LEFT_MOVE = 8, LEFT_UP = 10;
+    private static final int DRAG_DISTANCE = 80;
     private final StringBuffer touches = new StringBuffer();
     private Activity activity;
     private int pad;
@@ -53,8 +55,14 @@ public final class Replay extends Instrumentation {
                 }
             }
         };
-        context.registerReceiver(receiver, new IntentFilter(ACTION), "android.permission.DUMP",
-                new Handler(worker.getLooper()), Context.RECEIVER_EXPORTED);
+        IntentFilter filter = new IntentFilter(ACTION);
+        Handler handler = new Handler(worker.getLooper());
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            context.registerReceiver(receiver, filter, "android.permission.DUMP", handler,
+                    Context.RECEIVER_EXPORTED);
+        } else {
+            context.registerReceiver(receiver, filter, "android.permission.DUMP", handler);
+        }
     }
 
     static int findPad() {
@@ -165,6 +173,10 @@ public final class Replay extends Instrumentation {
         }
         if ("receiver-read".equals(command)) return "touches-" + touches;
         touches.setLength(0);
+        if (command.startsWith("receiver-extra-")) {
+            receiverExtra(service, command);
+            return "sent";
+        }
         if (!command.equals("receiver-orphan")) sendPan(service, PAN_START);
         sendPan(service, PAN_UPDATE);
         if (!command.equals("receiver-interrupt")) sendPan(service, PAN_END);
@@ -178,5 +190,48 @@ public final class Replay extends Instrumentation {
             else service.onTouchInput(mask, X, mask == PAN_START ? Y : Y - distance);
         });
         SystemClock.sleep(FRAME_MS);
+    }
+
+    private void receiverExtra(InputService service, String command) {
+        switch (command) {
+            case "receiver-extra-mouse":
+            case "receiver-extra-mouse-break":
+                mouseDrag(service, command.endsWith("-break"));
+                break;
+            case "receiver-extra-start-break":
+                sendPan(service, PAN_START);
+                onUi(service::onInterrupt);
+                break;
+            case "receiver-extra-live-break":
+                sendPan(service, PAN_START);
+                sendPan(service, PAN_UPDATE);
+                onUi(service::onInterrupt);
+                break;
+            case "receiver-extra-end":
+                sendPan(service, PAN_END);
+                break;
+            case "receiver-extra-update":
+                sendPan(service, PAN_UPDATE);
+                break;
+            case "receiver-extra-empty":
+                sendPan(service, PAN_START);
+                sendPan(service, PAN_END);
+                break;
+            default:
+                throw new IllegalArgumentException("Unknown service check");
+        }
+    }
+
+    private void mouseDrag(InputService service, boolean interrupt) {
+        // Real mouse input is received on a worker while interrupts run on the UI thread.
+        service.onMouseInput(POINTER_MOVE, X, Y);
+        service.onMouseInput(LEFT_DOWN, X, Y);
+        SystemClock.sleep(FRAME_MS);
+        service.onMouseInput(LEFT_MOVE, X + DRAG_DISTANCE, Y);
+        SystemClock.sleep(FRAME_MS);
+        if (interrupt) onUi(service::onInterrupt);
+        service.onMouseInput(LEFT_MOVE, X + DRAG_DISTANCE, Y + DRAG_DISTANCE);
+        SystemClock.sleep(FRAME_MS);
+        service.onMouseInput(LEFT_UP, X + DRAG_DISTANCE, Y + DRAG_DISTANCE);
     }
 }

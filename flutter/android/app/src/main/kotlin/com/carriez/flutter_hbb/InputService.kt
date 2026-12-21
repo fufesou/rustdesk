@@ -96,16 +96,6 @@ class InputService : AccessibilityService() {
     private var touchPath = Path()
     private var stroke: GestureDescription.StrokeDescription? = null
     private var lastTouchGestureStartTime = 0L
-    // [FIX #15630] Whether a touch pan is open: TOUCH_PAN_START seen and its
-    // TOUCH_PAN_END not yet. Guards the update/end branches, which are only
-    // meaningful inside a stroke opened by TOUCH_PAN_START. Without it a pan
-    // event arriving with no open pan lineTo()s an empty touchPath — which
-    // Android treats as starting at (0,0) — and times it against a stale
-    // lastTouchGestureStartTime, dispatching a stray swipe across the screen.
-    // The controller only emits updates after an accepted pan_start, so this
-    // can only be reached by an event outliving the connection that produced
-    // it. Self-healing: a later TOUCH_PAN_START reopens the pan regardless.
-    private var panGestureOpen = false
     private var mouseX = 0
     private var mouseY = 0
     private var timer = Timer()
@@ -286,12 +276,6 @@ class InputService : AccessibilityService() {
     fun onTouchInput(mask: Int, _x: Int, _y: Int) {
         when (mask) {
             TOUCH_PAN_UPDATE -> {
-                // Drop the whole branch, position included: the coordinates are
-                // a delta against a stroke that does not exist (see
-                // panGestureOpen).
-                if (!panGestureOpen) {
-                    return
-                }
                 mouseX -= _x * SCREEN_INFO.scale
                 mouseY -= _y * SCREEN_INFO.scale
                 mouseX = max(0, mouseX);
@@ -299,40 +283,16 @@ class InputService : AccessibilityService() {
                 continueGesture(mouseX, mouseY)
             }
             TOUCH_PAN_START -> {
-                // Dart abandons a pan without pan_end at session teardown. A
-                // later pan_start must release that continuing stroke before it
-                // opens a new one; otherwise the injected touch stays pressed.
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-                    closePanGesture()
-                }
-                panGestureOpen = false
                 mouseX = max(0, _x) * SCREEN_INFO.scale
                 mouseY = max(0, _y) * SCREEN_INFO.scale
                 startGesture(mouseX, mouseY)
-                panGestureOpen = true
             }
             TOUCH_PAN_END -> {
-                // Drop the whole branch, position included: releasing a stroke
-                // that does not exist is a no-op, and applying the payload
-                // position would relocate the pointer for every later
-                // positionless event (see panGestureOpen).
-                if (!panGestureOpen) {
-                    return
-                }
-                panGestureOpen = false
                 endGesture(mouseX, mouseY)
                 mouseX = max(0, _x) * SCREEN_INFO.scale
                 mouseY = max(0, _y) * SCREEN_INFO.scale
             }
             else -> {}
-        }
-    }
-
-    @RequiresApi(Build.VERSION_CODES.N)
-    private fun closePanGesture() {
-        if (panGestureOpen || stroke != null) {
-            endGesture(mouseX, mouseY)
-            panGestureOpen = false
         }
     }
 
@@ -381,10 +341,6 @@ class InputService : AccessibilityService() {
     private fun startGesture(x: Int, y: Int) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             touchPath.reset()
-            // Discard a stale stroke from a previous gesture whose endGesture
-            // (TOUCH_PAN_END) was dropped; doDispatchGesture would otherwise
-            // continueStroke() on it and corrupt the next scroll.
-            stroke = null
         } else {
             touchPath = Path()
         }
@@ -510,8 +466,6 @@ class InputService : AccessibilityService() {
         } else {
         }
 
-        Log.d(logTag, "onKeyEvent $keyEvent textToCommit:$textToCommit")
-
         var ke: KeyEventAndroid? = null
         if (Build.VERSION.SDK_INT < 33 || textToCommit == null) {
             ke = KeyEventConverter.toAndroidKeyEvent(keyEvent)
@@ -547,7 +501,6 @@ class InputService : AccessibilityService() {
             handler.post {
                 ke?.let { event ->
                     val possibleNodes = possibleAccessibiltyNodes()
-                    Log.d(logTag, "possibleNodes:$possibleNodes")
                     for (item in possibleNodes) {
                         val success = trySendKeyEvent(event, item, textToCommit)
                         if (success) {
@@ -655,8 +608,6 @@ class InputService : AccessibilityService() {
 
         val rootInActiveWindow = getRootInActiveWindow()
 
-        Log.d(logTag, "focusInput:$focusInput focusAccessibilityInput:$focusAccessibilityInput rootInActiveWindow:$rootInActiveWindow")
-
         if (focusInput != null) {
             if (focusInput.isFocusable() && focusInput.isEditable()) {
                 insertAccessibilityNode(linkedList, focusInput)
@@ -674,7 +625,6 @@ class InputService : AccessibilityService() {
         }
 
         val childFromFocusInput = findChildNode(focusInput)
-        Log.d(logTag, "childFromFocusInput:$childFromFocusInput")
 
         if (childFromFocusInput != null) {
             insertAccessibilityNode(linkedList, childFromFocusInput)
@@ -684,7 +634,6 @@ class InputService : AccessibilityService() {
         if (childFromFocusAccessibilityInput != null) {
             insertAccessibilityNode(linkedList, childFromFocusAccessibilityInput)
         }
-        Log.d(logTag, "childFromFocusAccessibilityInput:$childFromFocusAccessibilityInput")
 
         if (rootInActiveWindow != null) {
             insertAccessibilityNode(linkedList, rootInActiveWindow)
@@ -724,8 +673,6 @@ class InputService : AccessibilityService() {
         }
 
         var success = false
-
-        Log.d(logTag, "existing text:$text textToCommit:$textToCommit textSelectionStart:$textSelectionStart textSelectionEnd:$textSelectionEnd")
 
         if (textToCommit != null) {
             if ((textSelectionStart == -1) || (textSelectionEnd == -1)) {
@@ -839,9 +786,6 @@ class InputService : AccessibilityService() {
     }
 
     override fun onDestroy() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-            closePanGesture()
-        }
         ctx = null
         // Keep this fallback even though onUnbind usually notifies first.
         notifyInputState()
@@ -849,17 +793,10 @@ class InputService : AccessibilityService() {
     }
 
     override fun onUnbind(intent: Intent?): Boolean {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-            closePanGesture()
-        }
         ctx = null
         notifyInputState()
         return super.onUnbind(intent)
     }
 
-    override fun onInterrupt() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-            closePanGesture()
-        }
-    }
+    override fun onInterrupt() {}
 }
