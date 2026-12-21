@@ -92,7 +92,7 @@ case "${4:-setup}" in
         check_greeter
         after=$(loginctl show-seat seat0 -p ActiveSession --value)
         [[ -n $before && -n $after && $before != "$after" ]]
-        echo "PASS: new greeter after calibration, no local keys in measured logins"
+        echo "PASS: fresh greeter started after RustDesk service startup"
         exit ;;
     desktop) check_plasma; exit ;;
     logout) check_service; logout_plasma; exit ;;
