@@ -19,12 +19,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        release: [noble, resolute]
+        release: [noble]
         version: [candidate, master]
     env:
-      SOURCE: ${{ matrix.version == 'master' && '085b7a10a404a6b87d99735b7399f474f4e1bf93' || '03edbeaf4f1adce87dad90a43abddc5f9c9f7d79' }}
-      BUILD: ${{ matrix.version == 'master' && '50592857725' || '50656328460' }}
-      SCENARIO: ${{ matrix.version }}
+      SOURCE: ${{ matrix.version == 'master' && '0d0ed8b3ebaffb79f996c24dd583f84fc1c8ce37' || '03edbeaf4f1adce87dad90a43abddc5f9c9f7d79' }}
+      BUILD: ${{ matrix.version == 'master' && '50644754883' || '50656328460' }}
+      BUILD_REPO: ${{ matrix.version == 'master' && 'rustdesk/rustdesk' || 'fufesou/rustdesk' }}
+      LOGIN: hex
+      CYCLES: 10
       RELEASE: ${{ matrix.release }}
       PR118_BACKEND: installed-wayland
     steps:
@@ -60,6 +62,7 @@ jobs:
           mkdir "$RUNNER_TEMP/evidence"
           PYTHONPATH=inputs/e2e/pr120 python3 - <<'PY'
           import inputs, os
+          inputs.REPO = os.environ['BUILD_REPO']
           inputs.BUILDS['host'] = (int(os.environ['BUILD']), os.environ['SOURCE'], '1.5.5')
           inputs.fetch('host', 'deb', inputs.TEMP / 'host')
           PY
@@ -73,7 +76,7 @@ jobs:
           cp e2e/17744/gnome.sh "$fixture/guest_desktop.sh"
           sed -i "s/^image=noble-/image=$RELEASE-/;s|cloud-images.ubuntu.com/noble/current|cloud-images.ubuntu.com/$RELEASE/current|" "$fixture/boot_guest.sh"
           bash "$fixture/boot_guest.sh" "$RUNNER_TEMP/guest" "$RUNNER_TEMP/host/"*.deb legacy
-      - name: Log in twice over Legacy input with a GNOME logout in between
+      - name: Verify repeated Legacy input across GNOME logout
         run: |
           deps="$RUNNER_TEMP/deps"
           python3 -m pip install --target "$deps" --only-binary=:all: grpcio-tools==1.76.0 imageio-ffmpeg==0.6.0

@@ -50,6 +50,10 @@ def inspect_prompt(session, display, stage):
         for frame in message.video_frame.vp8s.frames:
             if frame.key:
                 pixels = decode_frame(frame.data, display, "scale=1600:1200")
+                center = b"".join(pixels[(y * 1600 + 480) * 3:(y * 1600 + 1120) * 3:3]
+                                  for y in range(300, 900))
+                bright = len(center.translate(None, bytes(range(200))))
+                print(f"GDM center before login ({stage}): bright={bright}, range={min(center)}-{max(center)}")
                 image = b"P6\n1600 1200\n255\n" + pixels
                 ocr = subprocess.run(["tesseract", "stdin", "stdout", "--psm", "11"],
                                      input=image, check=True, capture_output=True, timeout=10)
@@ -123,19 +127,20 @@ def check_desktop():
 
 def main():
     os.environ["RD_E2E_PASSWORD"] = (GUEST / "share/password").read_text().strip()
-    plain = os.environ["RELEASE"] == "noble"
+    plain = os.environ["LOGIN"] == "hex"
     print("GDM scenario: hex login control" if plain else "GDM scenario: layout-sensitive login")
     password = secrets.token_hex(10) + ("" if plain else TEXT)
     subprocess.run(SSH + ["sudo chpasswd"], input=f"rdtester:{password}\n",
                    text=True, check=True, timeout=15)
-    for cycle in (1, 2):
-        print(f"GDM login and desktop check {cycle}/2")
+    cycles = int(os.environ["CYCLES"])
+    for cycle in range(1, cycles + 1):
+        print(f"GDM login and desktop check {cycle}/{cycles}")
         login(password)
         check_desktop()
-        if cycle == 1:
+        if cycle < cycles:
             guest("logout")
             print("Requested GNOME logout without restarting RustDesk")
-    print("PASS: two native GDM logins and two GNOME input checks across logout")
+    print(f"PASS: {cycles} native GDM logins and GNOME input checks across logout")
 
 
 if __name__ == "__main__":

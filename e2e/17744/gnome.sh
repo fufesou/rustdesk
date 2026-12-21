@@ -244,6 +244,11 @@ EOF
 
 diagnostics() {
     systemctl show gdm3 rustdesk -p ActiveState -p Result
+    sudo journalctl -b -o cat --no-pager _COMM=gdm-session-wor |
+        awk 'match($0, /authentication failure|session opened for user rdtester|session closed for user rdtester|user unknown|conversation failed|unable to open session/) {print "GDM PAM event:", substr($0,RSTART,RLENGTH)}'
+    sudo journalctl -b -o cat --no-pager -u rustdesk |
+        awk 'match($0, /Failed to create uinput|Rejected connection on protected uinput|uinput session changed|Failed to connect to uinput|failed to monitor|Got new connection of uinput ipc/) {print "GDM input service:", substr($0,RSTART,RLENGTH)}' |
+        sort | uniq -c
     if [[ -s "$HOME/listener" ]]; then
         if sudo test -d "/proc/$(cat "$HOME/listener")"; then
             echo "Original listener still running"
