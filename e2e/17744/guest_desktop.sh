@@ -79,7 +79,8 @@ check_greeter() {
     sleep 5
     local pid list state
     pid=$(wait_listener plasmalogin)
-    greeter_session systemctl --user is-active --quiet plasma-login.service
+    greeter_session systemctl --user show plasma-login.service plasma-login-kwin_wayland.service -p Id -p ActiveState -p SubState -p Result
+    greeter_session systemctl --user is-active plasma-login.service
     list=$(greeter_session gdbus call --session --dest org.kde.keyboard --object-path /Layouts --method org.kde.KeyboardLayouts.getLayoutsList)
     echo "Plasma Login KWin layout: $list"
     [[ $list == "([('$layout',"* && $list != *"), ("* ]]
@@ -102,6 +103,8 @@ esac
 cat /etc/fedora-release
 sudo dnf -q -y --setopt=install_weak_deps=False install \
     plasma-login-manager plasma-workspace plasma-desktop plasma-keyboard kwin kf6-kconfig \
+    accountsservice plasma-breeze plasma-integration plasma-workspace-wallpapers kde-settings-plasma \
+    kf6-kirigami kf6-kirigami-addons kf6-qqc2-desktop-style qt6-qt5compat qt6-qtdeclarative \
     mesa-dri-drivers qt6-qttools qt6-qtwayland google-noto-sans-fonts pipewire wireplumber \
     xorg-x11-server-Xwayland xdg-desktop-portal-kde xkeyboard-config xz binutils iproute psmisc \
     libxdo alsa-lib gtk3 libXfixes libXtst libva gstreamer1-plugins-base libayatana-appindicator-gtk3 \

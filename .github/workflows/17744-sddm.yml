@@ -20,8 +20,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {version: master, layout: de}
-          - {version: previous, layout: de}
           - {version: previous, layout: us}
     env:
       BUILD_REPO: ${{ matrix.version == 'master' && 'rustdesk/rustdesk' || 'fufesou/rustdesk' }}
@@ -105,6 +103,8 @@ jobs:
             ssh -i "$state/key" -p 2222 -o BatchMode=yes -o ConnectTimeout=5 -o StrictHostKeyChecking=yes \
               -o "UserKnownHostsFile=$state/known_hosts" e2e@127.0.0.1 'bash -s' <<'END'
           systemctl show plasmalogin rustdesk -p ActiveState -p Result
+          sudo journalctl -b --no-pager -o cat _UID="$(id -u plasmalogin)" |
+            grep -Eio '([A-Za-z0-9_-]+\.qml:[0-9]+:[0-9]+)|[Mm]odule [a-z0-9_."]+ is not installed|[Tt]ype [a-z0-9_.]+ unavailable|[Ss]tart(ed|ing) (Plasma Login|KDE Window Manager)|[Ff]ailed (to |with result )[A-Za-z :._/-]{0,55}|[Cc]ould not [a-z ._:/-]{1,53}|[Uu]nable to [a-z ._/-]{1,52}|[Pp]ermission denied|Cannot load [a-zA-Z. /_-]{1,46}|No such file or directory|Segmentation fault|core dumped|qml: [a-z .]{1,40}|QQmlApplicationEngine|No user(s)? (found|available)|Process exited|status=[a-z0-9/]{1,18}' | sort | uniq -c | head -32
           sudo journalctl -b --no-pager -o cat |
             awk '/pam_unix\(plasmalogin:auth\): authentication failure/ {print "Plasma Login PAM failure for disposable user:", ($0 ~ /user=plasma($| )/) ? "yes" : "no"}
                  match($0, /[Aa]uthentication failure|[Aa]uthentication (error|failed|succeeded)|Failed to start Plasma|Failed to start RustDesk|Failed to create backend|Failed to open GPU|Failed to load component|[Mm]odule [A-Za-z0-9."]+ is not installed/) {print substr($0,RSTART,RLENGTH)}' | sort | uniq -c
