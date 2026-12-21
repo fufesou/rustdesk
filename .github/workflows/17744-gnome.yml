@@ -1,9 +1,10 @@
-name: GDM 46 local console without RustDesk 17744
+name: GDM local console with idle RustDesk service 17744
 on:
   push:
     branches: [e2e/17744-gdm-console]
 
 permissions:
+  actions: read
   contents: read
 
 concurrency:
@@ -19,9 +20,12 @@ jobs:
       fail-fast: false
       matrix:
         release: [noble]
-        replica: [1, 2]
+        version: [candidate, master]
     env:
-      CYCLES: 12
+      SOURCE: ${{ matrix.version == 'master' && '0d0ed8b3ebaffb79f996c24dd583f84fc1c8ce37' || '03edbeaf4f1adce87dad90a43abddc5f9c9f7d79' }}
+      BUILD: ${{ matrix.version == 'master' && '50644754883' || '50656328460' }}
+      BUILD_REPO: ${{ matrix.version == 'master' && 'rustdesk/rustdesk' || 'fufesou/rustdesk' }}
+      CYCLES: 16
       RELEASE: ${{ matrix.release }}
       PR118_BACKEND: installed-wayland
     steps:
@@ -30,6 +34,7 @@ jobs:
           persist-credentials: false
           sparse-checkout: |
             e2e/17744
+            libs/base/protos
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
         with:
           ref: 14585fddda86b350365acd86f3b7c3a710acbe2d
@@ -38,11 +43,29 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
         with:
+          ref: 231be7f451ff923c030137a35c64039bdafbe66b
+          path: inputs
+          sparse-checkout: e2e/pr120
+          persist-credentials: false
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
           ref: 050eaa057c84756a0737ac446dddc9d8002d35f9
           path: console
           sparse-checkout: e2e/pr119
           persist-credentials: false
-      - name: Start GDM on a clean Ubuntu VM without installing RustDesk
+      - name: Verify the source and digest of the CI deb
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          echo "Runner $ImageOS $ImageVersion $RUNNER_ARCH, source $SOURCE, guest $RELEASE"
+          mkdir "$RUNNER_TEMP/evidence"
+          PYTHONPATH=inputs/e2e/pr120 python3 - <<'PY'
+          import inputs, os
+          inputs.REPO = os.environ['BUILD_REPO']
+          inputs.BUILDS['host'] = (int(os.environ['BUILD']), os.environ['SOURCE'], '1.5.5')
+          inputs.fetch('host', 'deb', inputs.TEMP / 'host')
+          PY
+      - name: Install RustDesk in a KVM guest with GDM and GNOME
         run: |
           test -c /dev/kvm
           sudo apt-get update -qq
@@ -51,8 +74,8 @@ jobs:
           fixture=guest/e2e/pr118
           cp e2e/17744/gnome.sh "$fixture/guest_desktop.sh"
           sed -i 's| -display none | -display none -qmp unix:$state/monitor,server=on,wait=off |' "$fixture/boot_guest.sh"
-          sed -i '/^package=/d; /^cp "\$package" /d; /share\/password/d; s/^mode=\$3$/mode=$2/' "$fixture/boot_guest.sh"
-          bash "$fixture/boot_guest.sh" "$RUNNER_TEMP/guest" legacy
+          sed -i "s/^image=noble-/image=$RELEASE-/;s|cloud-images.ubuntu.com/noble/current|cloud-images.ubuntu.com/$RELEASE/current|" "$fixture/boot_guest.sh"
+          bash "$fixture/boot_guest.sh" "$RUNNER_TEMP/guest" "$RUNNER_TEMP/host/"*.deb legacy
       - name: Log in with the emulated physical keyboard and check the local display
         run: |
           export PYTHONPATH="$GITHUB_WORKSPACE/console/e2e/pr119"

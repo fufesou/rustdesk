@@ -1,4 +1,4 @@
-"""Reproduce GDM logout with the QEMU console only. No RustDesk installation."""
+"""Reproduce GDM logout with the QEMU console only. RustDesk service installed without a remote connection."""
 import os
 from pathlib import Path
 import secrets
@@ -62,12 +62,12 @@ def check_prompt():
     deadline = time.monotonic() + 45
     while True:
         local = local_console()
-        print(f"GDM center without RustDesk: console={local}")
+        print(f"GDM center before local input: console={local}")
         if local[1] >= 32:
             return
         if time.monotonic() >= deadline:
             display_status()
-            raise TimeoutError("Local GDM console remained black before input without RustDesk")
+            raise TimeoutError("Local GDM console remained black before input with no remote connection")
         time.sleep(2)
 
 
@@ -86,13 +86,13 @@ def main():
             time.sleep(3)
             type_local(stream, password)
         guest("user")
-        print("PASS: GDM accepted a local login without RustDesk")
+        print("PASS: GDM accepted a local login with no remote connection")
         guest("target")
         time.sleep(6)
         if cycle < cycles:
             guest("logout")
-            print("Requested local GNOME logout without RustDesk")
-    print(f"PASS: {cycles} native GDM logins without RustDesk")
+            print("Requested local GNOME logout with no remote connection")
+    print(f"PASS: {cycles} native GDM logins with no remote connection")
 
 
 if __name__ == "__main__":
