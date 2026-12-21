@@ -11,7 +11,9 @@ import time
 import ime
 from reference.e2e.pr17002.cases import LEGACY_KEYBOARD_CENTER, legacy_toolbar_visible
 from cases import Comparison, EVENTS, broadcast, stroke, measure, matches
+from followup import controller_checks
 from ime import APP, TEMP, adb, shell, wait_for
+from receiver import split_receiver_checks
 
 PAIR = TEMP / "pair"
 DEVICE = "/data/local/tmp/rd-pad"
@@ -21,6 +23,7 @@ READY_SECONDS = 60
 DISPATCH_SECONDS = 0.6
 LEGACY_ANDROID = 29
 LEGACY_ICON_WIDTH = 72
+ANDROID_7_MAX_API = 25
 
 
 def process(resources, command, log, **options):
@@ -58,7 +61,12 @@ def setup_device(resources, suite):
     shell("wm", "density", str(suite.density))
     shell("settings", "put", "secure", "immersive_mode_confirmations", "confirmed")
     shell("input", "keyevent", "KEYCODE_WAKEUP")
-    shell("wm", "dismiss-keyguard")
+    if suite.api <= ANDROID_7_MAX_API:
+        shell("input", "keyevent", "KEYCODE_MENU")
+    else:
+        shell("wm", "dismiss-keyguard")
+    if suite.pr == "17745":
+        return None
     adb("push", str(PAIR / "device"), DEVICE)
     shell("chmod", "755", DEVICE)
     pad = process(resources, ["adb", "shell", "-T", "su", "0", DEVICE], None, stdin=subprocess.PIPE)
@@ -86,6 +94,8 @@ def start_app(resources, suite, mode):
         return broadcast("ready")
 
     capability = wait_for("Activity not ready", ready, READY_SECONDS)
+    if suite.pr == "17745":
+        return
     if capability != "touchpad" and suite.api >= 34:
         raise RuntimeError("InputDevice does not advertise SOURCE_TOUCHPAD")
     print(f"{suite.label} API {suite.api}, device={capability}, touch-mode={mode}", flush=True)
@@ -147,6 +157,18 @@ def reconnect(suite):
     suite.after_reconnect()
 
 
+def reconnect_buttonless(suite):
+    disconnect = disconnect_point(suite.api)
+    if suite.label == "candidate":
+        event = measure(stroke("finger", "up", suite.density, interrupt=True))
+        suite.record("buttonless scroll interrupted", "PASS" if matches("up", event) else "FAIL", event)
+    ime.tap(*disconnect)
+    ime.tap(*wait_for("No disconnect confirmation", confirm_close))
+    connect(suite.api)
+    suite.check("buttonless scroll after reconnect", stroke("finger", "right", suite.density),
+                "right", target=suite.pr)
+
+
 def shade_open():
     window = shell("dumpsys", "window")
     focused = [line for line in window.splitlines() if "mCurrentFocus=" in line]
@@ -193,6 +215,9 @@ def exercise(suite, peer):
     with ExitStack() as resources:
         try:
             start_app(resources, suite, "N")
+            if peer == "receiver":
+                split_receiver_checks(suite, SERVICE, shade_open)
+                return
             if peer == "android":
                 receiver_checks(suite)
                 return
@@ -201,6 +226,9 @@ def exercise(suite, peer):
             reconnect(suite)
             suite.deferred_presses("mouse")
             suite.cover_gestures("mouse")
+            controller_checks(suite, "mouse")
+            if suite.pr == "15650":
+                reconnect_buttonless(suite)
         except (AssertionError, RuntimeError):
             describe_state()
             raise
@@ -211,6 +239,7 @@ def exercise(suite, peer):
             suite.check("touch mode drag", stroke("touch", "left", suite.density), "drag")
             suite.deferred_presses("touch")
             suite.cover_gestures("touch")
+            controller_checks(suite, "touch")
         except (AssertionError, RuntimeError):
             describe_state()
             raise
@@ -219,15 +248,17 @@ def exercise(suite, peer):
 def main():
     api, density, peer = sys.argv[1:]
     pr = os.environ["GITHUB_REF_NAME"].split("/pr")[1].split("-")[0]
+    if peer == "receiver":
+        pr = "17745"
     suite = Comparison(pr, int(api), int(density))
     print(f"::add-mask::{ime.PASSWORD}", flush=True)
     with ExitStack() as resources:
         pad = setup_device(resources, suite)
-        monitors = [] if peer == "android" else start_host(resources, peer)
-        for label in BUILDS:
+        monitors = [] if peer in ("android", "receiver") else start_host(resources, peer)
+        for label in (("master", "receiver") if peer == "receiver" else BUILDS):
             suite.label = label
             exercise(suite, peer)
-            if any(proc.poll() is not None for proc in [pad, *monitors]):
+            if any(proc.poll() is not None for proc in [pad, *monitors] if proc is not None):
                 raise RuntimeError("An input device, server or event observer stopped")
     if suite.failures:
         raise AssertionError("\n".join(suite.failures))
