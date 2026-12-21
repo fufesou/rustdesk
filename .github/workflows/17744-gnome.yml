@@ -21,8 +21,8 @@ jobs:
       matrix:
         version: [previous, candidate]
     env:
-      SOURCE: ${{ matrix.version == 'previous' && '9b36a1b653501c882e333a32d384ada8ea4f7fb6' || '63a7caa78a616d0abe024b725c3fd103928b101c' }}
-      BUILD: ${{ matrix.version == 'previous' && '50734170149' || '50778008395' }}
+      SOURCE: ${{ matrix.version == 'previous' && '9b36a1b653501c882e333a32d384ada8ea4f7fb6' || '1d34cd112df087c5992507822c7985b53c8d1ff6' }}
+      BUILD: ${{ matrix.version == 'previous' && '50734170149' || '50780614684' }}
       LOGIN: hex
       CYCLES: 1
       RELEASE: noble
