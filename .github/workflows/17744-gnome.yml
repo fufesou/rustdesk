@@ -24,8 +24,8 @@ jobs:
           - {release: noble, login: hex, cycles: 5}
           - {release: resolute, login: layout-sensitive, cycles: 3}
     env:
-      SOURCE: '8a997a67fbb064f8e3357c0c1549d9639735be5c'
-      BUILD: '50762604189'
+      SOURCE: '5f615fb9cbce4c416426fb6af84ac758f0307a00'
+      BUILD: '50769947435'
       LOGIN: ${{ matrix.login }}
       CYCLES: ${{ matrix.cycles }}
       RELEASE: ${{ matrix.release }}
