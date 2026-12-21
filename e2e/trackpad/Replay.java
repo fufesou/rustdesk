@@ -23,6 +23,7 @@ public final class Replay extends Instrumentation {
     private static final String PAD = "RustDesk test touchpad";
     private static final int NO_DEVICE = -1;
     private static final int FRAME_MS = 48;
+    private static final int IMMEDIATE_MS = 0;
     private static final int LONG_PRESS_MS = 750, TAP_GAP_MS = 350, DOUBLE_TAP_GAP_MS = 100;
     private static final int X = 330, Y = 560;
     private static final int PAN_START = 4, PAN_UPDATE = 5, PAN_END = 6;
@@ -93,6 +94,7 @@ public final class Replay extends Instrumentation {
     private int delayAfter(String[] parts) {
         if (parts.length == 5) return FRAME_MS;
         switch (parts[5]) {
+            case "immediate": return IMMEDIATE_MS;
             case "hold": return LONG_PRESS_MS;
             case "gap": return TAP_GAP_MS;
             case "double": return DOUBLE_TAP_GAP_MS;
