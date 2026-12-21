@@ -109,7 +109,7 @@ jobs:
     env:
       CASE: ${{ matrix.case }}
       HOST_VERSION: '1.5.5'
-      RESULTS: ${{ runner.temp }}/results.txt
+      RESULTS: ${{ github.workspace }}/results.txt
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
         with:
@@ -184,7 +184,6 @@ jobs:
           python3 -u - <<'PY'
           from desktop import ROOT, TRACE, host
           import os, subprocess, time
-          from pathlib import Path
           env = dict(os.environ, TRACE_DIR=str(TRACE))
           command = ['flutter', '--no-version-check', 'test', '--no-pub', '-r', 'expanded', 'test/wheel_test.dart']
           with host(), (ROOT / 'controller.log').open('wb') as log:
