@@ -18,6 +18,8 @@ SSH = [
     "-o", f"UserKnownHostsFile={GUEST / 'known_hosts'}", "e2e@127.0.0.1",
 ]
 TEXT = "-/yz@"
+BLACK_LIMIT = 32
+GREETER_TIMEOUT = 75
 
 
 def guest(phase):
@@ -73,6 +75,20 @@ def display_status():
     subprocess.run(SSH + [command], check=True, timeout=10)
 
 
+def check_local_greeter():
+    start = time.monotonic()
+    while True:
+        local = local_console()
+        elapsed = round(time.monotonic() - start, 1)
+        print(f"GDM center before connection at {elapsed}s: console={local}")
+        if local[1] >= BLACK_LIMIT:
+            return
+        if elapsed >= GREETER_TIMEOUT:
+            display_status()
+            raise TimeoutError("GDM console stayed black before a RustDesk connection")
+        time.sleep(2)
+
+
 def inspect_prompt(session, display, stage):
     """Allowlisted UI labels only, before the disposable password is entered."""
     labels = ("username", "user name", "password", "sign in", "next", "cancel", "not listed",
@@ -92,7 +108,7 @@ def inspect_prompt(session, display, stage):
                 local = local_console()
                 elapsed = round(time.monotonic() - start, 1)
                 print(f"GDM center {stage} at {elapsed}s: remote={remote} console={local}")
-                if remote[1] < 32 or local[1] < 32:
+                if remote[1] < BLACK_LIMIT or local[1] < BLACK_LIMIT:
                     if not waiting:
                         display_status()
                         waiting = True
@@ -136,6 +152,7 @@ def check_marker(session, display, changed):
 
 def login(password):
     guest("greeter")
+    check_local_greeter()
     with socket.socket() as sock:
         session, display = connect(sock)
         time.sleep(4)

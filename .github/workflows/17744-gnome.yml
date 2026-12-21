@@ -19,14 +19,15 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        release: [noble]
-        version: [candidate, master]
+        include:
+          - {release: noble, login: layout-sensitive, cycles: 5}
+          - {release: noble, login: hex, cycles: 5}
+          - {release: resolute, login: layout-sensitive, cycles: 3}
     env:
-      SOURCE: ${{ matrix.version == 'master' && '0d0ed8b3ebaffb79f996c24dd583f84fc1c8ce37' || '03edbeaf4f1adce87dad90a43abddc5f9c9f7d79' }}
-      BUILD: ${{ matrix.version == 'master' && '50644754883' || '50656328460' }}
-      BUILD_REPO: ${{ matrix.version == 'master' && 'rustdesk/rustdesk' || 'fufesou/rustdesk' }}
-      LOGIN: hex
-      CYCLES: 12
+      SOURCE: '9b36a1b653501c882e333a32d384ada8ea4f7fb6'
+      BUILD: '50734170149'
+      LOGIN: ${{ matrix.login }}
+      CYCLES: ${{ matrix.cycles }}
       RELEASE: ${{ matrix.release }}
       PR118_BACKEND: installed-wayland
     steps:
@@ -68,7 +69,6 @@ jobs:
           mkdir "$RUNNER_TEMP/evidence"
           PYTHONPATH=inputs/e2e/pr120 python3 - <<'PY'
           import inputs, os
-          inputs.REPO = os.environ['BUILD_REPO']
           inputs.BUILDS['host'] = (int(os.environ['BUILD']), os.environ['SOURCE'], '1.5.5')
           inputs.fetch('host', 'deb', inputs.TEMP / 'host')
           PY
