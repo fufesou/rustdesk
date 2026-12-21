@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
 set -euo pipefail
-share=/mnt/pr118
 
 install_packages() {
     sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq "$@" >"$HOME/packages.log"
@@ -124,27 +123,6 @@ check_environment() {
     echo "PASS: GNOME Shell on Wayland with German input ($user)"
 }
 
-wait_listener() {
-    local pid
-    for attempt in {1..75}; do
-        pid=$(sudo ss -Hlpt '( sport = :21118 )' | sed -nE 's/.*"rustdesk",pid=([0-9]+).*/\1/p' | head -n1)
-        if [[ -n $pid && $(ps -o uid= -p "$pid" | xargs) == "$(id -u "$1")" ]]; then
-            echo "$pid"
-            return
-        fi
-        sleep 1
-    done
-    echo "Missing RustDesk listener for $1" >&2
-    return 1
-}
-
-check_service() {
-    local current
-    current=$(systemctl show rustdesk -p InvocationID --value)
-    [[ -n $current && $current == "$(cat "$HOME/service-invocation")" ]]
-    echo "PASS: RustDesk service invocation unchanged"
-}
-
 prepare_session() {
     local user
     user=$(wait_session "$1")
@@ -165,17 +143,8 @@ prepare_session() {
             echo "PASS: Xwayland active alongside the native Wayland desktop"
         fi
     fi
-    local first
-    first=$(wait_listener "$user")
     sleep 10
-    wait_listener "$user" > "$HOME/listener"
-    if pgrep -u "$user" -x Xwayland >/dev/null; then echo "Xwayland present before connection"; fi
-    if [[ $first != "$(cat "$HOME/listener")" ]]; then
-        echo "Listener changed while the session was starting"
-    fi
-    check_service
     check_environment "$user"
-    echo "PASS: RustDesk listener owned by the active $1"
 }
 
 entry_state() {
@@ -193,14 +162,6 @@ start_target() {
     sleep 3
     session_command rdtester systemctl --user is-active gnome-input-test
     entry_state
-}
-
-configure_rustdesk() {
-    local account=$1 home
-    home=$(getent passwd "$account" | cut -d: -f6)
-    [[ -n $home && $home != / && $home != /nonexistent ]]
-    sudo install -d -m 700 -o "$account" "$home/.config/rustdesk"
-    sudo install -m 600 -o "$account" RustDesk*.toml "$home/.config/rustdesk/"
 }
 
 setup() {
@@ -222,43 +183,17 @@ setup() {
     sudo systemctl restart gdm3
     greeter=$(wait_session greeter)
     echo "PASS: initial GDM Wayland session ($greeter)"
-    sudo modprobe uinput
-    umask 077
-    printf "password = '%s'\n" "$(cat "$share/password")" > RustDesk.toml
-    cat > RustDesk2.toml <<'EOF'
-[options]
-direct-server = 'Y'
-custom-rendezvous-server = '127.0.0.1'
-enable-lan-discovery = 'N'
-approve-mode = 'password'
-verification-method = 'use-permanent-password'
-allow-drm-capture = 'Y'
-EOF
-    configure_rustdesk root
-    configure_rustdesk "$greeter"
-    configure_rustdesk rdtester
-    install_packages "$share/rustdesk.deb"
-    sudo systemctl restart rustdesk
-    systemctl show rustdesk -p InvocationID --value > "$HOME/service-invocation"
+    if command -v rustdesk || pgrep -x rustdesk; then
+        echo "Unexpected RustDesk installation" >&2
+        exit 1
+    fi
+    echo "PASS: clean VM with no RustDesk binary or process"
 }
 
 diagnostics() {
-    systemctl show gdm3 rustdesk -p ActiveState -p Result
+    systemctl show gdm3 -p ActiveState -p Result
     sudo journalctl -b -o cat --no-pager _COMM=gdm-session-wor |
         awk 'match($0, /authentication failure|session opened for user rdtester|session closed for user rdtester|user unknown|conversation failed|unable to open session/) {print "GDM PAM event:", substr($0,RSTART,RLENGTH)}'
-    sudo journalctl -b -o cat --no-pager -u rustdesk |
-        awk 'match($0, /Failed to create uinput|Rejected connection on protected uinput|uinput session changed|Failed to connect to uinput|failed to monitor|Got new connection of uinput ipc/) {print "GDM input service:", substr($0,RSTART,RLENGTH)}' |
-        sort | uniq -c
-    if [[ -s "$HOME/listener" ]]; then
-        if sudo test -d "/proc/$(cat "$HOME/listener")"; then
-            echo "Original listener still running"
-        else
-            echo "Original listener exited"
-        fi
-    fi
-    entry_state
-    sudo journalctl -b -o cat --no-pager _SYSTEMD_USER_UNIT=gnome-input-test.service |
-        awk '/^(AttributeError|ImportError|ModuleNotFoundError|TypeError|ValueError|RuntimeError|KeyError):/ {print substr($0,1,120)}'
     sudo journalctl -b -o cat --no-pager |
         awk 'match($0, /authentication failure|session opened for user rdtester|session closed for user rdtester|GdmDisplay: Session never registered|Failed to create backend|Failed to start GNOME|Failed to start gdm|gnome-shell crashed|Unable to open display|No GPUs found|Failed to connect to bus|Failed to start session|Failed to raise RLIMIT/) {print substr($0,RSTART,RLENGTH)}' |
         sort | uniq -c
@@ -266,32 +201,16 @@ diagnostics() {
     if [[ -n $sid ]]; then
         loginctl show-session "$sid" -p Type -p Class -p Active
     fi
-    sudo journalctl -b -u rustdesk --no-pager -o cat |
-        awk 'match($0, /Uinput layout unavailable|Uinput layout refresh failed|Cannot determine the active XKB group|Uinput layout refresh exceeded|greeter --server did not stay up/) { print substr($0,RSTART,RLENGTH) }' |
+    sudo journalctl -b -o cat --no-pager _COMM=gnome-shell |
+        awk 'match($0, /[Tt]imed out|[Nn]o reply|NoReply|JS ERROR|Failed to create backend|Failed to activate service|GNOME Shell started|[Ff]ailed to register|Failed to connect to bus/) {print "GDM shell:", substr($0,RSTART,RLENGTH)}' |
         sort | uniq -c
-    for account in gdm gdm-greeter rdtester; do
-        if getent passwd "$account" >/dev/null; then
-            home=$(getent passwd "$account" | cut -d: -f6)
-            if sudo test -d "$home/.local/share/logs/RustDesk"; then
-                echo "Layout diagnostics for $account"
-                sudo find "$home/.local/share/logs/RustDesk" -type f -name '*.log' \
-                    -exec awk 'match($0, /Uinput layout unavailable|Uinput layout refresh failed|Cannot determine the active XKB group|Uinput layout refresh exceeded|using legacy character mapping|Cannot connect to Xwayland|environment variable not found|Connection closed: (connection manager error|connection manager window closed|Reset by the peer|Peer close|End|Timeout)|start --server with user|[Ff]ailed to initialize|[Pp]anic|[Ff]ailed to connect to [a-zA-Z]+)/) {print substr($0,RSTART,RLENGTH)}' {} + |
-                    sort | uniq -c
-            fi
-        fi
-    done
 }
 
 case "$1" in
     legacy) setup ;;
     greeter|user) prepare_session "$1" ;;
     target) start_target ;;
-    matched)
-        sudo grep -qx matched "/run/user/$(id -u rdtester)/legacy-entry-state"
-        test "$(wait_listener rdtester)" = "$(cat "$HOME/listener")" ;;
     logout)
-        check_service
-        if [[ ! -d /proc/$(cat "$HOME/listener") ]]; then echo "Listener exited after disconnect"; fi
         session_command rdtester gnome-session-quit --logout --no-prompt
         ;;
     diagnostics) diagnostics ;;
