@@ -144,6 +144,11 @@ if [[ ${4:-} == check-listener ]]; then
         echo "The greeter listener changed during input" >&2
         exit 1
     fi
+    for var in WAYLAND_DISPLAY WAYLAND_SOCKET DISPLAY XAUTHORITY DBUS_SESSION_BUS_ADDRESS RUSTDESK_DRM_CAPTURE; do
+        if sudo grep -zq "^$var=." "/proc/$current/environ"; then echo "SDDM environment: $var present"; else echo "SDDM environment: $var absent"; fi
+    done
+    sudo journalctl -b --since "-10 seconds" -o cat --no-pager |
+        awk 'match($0, /Public field (mismatch|match) [0-9]+ (case|other|complete|ascii|late)/) {print substr($0,RSTART,RLENGTH)}'
     check_service
     echo "PASS: SDDM listener stayed active throughout the input test"
     exit 0
@@ -236,8 +241,11 @@ Rectangle {
         id: field
         onTextChanged: {
             const expected = parent.sample.slice(0, text.length);
-            if (text !== expected)
-                console.log("Public field mismatch", text.length, text.toLowerCase() === expected.toLowerCase() ? "case" : "other");
+            if (text !== expected) {
+                const reason = text.toLowerCase() === expected.toLowerCase() ? "case" :
+                    "-/yz@".indexOf(text) === 0 ? "ascii" : parent.sample.indexOf(text) > 0 ? "late" : "other";
+                console.log("Public field mismatch", text.length, reason);
+            }
             else if (text === parent.sample)
                 console.log("Public field match", text.length, "complete");
         }

@@ -83,7 +83,7 @@ jobs:
           state="$RUNNER_TEMP/guest"
           cycles=1
           if [[ $LAYOUT == de-logout || $LAYOUT == de-direct ]]; then
-            cycles=3
+            cycles=5
           fi
           for ((cycle=1; cycle<=cycles; cycle++)); do
             if ((cycles > 1)); then
@@ -117,7 +117,7 @@ jobs:
             fi
           done
           sudo journalctl -b --no-pager -o cat | grep -Eio 'Failed to (start|create|load|open|read) [a-zA-Z0-9 .-]{1,65}|No screens found|[A-Za-z0-9_]+\.qml:[0-9]+:[0-9]+: [a-zA-Z0-9 ."]+|Display server started|Greeter session started' | sort -u | tail -25
-          sudo journalctl -b --no-pager -o cat | grep -Eo 'Public field (mismatch|short|match) [0-9]+ (case|other|complete)' | sort | uniq -c | head -24
-          sudo grep -rhEo 'Uinput layout unavailable|Uinput layout refresh failed \(previous mapping retained: (true|false)\)|Cannot determine the active XKB group|Uinput layout-aware keyboard input failed|Uinput layout refresh exceeded|greeter --server did not stay up' /var/lib/sddm/.local/share/logs /root/.local/share/logs | sort | uniq -c
+          sudo journalctl -b --no-pager -o cat | grep -Eo 'Public field (mismatch|short|match) [0-9]+ (case|other|complete|ascii|late)' | sort | uniq -c | head -24
+          sudo grep -rhEo 'Failed to create clipboard|Failed to set clipboard|Failed to get clipboard|Failed to open clipboard|Could not find wayland compositor|Uinput layout unavailable|Uinput layout refresh failed \(previous mapping retained: (true|false)\)|Cannot determine the active XKB group|Uinput layout-aware keyboard input failed|Uinput layout refresh exceeded|greeter --server did not stay up' /var/lib/sddm/.local/share/logs /root/.local/share/logs | sort | uniq -c
           END
           fi
