@@ -1866,9 +1866,9 @@ fn need_to_uppercase(en: &mut Enigo) -> bool {
 
 #[cfg(target_os = "linux")]
 fn input_legacy_text_char(en: &mut Enigo, c: char) {
-    // GDM cannot paste without a clipboard display. Emit one complete keystroke on press.
+    // Greeters without a clipboard display need a complete keystroke on press.
     #[cfg(feature = "drm")]
-    if super::uinput::gdm_maps_character(c) {
+    if super::uinput::greeter_maps_character(c) {
         en.key_click(Key::Layout(c));
         return;
     }
