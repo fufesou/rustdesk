@@ -17,15 +17,37 @@ defaults:
     shell: bash
 
 jobs:
-  verify:
+  compare:
     if: github.repository == 'fufesou/rustdesk'
     runs-on: ubuntu-24.04
-    timeout-minutes: 12
+    name: Android API 31 to official ${{ matrix.version }}
+    timeout-minutes: 32
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - version: '1.2.3'
+            cpu: aarch64
+            sha: 3c95170ba70883ab7fda14f165729de4b11557983a657009e2ea99363248d381
+          - version: '1.3.7'
+            cpu: x86_64
+            sha: f6a12aa110a6e5425fed1ff366ed9bec2776646eac562fb9f81f539bee17edb4
+          - version: '1.3.8'
+            cpu: x86_64
+            sha: b41fd4cffb482afca07a48bd04a4d7fa80fc3067da49a34f534f742b7897c47a
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
         with:
           persist-credentials: false
-          sparse-checkout: e2e/android-peer
+          sparse-checkout: |
+            e2e/android-peer
+            e2e/trackpad
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          ref: b45cc38b2be82767262ad5f2ce0deb6c17227270
+          path: reference
+          persist-credentials: false
+          sparse-checkout: e2e/pr17002
       - name: Compile the independent foreground touch target
         run: |
           set -euo pipefail
@@ -52,16 +74,49 @@ jobs:
             -keyalg RSA -keysize 2048 -validity 2 -dname 'CN=Temporary test'
           "$build/apksigner" sign --ks runner.p12 --ks-pass env:SIGN_PASS --out target.apk aligned.apk
           "$build/apksigner" verify target.apk
-      - name: Record release hashes and verify the APK signing certificates
+      - name: Pin the official peer and verified controller pair
         env:
           GH_TOKEN: ${{ github.token }}
+          PEER: ${{ matrix.version }}
+          CPU: ${{ matrix.cpu }}
+          SHA: ${{ matrix.sha }}
         run: |
+          mkdir -p "$RUNNER_TEMP/evidence"
           cd "$RUNNER_TEMP"
-          for pair in 1.2.3-aarch64 1.3.7-x86_64 1.3.8-x86_64; do
-            apk="rustdesk-$pair-signed.apk"
-            gh release download "${pair%-*}" -R rustdesk/rustdesk -p "$apk"
-            "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$apk" \
-              | grep -F 'certificate SHA-256 digest:' | tee -a releases.txt
-            sha256sum "$apk" | tee -a releases.txt
-          done
-          cat releases.txt >> "$GITHUB_STEP_SUMMARY"
+          apk="rustdesk-$PEER-$CPU-signed.apk"
+          gh release download "$PEER" -R rustdesk/rustdesk -p "$apk" -O receiver.apk
+          echo "$SHA  receiver.apk" | sha256sum -c -
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify receiver.apk
+          run=50808823464
+          gh run download "$run" -R "$GITHUB_REPOSITORY" -n trackpad-pair -D pair
+          (cd pair && sha256sum -c SHA256SUMS)
+          grep -Fx 'master=51e32937abebe71d2c797188e14c411c8791a03b' pair/source.txt
+          grep -Fx 'pr=83a604b650916c7b0a3605b042d024dd5a6273c3' pair/source.txt
+          grep -Fx 'build=8e69291f31d207ef78f9b251d4faa7eee4bf5839' pair/source.txt
+          cp pair/SHA256SUMS pair/source.txt evidence/
+          printf '%s  %s\n' "$SHA" "$apk" >> evidence/SHA256SUMS
+          printf 'Job %s on %s %s\n' "$GITHUB_SHA" "$ImageOS" "$ImageVersion" >> evidence/source.txt
+          echo 'Two disposable Android 12 emulators are connected through ADB loopback forwarding. The script enables input in the receiver and accepts the Android screen-sharing prompt. The receiver app is the signed release. TouchTarget observes click, long press and system Back.' >> "$GITHUB_STEP_SUMMARY"
+          cat evidence/source.txt >> "$GITHUB_STEP_SUMMARY"
+      - name: Enable KVM on this hosted runner
+        run: |
+          sudo chmod a+rw /dev/kvm
+          [[ -c /dev/kvm && -r /dev/kvm && -w /dev/kvm ]]
+      - uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
+        with:
+          api-level: 31
+          target: google_apis
+          arch: x86_64
+          profile: pixel_4
+          ram-size: 2304M
+          disk-size: 4096M
+          emulator-options: -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -camera-back none -cores 2
+          script: ANDROID_SERIAL=emulator-5554 RECEIVER_SERIAL=emulator-5556 PYTHONPATH="$PWD:$PWD/e2e/trackpad:$PWD/reference/e2e/pr17002" XDG_CONFIG_HOME="$RUNNER_TEMP/config" /usr/bin/python3 -u e2e/android-peer/compare_peers.py ${{ matrix.version }}
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always()
+        with:
+          name: android-to-${{ matrix.version }}
+          path: ${{ runner.temp }}/evidence
+          if-no-files-found: error
+          retention-days: 7
+          overwrite: true
