@@ -1143,7 +1143,7 @@ impl Connection<'_> {
                                 }
                             }
                             Err(err) =>  {
-                                conn.on_close(&err.to_string(), false).await;
+                                conn.on_close(&err.to_string(), true).await;
                                 break;
                             }
                         }
@@ -1166,7 +1166,7 @@ impl Connection<'_> {
                         }
                     }
                     if let Err(err) = conn.stream.send(&value as &Message).await {
-                        conn.on_close(&err.to_string(), false).await;
+                        conn.on_close(&err.to_string(), true).await;
                         break;
                     }
                 },
@@ -1216,7 +1216,7 @@ impl Connection<'_> {
                             #[cfg(not(target_os = "ios"))]
                             if let Some(msg_out) = crate::clipboard::get_msg_if_not_support_multi_clip(&conn.lr.version, &conn.lr.my_platform, _multi_clipboards) {
                                 if let Err(err) = conn.stream.send(&msg_out).await {
-                                    conn.on_close(&err.to_string(), false).await;
+                                    conn.on_close(&err.to_string(), true).await;
                                     break;
                                 }
                                 continue;
@@ -1227,7 +1227,7 @@ impl Connection<'_> {
 
                     let msg: &Message = &msg;
                     if let Err(err) = conn.stream.send(msg).await {
-                        conn.on_close(&err.to_string(), false).await;
+                        conn.on_close(&err.to_string(), true).await;
                         break;
                     }
                 },
@@ -1245,6 +1245,15 @@ impl Connection<'_> {
                         ipc::Data::PrivacyModeState((_, privacy_mode::PrivacyModeState::OffUnknown, impl_key)) => {
                             if privacy_mode::get_cur_impl_key().as_deref() == Some(impl_key.as_str()) {
                                 conn.privacy_preparation = None;
+                                conn.send(crate::common::make_privacy_mode_msg(
+                                    back_notification::PrivacyModeState::PrvOffUnknown,
+                                    impl_key,
+                                )).await;
+                            }
+                        }
+                        #[cfg(target_os = "linux")]
+                        ipc::Data::PrivacyModeState((_, privacy_mode::PrivacyModeState::OffUnknown, impl_key)) => {
+                            if privacy_mode::get_cur_impl_key().as_deref() == Some(impl_key.as_str()) {
                                 conn.send(crate::common::make_privacy_mode_msg(
                                     back_notification::PrivacyModeState::PrvOffUnknown,
                                     impl_key,
@@ -1326,6 +1335,9 @@ impl Connection<'_> {
 
         if let Some(video_privacy_conn_id) = privacy_mode::get_privacy_mode_conn_id() {
             if video_privacy_conn_id == id {
+                // A close without `on_close` would lock only after the outputs are shown again.
+                #[cfg(target_os = "linux")]
+                conn.on_close("End", true).await;
                 let _ = Self::turn_off_privacy_to_msg(id, String::new());
             }
         }
@@ -2108,7 +2120,7 @@ impl Connection<'_> {
                 json!(privacy_mode::get_supported_privacy_mode_impl()),
             );
         }
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
         {
             platform_additions.insert(
                 "supported_privacy_mode_impl".into(),
@@ -4160,7 +4172,7 @@ impl Connection<'_> {
                         _ => {}
                     },
                     Some(misc::Union::AudioFormat(format)) => {
-                        if !self.disable_audio {
+                        if !self.disable_audio && self.voice_calling {
                             // Drop the audio sender previously.
                             drop(std::mem::replace(&mut self.audio_sender, None));
                             self.audio_sender = Some(start_audio_thread());
@@ -4261,11 +4273,14 @@ impl Connection<'_> {
                     _ => {}
                 },
                 Some(message::Union::AudioFrame(frame)) => {
-                    if !self.disable_audio {
+                    if !self.disable_audio && self.voice_calling {
                         if let Some(sender) = &self.audio_sender {
                             allow_err!(sender.send(MediaData::AudioFrame(Box::new(frame))));
                         } else {
-                            log::warn!(
+                            const MISSING_SENDER_LOG_INTERVAL: Duration = Duration::from_secs(60);
+                            hbb_common::throttled_log!(
+                                MISSING_SENDER_LOG_INTERVAL,
+                                warn,
                                 "Processing audio frame without the voice call audio sender."
                             );
                         }
@@ -4287,6 +4302,20 @@ impl Connection<'_> {
                     // TODO: Maybe we can do a voice call from cm directly.
                 }
                 Some(message::Union::ScreenshotRequest(request)) => {
+                    // Requests are kept until their display is captured, so one that names no
+                    // display would stay in the global map for the life of the process.
+                    if request.display as usize
+                        >= Self::screenshot_source_count(self.video_source())
+                    {
+                        let mut response = ScreenshotResponse::new();
+                        response.sid = request.sid;
+                        response.msg =
+                            "Failed to take screenshot, please try again later.".to_owned();
+                        let mut msg_out = Message::new();
+                        msg_out.set_screenshot_response(response);
+                        self.send(msg_out).await;
+                        return true;
+                    }
                     if let Some(tx) = self.inner.tx.clone() {
                         crate::video_service::set_take_screenshot(
                             self.video_source(),
@@ -4831,6 +4860,14 @@ impl Connection<'_> {
             VideoSource::Monitor => display_service::get_sync_displays().len(),
             VideoSource::Camera => camera::Cameras::get_sync_cameras().len(),
         }
+    }
+
+    fn screenshot_source_count(video_source: VideoSource) -> usize {
+        #[cfg(all(target_os = "linux", feature = "drm"))]
+        if video_source == VideoSource::Monitor && !crate::platform::linux::is_x11() {
+            return super::wayland::capture_display_count();
+        }
+        Self::video_source_count(video_source)
     }
 
     fn video_source(&self) -> VideoSource {
@@ -5589,6 +5626,8 @@ impl Connection<'_> {
             privacy_mode::macos::turn_off_before_lock(self.inner.id());
             #[cfg(not(any(target_os = "android", target_os = "ios")))]
             lock_screen().await;
+            #[cfg(target_os = "linux")]
+            privacy_mode::linux::wait_locked(self.inner.id()).await;
         }
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
         let data = if self.chat_unanswered || self.file_transferred && cfg!(feature = "flutter") {
