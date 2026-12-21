@@ -42,11 +42,7 @@ impl Source {
     pub fn read() -> ResultType<Self> {
         // GDM 46 runs Shell on a private bus and reads its keyboard from localed.
         #[cfg(feature = "drm")]
-        if crate::platform::linux::drm_capture_enabled()
-            && crate::platform::linux::is_login_screen_wayland_cached()
-            && crate::username() == "gdm"
-            && !base::platform::linux::wayland_probe::env_names_wayland_endpoint()
-        {
+        if super::super::uses_gdm_system_layout() {
             return gdm_layout().map(Self::Gnome);
         }
         let connection = Connection::new_session()?;

@@ -18,6 +18,23 @@ pub(super) fn prepare_layout(event: &base::message_proto::KeyEvent) {
     layout::prepare_layout(event);
 }
 
+#[cfg(feature = "drm")]
+fn uses_gdm_system_layout() -> bool {
+    crate::platform::linux::drm_capture_enabled()
+        && crate::platform::linux::is_login_screen_wayland_cached()
+        && crate::username() == "gdm"
+        && !base::platform::linux::wayland_probe::env_names_wayland_endpoint()
+}
+
+#[cfg(feature = "drm")]
+pub(super) fn gdm_maps_character(chr: char) -> bool {
+    // Check the base map for a physical key. The click resolves the current lock state.
+    !chr.is_ascii()
+        && uses_gdm_system_layout()
+        && layout::resolve(chr, (false, false), None)
+            .is_ok_and(|mapping| matches!(mapping.key, Key::Raw(_)))
+}
+
 static IPC_CONN_TIMEOUT: u64 = 1000;
 static IPC_REQUEST_TIMEOUT: u64 = 1000;
 static IPC_POSTFIX_KEYBOARD: &str = "_uinput_keyboard";
