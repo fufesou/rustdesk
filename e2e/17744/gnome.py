@@ -123,7 +123,7 @@ def check_desktop():
 
 def main():
     os.environ["RD_E2E_PASSWORD"] = (GUEST / "share/password").read_text().strip()
-    plain = os.environ["RELEASE"] == "noble"
+    plain = os.environ["LOGIN"] == "hex"
     print("GDM scenario: hex login control" if plain else "GDM scenario: layout-sensitive login")
     password = secrets.token_hex(10) + ("" if plain else TEXT)
     subprocess.run(SSH + ["sudo chpasswd"], input=f"rdtester:{password}\n",

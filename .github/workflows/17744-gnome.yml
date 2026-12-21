@@ -1,7 +1,7 @@
-name: GDM and GNOME Wayland Legacy input 17744
+name: GDM 46 German login comparison 17744
 on:
   push:
-    branches: [e2e/17744-gnome-wayland]
+    branches: [e2e/17744-gdm46-login]
 
 permissions:
   actions: read
@@ -19,12 +19,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        release: [noble, resolute]
+        release: [noble]
         version: [candidate, master]
+        login: [hex, layout-sensitive]
     env:
       SOURCE: ${{ matrix.version == 'master' && '085b7a10a404a6b87d99735b7399f474f4e1bf93' || '03edbeaf4f1adce87dad90a43abddc5f9c9f7d79' }}
       BUILD: ${{ matrix.version == 'master' && '50592857725' || '50656328460' }}
-      SCENARIO: ${{ matrix.version }}
+      LOGIN: ${{ matrix.login }}
       RELEASE: ${{ matrix.release }}
       PR118_BACKEND: installed-wayland
     steps:
