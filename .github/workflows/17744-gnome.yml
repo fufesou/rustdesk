@@ -21,13 +21,13 @@ jobs:
       matrix:
         release: [noble]
         version: [candidate, master]
-        login: [hex, layout-sensitive]
+        login: [hex, after-logout]
     env:
       SOURCE: ${{ matrix.version == 'master' && '0d0ed8b3ebaffb79f996c24dd583f84fc1c8ce37' || '03edbeaf4f1adce87dad90a43abddc5f9c9f7d79' }}
       BUILD: ${{ matrix.version == 'master' && '50644754883' || '50656328460' }}
       BUILD_REPO: ${{ matrix.version == 'master' && 'rustdesk/rustdesk' || 'fufesou/rustdesk' }}
       LOGIN: ${{ matrix.login }}
-      CYCLES: 4
+      CYCLES: 5
       RELEASE: ${{ matrix.release }}
       PR118_BACKEND: installed-wayland
     steps:

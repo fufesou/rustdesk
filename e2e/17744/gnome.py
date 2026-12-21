@@ -92,14 +92,14 @@ def observe(stage):
         print(f"GDM inspection unavailable at {stage}, exit {result.returncode}")
 
 
-def login(password):
+def login(password, sample):
     guest("greeter")
     with socket.socket() as sock:
         session, display = connect(sock)
         time.sleep(4)
         inspect_prompt(session, display, "before username")
         observe("start")
-        if os.environ["LOGIN"] == "layout-sensitive":
+        if sample:
             type_text(session, TEXT)
             time.sleep(0.6)
             observe("sample")
@@ -139,19 +139,29 @@ def check_desktop():
         session.disconnect()
 
 
-def main():
-    os.environ["RD_E2E_PASSWORD"] = (GUEST / "share/password").read_text().strip()
-    plain = os.environ["LOGIN"] == "hex"
-    print("GDM scenario: hex login control" if plain else "GDM scenario: layout-sensitive login")
-    password = secrets.token_hex(10) + ("" if plain else TEXT)
+def set_password(sensitive):
+    password = secrets.token_hex(10) + (TEXT if sensitive else "")
     subprocess.run(SSH + ["sudo chpasswd"], input=f"rdtester:{password}\n",
                    text=True, check=True, timeout=15)
+    return password
+
+
+def main():
+    os.environ["RD_E2E_PASSWORD"] = (GUEST / "share/password").read_text().strip()
+    scenario = os.environ["LOGIN"]
+    print(f"GDM scenario: {scenario}")
+    sensitive = scenario == "layout-sensitive"
+    password = set_password(sensitive)
     cycles = int(os.environ["CYCLES"])
     for cycle in range(1, cycles + 1):
         print(f"GDM login and desktop check {cycle}/{cycles}")
-        login(password)
+        login(password, sensitive)
         check_desktop()
         if cycle < cycles:
+            if cycle == 1 and scenario == "after-logout":
+                print("GDM scenario: switch to a layout-sensitive password before logout")
+                sensitive = True
+                password = set_password(sensitive)
             guest("logout")
             print("Requested GNOME logout without restarting RustDesk")
     print(f"PASS: {cycles} native GDM logins and GNOME input checks across logout")
