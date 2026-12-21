@@ -49,16 +49,23 @@ def reveal_prompt(session, display):
         message = session.wait_for("Plasma Login keyframe", keyframe)
     frame = next(f for f in message.video_frame.vp8s.frames if f.key)
     selected = prompt = False
-    for transform in ("scale=1600:1000", "crop=iw*0.5:ih*0.6,scale=1600:1000,negate"):
+    for transform, mode in (
+        ("scale=1600:1000", "11"),
+        ("crop=iw*0.5:ih*0.6,scale=1600:1000,negate", "11"),
+        ("crop=iw*0.4:ih*0.55,scale=1600:1000,format=gray,lut=y='if(gt(val,180),0,255)'", "11"),
+        ("crop=iw*0.4:ih*0.55,scale=1600:1000,format=gray,lut=y='if(gt(val,110),255,0)'", "6"),
+        ("crop=iw*0.4:ih*0.45:iw*0.3:ih*0.38,scale=1600:1000,format=gray,negate", "11"),
+    ):
         pixels = decode_frame(frame.data, display, transform)
         result = subprocess.run(
-            ["tesseract", "stdin", "stdout", "--psm", "11"], check=True, timeout=12,
+            ["tesseract", "stdin", "stdout", "--psm", mode], check=True, timeout=12,
             input=b"P6\n1600 1000\n255\n" + pixels, capture_output=True,
         )
         text = b"".join(result.stdout.lower().split())
         selected |= b"cloudtester" in text
-        prompt |= b"password" in text
+        prompt |= any(word in text for word in (b"password", b"passwort", b"kennwort"))
         print(f"Plasma Login account visible={selected}, password field={prompt}")
+        print("Plasma Login form controls", [w for w in ("username", "switchuser", "login", "sleep", "restart") if w.encode() in text])
         if selected and prompt:
             return
     raise RuntimeError("Plasma Login did not display the disposable account or password prompt")
