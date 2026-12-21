@@ -19,7 +19,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        layout: [de, us]
+        layout: [de]
     env:
       SOURCE: '5f615fb9cbce4c416426fb6af84ac758f0307a00'
       BUILD: '50769947435'

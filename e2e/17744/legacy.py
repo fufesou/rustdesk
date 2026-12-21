@@ -33,42 +33,54 @@ def legacy_text(session, text):
         time.sleep(0.15)
 
 
+def form_frame(session):
+    def keyframe(message):
+        return message.HasField("video_frame") and any(f.key for f in message.video_frame.vp8s.frames)
+
+    for _ in range(3):
+        time.sleep(0.5)
+        session.send(proto.Message(misc=proto.Misc(refresh_video=True)))
+        message = session.wait_for("Plasma Login keyframe", keyframe)
+    return next(f.data for f in message.video_frame.vp8s.frames if f.key)
+
+
+def confirm_account(frame, display):
+    for transform in ("scale=1600:1000", "crop=iw*0.5:ih*0.6,scale=1600:1000,negate"):
+        pixels = decode_frame(frame, display, transform)
+        result = subprocess.run(
+            ["tesseract", "stdin", "stdout", "--psm", "11"], check=True, timeout=12,
+            input=b"P6\n1600 1000\n255\n" + pixels, capture_output=True,
+        )
+        if b"cloudtester" in b"".join(result.stdout.lower().split()):
+            print("PASS: the selected disposable Plasma Login account is visible")
+            return
+    raise RuntimeError("Plasma Login did not display the disposable account")
+
+
 def reveal_prompt(session, display):
-    # Plasma Login hides the form ten seconds after activity. Click away from all controls.
+    # A focused field does not always show its placeholder. Verify an edit and its removal.
     for mask in (MOUSE_MOVE, LEFT_DOWN, LEFT_UP):
         event = proto.MouseEvent(mask=mask, x=display.x + 75, y=display.y + display.height // 3)
         session.send(proto.Message(mouse_event=event))
         time.sleep(0.22)
     session.press_key(proto.Backspace)
-
-    def keyframe(message):
-        return message.HasField("video_frame") and any(f.key for f in message.video_frame.vp8s.frames)
-    for _ in range(4):
-        time.sleep(0.55)
-        session.send(proto.Message(misc=proto.Misc(refresh_video=True)))
-        message = session.wait_for("Plasma Login keyframe", keyframe)
-    frame = next(f for f in message.video_frame.vp8s.frames if f.key)
-    selected = prompt = False
-    for transform, mode in (
-        ("scale=1600:1000", "11"),
-        ("crop=iw*0.5:ih*0.6,scale=1600:1000,negate", "11"),
-        ("crop=iw*0.4:ih*0.55,scale=1600:1000,format=gray,lut=y='if(gt(val,180),0,255)'", "11"),
-        ("crop=iw*0.4:ih*0.55,scale=1600:1000,format=gray,lut=y='if(gt(val,110),255,0)'", "6"),
-        ("crop=iw*0.4:ih*0.45:iw*0.3:ih*0.38,scale=1600:1000,format=gray,negate", "11"),
-    ):
-        pixels = decode_frame(frame.data, display, transform)
-        result = subprocess.run(
-            ["tesseract", "stdin", "stdout", "--psm", mode], check=True, timeout=12,
-            input=b"P6\n1600 1000\n255\n" + pixels, capture_output=True,
-        )
-        text = b"".join(result.stdout.lower().split())
-        selected |= b"cloudtester" in text
-        prompt |= any(word in text for word in (b"password", b"passwort", b"kennwort"))
-        print(f"Plasma Login account visible={selected}, password field={prompt}")
-        print("Plasma Login form controls", [w for w in ("username", "switchuser", "login", "sleep", "restart") if w.encode() in text])
-        if selected and prompt:
-            return
-    raise RuntimeError("Plasma Login did not display the disposable account or password prompt")
+    frame = form_frame(session)
+    confirm_account(frame, display)
+    crop = "crop=iw*0.5:ih*0.42:iw*0.25:ih*0.35,scale=640:360"
+    before = decode_frame(frame, display, crop)
+    sample = "aaaaaaaaaa"
+    legacy_text(session, sample)
+    filled = decode_frame(form_frame(session), display, crop)
+    for _ in sample:
+        session.press_key(proto.Backspace)
+        time.sleep(0.12)
+    cleared = decode_frame(form_frame(session), display, crop)
+    # Count pixels that changed and returned to the original value. Ignore VP8 noise.
+    edited = sum(abs(x - y) > 48 and abs(y - z) > 48 and abs(x - z) < 24
+                 for x, y, z in zip(before[1::3], filled[1::3], cleared[1::3]))
+    print(f"Plasma Login field pixels changed and restored: {edited}")
+    if edited < 90:
+        raise RuntimeError("Missing visible edit and clear at the selected account")
 
 
 def submit(password):
