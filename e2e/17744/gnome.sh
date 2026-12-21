@@ -288,7 +288,7 @@ case "$1" in
     target) start_target ;;
     matched)
         sudo grep -qx matched "/run/user/$(id -u rdtester)/legacy-entry-state"
-        wait_listener rdtester > /dev/null ;;
+        test "$(wait_listener rdtester)" = "$(cat "$HOME/listener")" ;;
     logout)
         check_service
         if [[ ! -d /proc/$(cat "$HOME/listener") ]]; then echo "Listener exited after disconnect"; fi

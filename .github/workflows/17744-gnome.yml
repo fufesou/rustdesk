@@ -1,4 +1,4 @@
-name: GDM local console with idle RustDesk service 17744
+name: GDM 46 remote and local session comparison 17744
 on:
   push:
     branches: [e2e/17744-gdm-console]
@@ -19,14 +19,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        release: [noble]
-        version: [candidate, master]
+        remote: [greeter, desktop, both]
     env:
-      SOURCE: ${{ matrix.version == 'master' && '0d0ed8b3ebaffb79f996c24dd583f84fc1c8ce37' || '03edbeaf4f1adce87dad90a43abddc5f9c9f7d79' }}
-      BUILD: ${{ matrix.version == 'master' && '50644754883' || '50656328460' }}
-      BUILD_REPO: ${{ matrix.version == 'master' && 'rustdesk/rustdesk' || 'fufesou/rustdesk' }}
-      CYCLES: 16
-      RELEASE: ${{ matrix.release }}
+      SOURCE: '9b36a1b653501c882e333a32d384ada8ea4f7fb6'
+      BUILD: '50734170149'
+      REMOTE: ${{ matrix.remote }}
+      CYCLES: 14
+      RELEASE: noble
       PR118_BACKEND: installed-wayland
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
@@ -40,6 +39,12 @@ jobs:
           ref: 14585fddda86b350365acd86f3b7c3a710acbe2d
           path: guest
           sparse-checkout: e2e/pr118
+          persist-credentials: false
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          ref: 3a89c194a3af3b68bb579932c29b2f260c3103b8
+          path: controller
+          sparse-checkout: e2e/pr116
           persist-credentials: false
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
         with:
@@ -61,7 +66,6 @@ jobs:
           mkdir "$RUNNER_TEMP/evidence"
           PYTHONPATH=inputs/e2e/pr120 python3 - <<'PY'
           import inputs, os
-          inputs.REPO = os.environ['BUILD_REPO']
           inputs.BUILDS['host'] = (int(os.environ['BUILD']), os.environ['SOURCE'], '1.5.5')
           inputs.fetch('host', 'deb', inputs.TEMP / 'host')
           PY
@@ -69,16 +73,19 @@ jobs:
         run: |
           test -c /dev/kvm
           sudo apt-get update -qq
-          sudo apt-get install -y -qq acl cloud-image-utils qemu-system-x86 qemu-utils
+          sudo apt-get install -y -qq acl cloud-image-utils qemu-system-x86 qemu-utils tesseract-ocr tesseract-ocr-eng
           sudo setfacl -m "u:$(id -u):rw" /dev/kvm
           fixture=guest/e2e/pr118
           cp e2e/17744/gnome.sh "$fixture/guest_desktop.sh"
           sed -i 's| -display none | -display none -qmp unix:$state/monitor,server=on,wait=off |' "$fixture/boot_guest.sh"
           sed -i "s/^image=noble-/image=$RELEASE-/;s|cloud-images.ubuntu.com/noble/current|cloud-images.ubuntu.com/$RELEASE/current|" "$fixture/boot_guest.sh"
           bash "$fixture/boot_guest.sh" "$RUNNER_TEMP/guest" "$RUNNER_TEMP/host/"*.deb legacy
-      - name: Log in with the emulated physical keyboard and check the local display
+      - name: Compare the GDM console before reconnecting across logout
         run: |
-          export PYTHONPATH="$GITHUB_WORKSPACE/console/e2e/pr119"
+          deps="$RUNNER_TEMP/deps"
+          python3 -m pip install --target "$deps" --only-binary=:all: grpcio-tools==1.76.0 imageio-ffmpeg==0.6.0
+          PYTHONPATH="$deps" python3 -m grpc_tools.protoc -Ilibs/base/protos "--python_out=$deps" libs/base/protos/message.proto
+          export PYTHONPATH="$deps:$GITHUB_WORKSPACE/controller/e2e/pr116:$GITHUB_WORKSPACE/inputs/e2e/pr120:$GITHUB_WORKSPACE/console/e2e/pr119"
           python3 -u e2e/17744/gnome.py
       - name: Collect allowlisted session diagnostics
         if: always()
