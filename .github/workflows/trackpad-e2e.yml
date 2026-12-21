@@ -32,6 +32,7 @@ jobs:
         peer: ['1.5.5', '1.2.3']
         dpi: [240]
         include:
+          - {api: 33, dpi: 240, peer: '1.5.5'}
           - {api: 34, dpi: 160, peer: '1.5.5'}
           - {api: 34, dpi: 320, peer: '1.5.5'}
           - {api: 34, dpi: 240, peer: android}
@@ -55,8 +56,8 @@ jobs:
               build=7eaec2bdd045f4262dd5fda88508ff3ddee081ed
               run=50506154872 ;;
             e2e/pr17431-android-touchpad)
-              build=f887f632cedf9a4ad06237ef346a9bdd5210f67a
-              run=50506154886 ;;
+              build=c0e698265220ee7bca229d4b4fd7928900fb3d12
+              run=50733882666 ;;
             *) exit 1 ;;
           esac
           mkdir -p "$RUNNER_TEMP/evidence"
@@ -71,7 +72,8 @@ jobs:
           cp source.txt SHA256SUMS "$RUNNER_TEMP/evidence/"
           echo "Job $GITHUB_SHA on $ImageOS $ImageVersion" | tee -a "$RUNNER_TEMP/evidence/source.txt"
           cat "$RUNNER_TEMP/evidence/source.txt" >> "$GITHUB_STEP_SUMMARY"
-          echo 'REPRODUCED marks a missing behavior on master. GAP marks a non-target case missing on both builds. A loss against master fails the job.' >> "$GITHUB_STEP_SUMMARY"
+          echo 'Swipe is a buttonless TWO_FINGER_SWIPE on a declared touchpad. Unclassified is the earlier synthetic primary drag with no device ID. It must move in the correct direction without clicking or scrolling. No vendor hardware was used.' >> "$GITHUB_STEP_SUMMARY"
+          echo 'REPRODUCED marks a missing behavior on master. GAP marks an unmet probe shared by both builds. Buttonless FINGER without a device ID is a probe for #17431. The Android receiver is unchanged. Long presses use calibrated X11 targets.' >> "$GITHUB_STEP_SUMMARY"
       - name: Install the pinned X11 receiver
         if: matrix.peer != 'android'
         env:
@@ -82,7 +84,9 @@ jobs:
           deb="rustdesk-$PEER-x86_64.deb"
           case "$PEER" in
             1.5.5)
-              gh run download 50278137364 -R "$GITHUB_REPOSITORY" -n "$deb"
+              native_run=$(sed -n 's/^native_run=//p' pair/source.txt)
+              [[ "$native_run" =~ ^[0-9]+$ ]]
+              gh run download "$native_run" -R "$GITHUB_REPOSITORY" -n "$deb"
               [[ "$(dpkg-deb -f "$deb" Version)" == "$PEER"* ]] ;;
             1.2.3)
               gh release download "$PEER" -R rustdesk/rustdesk -p "$deb"

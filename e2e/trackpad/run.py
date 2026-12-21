@@ -10,7 +10,9 @@ import time
 
 import ime
 from reference.e2e.pr17002.cases import LEGACY_KEYBOARD_CENTER, legacy_toolbar_visible
-from cases import Comparison, EVENTS, broadcast, stroke, measure, matches
+from bounds import boundaries
+from cases import Comparison, EVENTS, broadcast, stroke
+from followup import controller_checks
 from ime import APP, TEMP, adb, shell, wait_for
 
 PAIR = TEMP / "pair"
@@ -138,13 +140,23 @@ def confirm_close():
 
 def reconnect(suite):
     disconnect = disconnect_point(suite.api)
-    if suite.pr == "15650" and suite.label == "candidate":
-        opening = measure(stroke("xiaomi", "up", suite.density, interrupt=True))
-        suite.record("interrupt during scroll", "PASS" if matches("up", opening) else "FAIL", opening)
+    suite.check("interrupt during scroll", stroke("unclassified", "up", suite.density, interrupt=True),
+                "move up")
     ime.tap(*disconnect)
     ime.tap(*wait_for("No disconnect confirmation", confirm_close))
     connect(suite.api)
     suite.after_reconnect()
+
+
+def reconnect_buttonless(suite):
+    disconnect = disconnect_point(suite.api)
+    suite.check("buttonless scroll interrupted", stroke("finger", "up", suite.density, interrupt=True),
+                "up", target="15650")
+    ime.tap(*disconnect)
+    ime.tap(*wait_for("No disconnect confirmation", confirm_close))
+    connect(suite.api)
+    suite.check("buttonless scroll after reconnect", stroke("finger", "right", suite.density),
+                "right", target="15650")
 
 
 def shade_open():
@@ -199,6 +211,10 @@ def exercise(suite, peer):
             connect(suite.api)
             suite.exercise()
             reconnect(suite)
+            suite.deferred_presses("mouse")
+            suite.cover_gestures("mouse")
+            controller_checks(suite, "mouse")
+            reconnect_buttonless(suite)
         except (AssertionError, RuntimeError):
             describe_state()
             raise
@@ -207,6 +223,10 @@ def exercise(suite, peer):
             start_app(resources, suite, "Y")
             connect(suite.api)
             suite.check("touch mode drag", stroke("touch", "left", suite.density), "drag")
+            suite.deferred_presses("touch")
+            suite.cover_gestures("touch")
+            controller_checks(suite, "touch")
+            boundaries(suite, peer)
         except (AssertionError, RuntimeError):
             describe_state()
             raise
