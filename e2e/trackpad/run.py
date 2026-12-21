@@ -14,6 +14,7 @@ from bounds import boundaries
 from cases import Comparison, EVENTS, broadcast, stroke, measure, matches
 from followup import controller_checks
 from ime import APP, TEMP, adb, shell, wait_for
+from mixed import mixed_inputs
 from receiver import has_shade, split_receiver_checks
 
 PAIR = TEMP / "pair"
@@ -245,6 +246,7 @@ def exercise(suite, peer):
             controller_checks(suite, "touch")
             if suite.pr == "15650":
                 boundaries(suite, peer)
+                mixed_inputs(suite, peer)
         except (AssertionError, RuntimeError):
             describe_state()
             raise

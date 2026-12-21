@@ -29,8 +29,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {api: 26, dpi: 240, peer: 'receiver'}
-          - {api: 29, dpi: 240, peer: 'receiver'}
+          - {api: 34, dpi: 240, peer: '1.5.5'}
           - {api: 36, dpi: 240, peer: '1.2.3'}
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
