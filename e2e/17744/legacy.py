@@ -1,15 +1,15 @@
 """Use the packaged Breeze theme to authenticate a disposable user through SDDM."""
-import csv
 import os
 from pathlib import Path
 import secrets
 import socket
+import statistics
 import subprocess
 import tempfile
 import time
 
 from capture import verify_capture
-from controller import HOST, MOUSE_MOVE, PORT, Session, decode_frame, proto
+from controller import HOST, LEFT_DOWN, LEFT_UP, MOUSE_MOVE, PORT, Session, decode_frame, proto
 from wayland_consent import qmp, virtual_console
 
 GUEST = Path(os.environ["RUNNER_TEMP"]) / "guest"
@@ -28,34 +28,96 @@ def guest(phase):
                    check=True, timeout=245)
 
 
-def inspect_empty_greeter():
-    # Record only allowlisted labels before typing any test data.
-    with tempfile.TemporaryDirectory(dir=GUEST) as folder:
-        image = Path(folder) / "empty.ppm"
-        with virtual_console(GUEST / "monitor") as stream:
-            qmp(stream, "screendump", filename=str(image))
-        ocr = subprocess.run(["tesseract", str(image), "stdout", "--psm", "11", "tsv"],
-                             capture_output=True, text=True, timeout=12, check=True)
-        labels = {row["text"].casefold().strip(".,:") for row in
-                  csv.DictReader(ocr.stdout.splitlines(), delimiter="\t")}
-        print("SDDM visible labels:", sorted(labels & {"plasma", "username", "password", "session"}))
+def local_key(stream, *names):
+    keys = [{"type": "qcode", "data": name} for name in names]
+    qmp(stream, "send-key", keys=keys, **{"hold-time": 65})
+    time.sleep(0.16)
 
 
-def local_submit(password):
+def local_text(password):
     assert os.environ["LAYOUT"] == "de" and password.endswith("-/yz@")
     with virtual_console(GUEST / "monitor") as stream:
-        def send(*names):
-            keys = [{"type": "qcode", "data": name} for name in names]
-            qmp(stream, "send-key", keys=keys, **{"hold-time": 65})
-            time.sleep(0.17)
-
-        send("shift")
+        local_key(stream, "shift")
         time.sleep(1)
         for key in password[:-5]:
-            send(key)
-        for chord in (("slash",), ("shift", "7"), ("z",), ("y",), ("alt_r", "q"), ("ret",)):
-            send(*chord)
-    print("Submitted the same login format with the local German keyboard")
+            local_key(stream, key)
+        for chord in (("slash",), ("shift", "7"), ("z",), ("y",), ("alt_r", "q")):
+            local_key(stream, *chord)
+
+
+def legacy_text(session, text):
+    for char in text:
+        event = proto.KeyEvent(press=True, chr=ord(char), mode=proto.Legacy)
+        session.send(proto.Message(key_event=event))
+        time.sleep(0.15)
+
+
+def greeter_pixels(stream, display):
+    # Only called before entering the credential. No frame leaves the runner.
+    time.sleep(0.65)
+    with tempfile.TemporaryDirectory(dir=GUEST) as folder:
+        image = Path(folder) / "preflight.ppm"
+        qmp(stream, "screendump", filename=str(image))
+        magic, size, _, data = image.read_bytes().split(b"\n", 3)
+    assert magic == b"P6" and list(map(int, size.split())) == [display.width, display.height]
+    return data
+
+
+def changed_rows(before, after, display):
+    width, height = display.width, display.height
+    return [y for y in range(height // 3, height * 4 // 5)
+            for x in range(width // 4, width * 3 // 4)
+            if abs(before[(y * width + x) * 3 + 1] - after[(y * width + x) * 3 + 1]) > 60]
+
+
+def focus(session, display):
+    marker = "abc123"
+    with virtual_console(GUEST / "monitor") as stream:
+        local_key(stream, "shift")
+        time.sleep(1.5)
+        initial = greeter_pixels(stream, display)
+        for key in marker:
+            local_key(stream, key)
+        typed = greeter_pixels(stream, display)
+        for _ in marker:
+            local_key(stream, "backspace")
+        empty = greeter_pixels(stream, display)
+        appeared = changed_rows(initial, typed, display)
+        cleared = changed_rows(empty, typed, display)
+        print("SDDM preflight: local public marker changes", len(appeared), len(cleared))
+        assert len(appeared) > 45 and len(cleared) > 45, "No visible input field change"
+        row = int(statistics.median(cleared))
+        assert abs(row - statistics.median(appeared)) < 12, "Ambiguous field position"
+        for mask in (MOUSE_MOVE, LEFT_DOWN, LEFT_UP):
+            click = proto.MouseEvent(mask=mask, x=display.x + display.width // 2, y=display.y + row)
+            session.send(proto.Message(mouse_event=click))
+            time.sleep(0.18)
+        legacy_text(session, marker)
+        remote = greeter_pixels(stream, display)
+        for _ in marker:
+            session.press_key(proto.Backspace)
+            time.sleep(0.16)
+        after = greeter_pixels(stream, display)
+        print("SDDM preflight: remote public marker changes", len(changed_rows(empty, remote, display)),
+              len(changed_rows(after, remote, display)))
+        print("SDDM preflight: local vs remote differences before and after clear",
+              len(changed_rows(typed, remote, display)), len(changed_rows(empty, after, display)))
+
+
+def login_input(session, display, password):
+    mode = os.environ["MODE"]
+    if mode in ("master", "candidate"):
+        focus(session, display)
+    if mode in ("connected-local", "remote-return"):
+        local_text(password)
+    else:
+        legacy_text(session, password)
+    if mode in ("connected-local", "local-return"):
+        with virtual_console(GUEST / "monitor") as stream:
+            local_key(stream, "ret")
+    else:
+        session.press_key(proto.Return)
+    print("Submitted the disposable account with input mode", mode)
 
 
 def submit(password):
@@ -76,38 +138,26 @@ def submit(password):
 
         session.wait_for("visible SDDM greeter", visible)
         verify_capture(GUEST / "monitor", "drm")
-        motion = proto.MouseEvent(mask=MOUSE_MOVE, x=display.x + 30, y=display.y + 30)
-        session.send(proto.Message(mouse_event=motion))
-        session.press_key(proto.Shift)
-        time.sleep(1.5)
-        inspect_empty_greeter()
-        for char in password:
-            event = proto.KeyEvent(press=True, chr=ord(char), mode=proto.Legacy)
-            session.send(proto.Message(key_event=event))
-            time.sleep(0.15)
-        session.press_key(proto.Return)
-        print("Submitted the disposable account via Legacy")
+        time.sleep(2)
+        login_input(session, display, password)
         time.sleep(2)
 
 
 def main():
     os.environ["RD_E2E_PASSWORD"] = (GUEST / "share/password").read_text().strip()
-    mode = os.environ["MODE"]
-    password = secrets.token_hex(10) + ("" if mode == "hex" else "-/yz@")
+    password = secrets.token_hex(10) + "-/yz@"
     subprocess.run(SSH + ["sudo chpasswd"], input=f"plasma:{password}\n",
                    text=True, check=True, timeout=15)
     guest("greeter")
-    for cycle in range(1, CYCLES + 1):
-        print(f"SDDM login and logout {cycle}/{CYCLES}")
-        if mode == "local":
-            local_submit(password)
-        else:
-            submit(password)
+    cycles = CYCLES if os.environ["MODE"] in ("master", "candidate") else 1
+    for cycle in range(1, cycles + 1):
+        print(f"SDDM login and logout {cycle}/{cycles}")
+        submit(password)
         guest("desktop")
         time.sleep(5)
         guest("logout")
         guest("greeter")
-    print(f"PASS: {CYCLES} Breeze logins, Plasma logouts and returns to SDDM")
+    print(f"PASS: {cycles} Breeze logins, Plasma logouts and returns to SDDM")
 
 
 if __name__ == "__main__":
