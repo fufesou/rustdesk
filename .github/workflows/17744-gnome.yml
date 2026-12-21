@@ -25,8 +25,8 @@ jobs:
           - {version: local, login: native}
           - {version: candidate, login: after-logout}
     env:
-      SOURCE: '63a7caa78a616d0abe024b725c3fd103928b101c'
-      BUILD: '50778008395'
+      SOURCE: '1d34cd112df087c5992507822c7985b53c8d1ff6'
+      BUILD: '50780614684'
       MODE: ${{ matrix.version }}
       LOGIN: ${{ matrix.login }}
       CYCLES: 2
