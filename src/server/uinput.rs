@@ -29,10 +29,11 @@ pub(super) fn greeter_maps_character(chr: char) -> bool {
     // Check the base map for a physical key. The click resolves the current lock state.
     !chr.is_ascii()
         && drm_without_wayland_endpoint()
-        && std::env::var_os("DISPLAY").map_or(true, |value| value.is_empty())
         && matches!(crate::username().as_str(), "gdm" | "sddm" | "plasmalogin")
         && layout::resolve(chr, (false, false), None)
             .is_ok_and(|mapping| matches!(mapping.key, Key::Raw(_)))
+        // After logout DISPLAY can still name an X server that has exited.
+        && crate::platform::linux::x11_display_unavailable()
 }
 
 static IPC_CONN_TIMEOUT: u64 = 1000;

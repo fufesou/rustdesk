@@ -296,6 +296,11 @@ thread_local! {
     static DISPLAY: RefCell<*mut c_void> = RefCell::new(unsafe { XOpenDisplay(std::ptr::null())});
 }
 
+#[cfg(feature = "drm")]
+pub(crate) fn x11_display_unavailable() -> bool {
+    DISPLAY.with(|conn| conn.try_borrow().is_ok_and(|display| display.is_null()))
+}
+
 pub fn right_alt_is_level3_shift() -> ResultType<bool> {
     use hbb_common::x11::{keysym, xlib};
     const XKB_USE_CORE_KBD: c_uint = 0x0100;
