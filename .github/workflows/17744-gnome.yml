@@ -1,7 +1,7 @@
-name: GDM 46 German login comparison 17744
+name: GDM 46 native German character comparison 17744
 on:
   push:
-    branches: [e2e/17744-gdm46-login]
+    branches: [e2e/17744-gdm46-characters]
 
 permissions:
   actions: read
@@ -20,15 +20,17 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {keyboard: de, login: layout-sensitive, cycles: 4}
-          - {keyboard: de, login: after-logout, cycles: 3}
-          - {keyboard: us, login: layout-sensitive, cycles: 3}
+          - {version: master, login: native}
+          - {version: candidate, login: native}
+          - {version: local, login: native}
+          - {version: candidate, login: after-logout}
     env:
-      SOURCE: '9b36a1b653501c882e333a32d384ada8ea4f7fb6'
-      BUILD: '50734170149'
+      BUILD_REPO: ${{ matrix.version == 'master' && 'rustdesk/rustdesk' || 'fufesou/rustdesk' }}
+      SOURCE: ${{ matrix.version == 'master' && '0d0ed8b3ebaffb79f996c24dd583f84fc1c8ce37' || '9b36a1b653501c882e333a32d384ada8ea4f7fb6' }}
+      BUILD: ${{ matrix.version == 'master' && '50644754883' || '50734170149' }}
+      MODE: ${{ matrix.version }}
       LOGIN: ${{ matrix.login }}
-      CYCLES: ${{ matrix.cycles }}
-      GDM_LAYOUT: ${{ matrix.keyboard }}
+      CYCLES: 2
       RELEASE: noble
       PR118_BACKEND: installed-wayland
     steps:
@@ -56,6 +58,12 @@ jobs:
           path: inputs
           sparse-checkout: e2e/pr120
           persist-credentials: false
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          ref: 050eaa057c84756a0737ac446dddc9d8002d35f9
+          path: console
+          sparse-checkout: e2e/pr119
+          persist-credentials: false
       - name: Verify the source and digest of the CI deb
         env:
           GH_TOKEN: ${{ github.token }}
@@ -64,6 +72,7 @@ jobs:
           mkdir "$RUNNER_TEMP/evidence"
           PYTHONPATH=inputs/e2e/pr120 python3 - <<'PY'
           import inputs, os
+          inputs.REPO = os.environ['BUILD_REPO']
           inputs.BUILDS['host'] = (int(os.environ['BUILD']), os.environ['SOURCE'], '1.5.5')
           inputs.fetch('host', 'deb', inputs.TEMP / 'host')
           PY
@@ -75,17 +84,15 @@ jobs:
           sudo setfacl -m "u:$(id -u):rw" /dev/kvm
           fixture=guest/e2e/pr118
           cp e2e/17744/gnome.sh "$fixture/guest_desktop.sh"
-          if [[ "$GDM_LAYOUT" == us ]]; then
-            sed -i 's/^XKBLAYOUT="de"/XKBLAYOUT="us"/' "$fixture/guest_desktop.sh"
-          fi
+          sed -i 's| -display none | -display none -qmp unix:$state/monitor,server=on,wait=off |' "$fixture/boot_guest.sh"
           sed -i "s/^image=noble-/image=$RELEASE-/;s|cloud-images.ubuntu.com/noble/current|cloud-images.ubuntu.com/$RELEASE/current|" "$fixture/boot_guest.sh"
           bash "$fixture/boot_guest.sh" "$RUNNER_TEMP/guest" "$RUNNER_TEMP/host/"*.deb legacy
-      - name: Test repeated Legacy logins across GNOME logout
+      - name: Verify native German characters at the login screen before and after logout
         run: |
           deps="$RUNNER_TEMP/deps"
           python3 -m pip install --target "$deps" --only-binary=:all: grpcio-tools==1.76.0 imageio-ffmpeg==0.6.0
           PYTHONPATH="$deps" python3 -m grpc_tools.protoc -Ilibs/base/protos "--python_out=$deps" libs/base/protos/message.proto
-          export PYTHONPATH="$deps:$GITHUB_WORKSPACE/controller/e2e/pr116:$GITHUB_WORKSPACE/inputs/e2e/pr120"
+          export PYTHONPATH="$deps:$GITHUB_WORKSPACE/controller/e2e/pr116:$GITHUB_WORKSPACE/inputs/e2e/pr120:$GITHUB_WORKSPACE/console/e2e/pr119"
           python3 -u e2e/17744/gnome.py
       - name: Collect allowlisted session diagnostics
         if: always()

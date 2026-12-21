@@ -10,7 +10,7 @@ import dbus
 
 ACCESS = "org.a11y.atspi.Accessible"
 ROOT = "/org/a11y/atspi/accessible/root"
-SAMPLES = {"-/yz@": "exact", 'ß-zy"': "US positions", "rdtester": "account", "": "empty"}
+SAMPLES = {"äöüß": "exact", 'ß-zy"': "US positions", "rdtester": "account", "": "empty"}
 
 
 def environment(pid):

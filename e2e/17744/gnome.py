@@ -7,6 +7,7 @@ import subprocess
 import time
 
 from capture import verify_capture
+from wayland_consent import qmp, virtual_console
 from controller import HOST, LEFT_DOWN, LEFT_UP, MOUSE_MOVE, PORT, Session, decode_frame, proto
 
 GUEST = Path(os.environ["RUNNER_TEMP"]) / "guest"
@@ -16,6 +17,7 @@ SSH = [
     "-o", f"UserKnownHostsFile={GUEST / 'known_hosts'}", "e2e@127.0.0.1",
 ]
 TEXT = "-/yz@"
+SUFFIX = "äöüß"
 
 
 def guest(phase):
@@ -92,6 +94,19 @@ def observe(stage):
         print(f"GDM inspection unavailable at {stage}, exit {result.returncode}")
 
 
+def greeter_text(session, text):
+    if os.environ["MODE"] != "local":
+        type_text(session, text)
+        return
+    # Positions of the four dedicated German keys on the emulated keyboard.
+    keys = {"ä": "apostrophe", "ö": "semicolon", "ü": "bracket_left", "ß": "minus"}
+    with virtual_console(GUEST / "monitor") as stream:
+        for char in text:
+            key = {"type": "qcode", "data": keys.get(char, char)}
+            qmp(stream, "send-key", keys=[key], **{"hold-time": 65})
+            time.sleep(0.15)
+
+
 def login(password, sample):
     guest("greeter")
     with socket.socket() as sock:
@@ -100,10 +115,10 @@ def login(password, sample):
         inspect_prompt(session, display, "before username")
         observe("start")
         if sample:
-            type_text(session, TEXT)
-            time.sleep(0.6)
+            greeter_text(session, SUFFIX)
+            time.sleep(0.9)
             observe("sample")
-            for _ in TEXT:
+            for _ in SUFFIX:
                 session.press_key(proto.Backspace)
                 time.sleep(0.14)
         type_text(session, "rdtester")
@@ -111,12 +126,12 @@ def login(password, sample):
         time.sleep(3)
         inspect_prompt(session, display, "after username")
         observe("ready")
-        type_text(session, password)
+        greeter_text(session, password)
         session.press_key(proto.Return)
         print("Submitted a disposable account through the native GDM prompt")
         time.sleep(2)
     guest("user")
-    print("PASS: GDM accepted the Legacy login and opened GNOME Wayland")
+    print("PASS: GDM accepted the test login and opened GNOME Wayland")
 
 
 def check_desktop():
@@ -140,7 +155,7 @@ def check_desktop():
 
 
 def set_password(sensitive):
-    password = secrets.token_hex(10) + (TEXT if sensitive else "")
+    password = secrets.token_hex(10) + (SUFFIX if sensitive else "")
     subprocess.run(SSH + ["sudo chpasswd"], input=f"rdtester:{password}\n",
                    text=True, check=True, timeout=15)
     return password
@@ -150,7 +165,7 @@ def main():
     os.environ["RD_E2E_PASSWORD"] = (GUEST / "share/password").read_text().strip()
     scenario = os.environ["LOGIN"]
     print(f"GDM scenario: {scenario}")
-    sensitive = scenario == "layout-sensitive"
+    sensitive = scenario == "native"
     password = set_password(sensitive)
     cycles = int(os.environ["CYCLES"])
     for cycle in range(1, cycles + 1):
@@ -159,7 +174,7 @@ def main():
         check_desktop()
         if cycle < cycles:
             if cycle == 1 and scenario == "after-logout":
-                print("GDM scenario: switch to a layout-sensitive password before logout")
+                print("GDM scenario: switch to native German characters before logout")
                 sensitive = True
                 password = set_password(sensitive)
             guest("logout")
