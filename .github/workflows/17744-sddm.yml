@@ -20,7 +20,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {version: previous, layout: us}
+          - {version: master, layout: de}
+          - {version: previous, layout: de}
     env:
       BUILD_REPO: ${{ matrix.version == 'master' && 'rustdesk/rustdesk' || 'fufesou/rustdesk' }}
       SOURCE: ${{ matrix.version == 'master' && '0d0ed8b3ebaffb79f996c24dd583f84fc1c8ce37' || '9b36a1b653501c882e333a32d384ada8ea4f7fb6' }}
