@@ -95,7 +95,7 @@ def check_local_greeter():
             return
         if elapsed >= GREETER_TIMEOUT:
             display_status()
-            raise TimeoutError("GDM console stayed black before a RustDesk connection")
+            raise TimeoutError("GDM console stayed black before any input or remote connection")
         time.sleep(2)
 
 
@@ -208,9 +208,10 @@ def check_desktop():
 
 
 def main():
-    os.environ["RD_E2E_PASSWORD"] = (GUEST / "share/password").read_text().strip()
     remote = os.environ["REMOTE"]
-    assert remote in ("desktop", "greeter", "both")
+    assert remote in ("local", "both")
+    if remote == "both":
+        os.environ["RD_E2E_PASSWORD"] = (GUEST / "share/password").read_text().strip()
     print(f"GDM scenario: remote {remote}, hex login control")
     password = secrets.token_hex(10)
     subprocess.run(SSH + ["sudo chpasswd"], input=f"rdtester:{password}\n",
@@ -220,18 +221,16 @@ def main():
         print(f"GDM login and desktop check {cycle}/{cycles}")
         guest("greeter")
         check_local_greeter()
-        if remote == "desktop":
+        if remote == "local":
             local_login(password)
-        else:
-            login(password)
-        if remote == "greeter":
             guest("target")
             time.sleep(6)
         else:
+            login(password)
             check_desktop()
         if cycle < cycles:
             guest("logout")
-            print("Requested GNOME logout without restarting RustDesk")
+            print("Requested GNOME logout from the active user session")
     print(f"PASS: {cycles} native GDM logins with remote {remote} across logout")
 
 

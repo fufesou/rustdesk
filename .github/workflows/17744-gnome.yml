@@ -1,4 +1,4 @@
-name: GDM 46 remote and local session comparison 17744
+name: GDM 46 logout on clean Ubuntu, master and PR 17744
 on:
   push:
     branches: [e2e/17744-gdm-console]
@@ -19,12 +19,24 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        remote: [greeter, desktop, both]
+        include:
+          - {version: clean, remote: local}
+          - version: master
+            remote: both
+            repo: rustdesk/rustdesk
+            source: '0d0ed8b3ebaffb79f996c24dd583f84fc1c8ce37'
+            build: '50644754883'
+          - version: pr
+            remote: both
+            repo: fufesou/rustdesk
+            source: '9b36a1b653501c882e333a32d384ada8ea4f7fb6'
+            build: '50734170149'
     env:
-      SOURCE: '9b36a1b653501c882e333a32d384ada8ea4f7fb6'
-      BUILD: '50734170149'
+      SOURCE: ${{ matrix.source }}
+      BUILD: ${{ matrix.build }}
+      BUILD_REPO: ${{ matrix.repo }}
       REMOTE: ${{ matrix.remote }}
-      CYCLES: 14
+      CYCLES: 18
       RELEASE: noble
       PR118_BACKEND: installed-wayland
     steps:
@@ -58,7 +70,15 @@ jobs:
           path: console
           sparse-checkout: e2e/pr119
           persist-credentials: false
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        if: matrix.version == 'clean'
+        with:
+          ref: 14698ced122cdd9225ccd31434e86f7d633293e3
+          path: clean
+          sparse-checkout: e2e/17744
+          persist-credentials: false
       - name: Verify the source and digest of the CI deb
+        if: matrix.version != 'clean'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -66,20 +86,28 @@ jobs:
           mkdir "$RUNNER_TEMP/evidence"
           PYTHONPATH=inputs/e2e/pr120 python3 - <<'PY'
           import inputs, os
+          inputs.REPO = os.environ["BUILD_REPO"]
           inputs.BUILDS['host'] = (int(os.environ['BUILD']), os.environ['SOURCE'], '1.5.5')
           inputs.fetch('host', 'deb', inputs.TEMP / 'host')
           PY
-      - name: Install RustDesk in a KVM guest with GDM and GNOME
+      - name: Start a KVM guest with GDM and GNOME
         run: |
           test -c /dev/kvm
           sudo apt-get update -qq
           sudo apt-get install -y -qq acl cloud-image-utils qemu-system-x86 qemu-utils tesseract-ocr tesseract-ocr-eng
           sudo setfacl -m "u:$(id -u):rw" /dev/kvm
           fixture=guest/e2e/pr118
-          cp e2e/17744/gnome.sh "$fixture/guest_desktop.sh"
           sed -i 's| -display none | -display none -qmp unix:$state/monitor,server=on,wait=off |' "$fixture/boot_guest.sh"
           sed -i "s/^image=noble-/image=$RELEASE-/;s|cloud-images.ubuntu.com/noble/current|cloud-images.ubuntu.com/$RELEASE/current|" "$fixture/boot_guest.sh"
-          bash "$fixture/boot_guest.sh" "$RUNNER_TEMP/guest" "$RUNNER_TEMP/host/"*.deb legacy
+          if [[ $REMOTE == local ]]; then
+            echo "Runner $ImageOS $ImageVersion $RUNNER_ARCH, clean guest $RELEASE"
+            cp clean/e2e/17744/gnome.sh "$fixture/guest_desktop.sh"
+            sed -i '/^package=/d; /^cp "\$package" /d; /share\/password/d; s/^mode=\$3$/mode=$2/' "$fixture/boot_guest.sh"
+            bash "$fixture/boot_guest.sh" "$RUNNER_TEMP/guest" legacy
+          else
+            cp e2e/17744/gnome.sh "$fixture/guest_desktop.sh"
+            bash "$fixture/boot_guest.sh" "$RUNNER_TEMP/guest" "$RUNNER_TEMP/host/"*.deb legacy
+          fi
       - name: Compare the GDM console before reconnecting across logout
         run: |
           deps="$RUNNER_TEMP/deps"
