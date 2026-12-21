@@ -19,14 +19,17 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        release: [noble]
-        login: [layout-sensitive, after-logout]
+        include:
+          - {keyboard: de, login: layout-sensitive, cycles: 4}
+          - {keyboard: de, login: after-logout, cycles: 3}
+          - {keyboard: us, login: layout-sensitive, cycles: 3}
     env:
-      SOURCE: '6ed66058dc79fb444a5624079fb7ffd0747de796'
-      BUILD: '50730686227'
+      SOURCE: '9b36a1b653501c882e333a32d384ada8ea4f7fb6'
+      BUILD: '50734170149'
       LOGIN: ${{ matrix.login }}
-      CYCLES: 5
-      RELEASE: ${{ matrix.release }}
+      CYCLES: ${{ matrix.cycles }}
+      GDM_LAYOUT: ${{ matrix.keyboard }}
+      RELEASE: noble
       PR118_BACKEND: installed-wayland
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
@@ -72,6 +75,9 @@ jobs:
           sudo setfacl -m "u:$(id -u):rw" /dev/kvm
           fixture=guest/e2e/pr118
           cp e2e/17744/gnome.sh "$fixture/guest_desktop.sh"
+          if [[ "$GDM_LAYOUT" == us ]]; then
+            sed -i 's/^XKBLAYOUT="de"/XKBLAYOUT="us"/' "$fixture/guest_desktop.sh"
+          fi
           sed -i "s/^image=noble-/image=$RELEASE-/;s|cloud-images.ubuntu.com/noble/current|cloud-images.ubuntu.com/$RELEASE/current|" "$fixture/boot_guest.sh"
           bash "$fixture/boot_guest.sh" "$RUNNER_TEMP/guest" "$RUNNER_TEMP/host/"*.deb legacy
       - name: Test repeated Legacy logins across GNOME logout

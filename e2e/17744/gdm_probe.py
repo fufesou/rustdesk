@@ -70,7 +70,7 @@ def system_keyboard():
     localed = dbus.SystemBus().get_object(endpoint, "/org/freedesktop/locale1", introspect=False)
     props = localed.GetAll(endpoint, dbus_interface="org.freedesktop.DBus.Properties", timeout=3)
     layout = str(props["X11Layout"])
-    print("GDM system keyboard: German" if layout == "de" else "GDM system keyboard: other")
+    print("GDM system keyboard:", {"de": "German", "us": "US"}.get(layout, "other"))
     print("GDM system keyboard fields present:",
           all(key in props for key in ("X11Model", "X11Layout", "X11Variant", "X11Options")))
 

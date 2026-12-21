@@ -121,7 +121,7 @@ check_environment() {
         session_command "$user" env DCONF_PROFILE=gdm gsettings get org.gnome.login-screen disable-user-list |
             grep -qx true
     fi
-    echo "PASS: GNOME Shell on Wayland with German input ($user)"
+    echo "PASS: GNOME Shell on Wayland with German desktop settings ($user)"
 }
 
 wait_listener() {
