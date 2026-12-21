@@ -51,6 +51,16 @@ class Sender extends RustdeskImpl {
     }
     return super.sessionSendMouse(sessionId: sessionId, msg: msg, hint: hint);
   }
+
+  @override
+  Future<void> sessionSendPointer(
+      {required SessionID sessionId, required String msg, dynamic hint}) {
+    final value = jsonDecode(msg)['v'];
+    if (value['t'] == 'scale') {
+      print('MOUSE scale=${value['v']} lastSubmittedX=$lastX');
+    }
+    return super.sessionSendPointer(sessionId: sessionId, msg: msg, hint: hint);
+  }
 }
 
 class DirectSession {
@@ -216,6 +226,63 @@ Future<void> checkTarget(Listener input, Sender sender) async {
 int hostX(int x) =>
     Platform.isMacOS ? (x / gFFI.ffiModel.pi.displays.first.scale).floor() : x;
 
+void hoverPair(Listener input) {
+  for (final x in [dragStart, dragEnd]) {
+    input.onPointerHover!(PointerHoverEvent(
+        kind: PointerDeviceKind.mouse, position: point(x)));
+  }
+}
+
+Future<void> checkScroll(Listener input, Sender sender) async {
+  for (final takeover in [false, true]) {
+    final start = sender.buttons.length;
+    final moves = sender.moves;
+    // Keep all events in one turn so the first native call is still in flight.
+    hoverPair(input);
+    input.onPointerSignal!(
+        const PointerScrollEvent(scrollDelta: Offset(0, 100)));
+    input.onPointerPanZoomStart!(const PointerPanZoomStartEvent());
+    input.onPointerPanZoomUpdate!(
+        const PointerPanZoomUpdateEvent(panDelta: Offset(0, 20)));
+    final wheel = gFFI.inputModel.scroll(1);
+    if (takeover) gFFI.cursorModel.gotMouseControl = false;
+    await wheel;
+    final sent = sender.buttons.sublist(start);
+    final target = takeover ? dragStart : dragEnd;
+    int observedX() => int.parse(trace
+        .readAsLinesSync()
+        .lastWhere((line) => line.startsWith('move '))
+        .split(' ')
+        .last);
+    await waitUntil(() => (observedX() - hostX(target)).abs() <= tolerance,
+        'scroll target not reached');
+    await Future<void>.delayed(settle);
+    final observed = observedX();
+    print('MOUSE scroll takeover=$takeover moves=${sender.moves - moves} '
+        'x=${sender.lastX} hostX=$observed events=$sent');
+    expect(sender.moves - moves, takeover ? 1 : 2);
+    expect(sender.lastX, closeTo(target, tolerance));
+    expect(observed, closeTo(hostX(target), tolerance));
+    if (takeover) {
+      expect(sent, isEmpty);
+    } else {
+      expect(sent, containsAllInOrder(['wheel', 'trackpad', 'wheel']));
+    }
+  }
+}
+
+Future<void> observeWindowsPinch(Listener input, Sender sender) async {
+  final moves = sender.moves;
+  hoverPair(input);
+  input.onPointerPanZoomStart!(const PointerPanZoomStartEvent());
+  input.onPointerPanZoomUpdate!(const PointerPanZoomUpdateEvent(scale: 1.25));
+  await Future<void>.delayed(settle);
+  input.onPointerPanZoomEnd!(const PointerPanZoomEndEvent());
+  await Future<void>.delayed(settle);
+  expect(sender.moves - moves, 2);
+  expect(sender.lastX, closeTo(dragEnd, tolerance));
+}
+
 void main() {
   testWidgets('High rate absolute motion through the native RustDesk session',
       (tester) async {
@@ -250,6 +317,10 @@ void main() {
         // Keep measurements at every rate even when a baseline drag reverses.
         expect(minimumSteps.values, everyElement(greaterThan(0)),
             reason: 'Minimum observed step in px per input rate $minimumSteps');
+        if (fixed) {
+          if (Platform.isWindows) await observeWindowsPinch(listener, sender);
+          await checkScroll(listener, sender);
+        }
         return true;
       } finally {
         await session.close();
