@@ -56,7 +56,7 @@ def center_range(pixels, width, height):
     return min(center), max(center)
 
 
-def local_console():
+def local_console(*, detail=False):
     with tempfile.TemporaryDirectory(dir=GUEST) as folder:
         image = Path(folder) / "greeter.ppm"
         with virtual_console(GUEST / "monitor") as console:
@@ -65,6 +65,8 @@ def local_console():
         assert magic == b"P6" and depth == b"255"
         width, height = map(int, size.split())
         assert len(pixels) == width * height * 3
+        if detail:
+            print("GDM display probe: entire frame range", min(pixels), max(pixels))
         return center_range(pixels, width, height)
 
 
@@ -85,7 +87,26 @@ def display_status():
     subprocess.run(SSH + [command], check=True, timeout=10)
 
 
+def switch_guest_vt():
+    command = """set -eu
+    sid=$(loginctl show-seat seat0 -p ActiveSession --value)
+    test "$(loginctl show-session "$sid" -p Class --value)" = greeter
+    vt=$(loginctl show-session "$sid" -p VTNr --value)
+    test "$vt" -gt 0
+    test "$vt" -ne 6
+    sudo chvt 6
+    sleep 2
+    test "$(cat /sys/class/tty/tty0/active)" = tty6
+    sudo chvt "$vt"
+    test "$(cat /sys/class/tty/tty0/active)" = tty"$vt"
+    """
+    subprocess.run(SSH + [command], check=True, timeout=20)
+    time.sleep(6)
+    print("GDM center after switching away and back:", local_console(detail=True))
+
+
 def diagnose_black_console():
+    local_console(detail=True)
     display_status()
     probe = Path(__file__).with_name("gdm_state.py").read_bytes()
     result = subprocess.run(SSH + ["sudo -u gdm python3 -"], input=probe, timeout=18)
@@ -100,6 +121,7 @@ def diagnose_black_console():
     subprocess.run(SSH + ["sudo systemctl stop rustdesk"], check=True, timeout=30)
     time.sleep(8)
     print("GDM center after stopping RustDesk:", local_console())
+    switch_guest_vt()
 
 
 def check_local_greeter():
@@ -184,34 +206,65 @@ def legacy_desktop(session, display):
     time.sleep(0.6)
 
 
+def logout_while_stopped():
+    command = """set -eu
+    sudo systemctl stop rustdesk
+    test "$(systemctl show rustdesk -p ActiveState --value)" = inactive
+    test -z "$(sudo ss -Hltn '( sport = :21118 )')"
+    echo "Requested GNOME logout with RustDesk stopped"
+    runtime=/run/user/$(id -u rdtester)
+    sudo -u rdtester env XDG_RUNTIME_DIR="$runtime" DBUS_SESSION_BUS_ADDRESS="unix:path=$runtime/bus" \
+        gnome-session-quit --logout --no-prompt
+    for attempt in {1..75}; do
+        sid=$(loginctl show-seat seat0 -p ActiveSession --value)
+        if [[ -n $sid && $(loginctl show-session "$sid" -p Class --value) == greeter ]] &&
+            [[ $(loginctl show-session "$sid" -p Type --value) == wayland ]] &&
+            pgrep -x -u gdm gnome-shell >/dev/null; then
+            sleep 10
+            test "$(systemctl show rustdesk -p ActiveState --value)" = inactive
+            test -z "$(sudo ss -Hltn '( sport = :21118 )')"
+            echo "GDM display probe: greeter active with RustDesk stopped"
+            exit 0
+        fi
+        sleep 1
+    done
+    echo "Missing active Wayland greeter with service stopped" >&2
+    exit 1
+    """
+    subprocess.run(SSH + [command], check=True, timeout=125)
+    check_local_greeter()
+    command = """set -eu
+    sudo systemctl start rustdesk
+    systemctl show rustdesk -p InvocationID --value > "$HOME/service-invocation"
+    echo "GDM display probe: restarted service after checking console"
+    """
+    subprocess.run(SSH + [command], check=True, timeout=35)
+
+
 def check_desktop(mode, last):
     with socket.socket() as sock:
         session, display = connect(sock)
-        if mode == "view":
+        if mode.startswith("view"):
             local_desktop()
         else:
             legacy_desktop(session, display)
         check_marker(session, display, True)
         guest("matched")
         print("PASS: remote and guest GTK markers both verified")
-        if mode == "connected" and not last:
-            guest("logout")
-            print("Requested GNOME logout with the RustDesk connection open")
-            guest("greeter")
-            return
         session.disconnect()
-        if mode == "settled" and not last:
-            print("Waiting 12 seconds between disconnect and logout")
-            time.sleep(12)
-        if not last:
-            guest("logout")
-            print("Requested GNOME logout after disconnect")
-            guest("greeter")
+    if last:
+        return
+    if mode.endswith("-stopped"):
+        logout_while_stopped()
+    else:
+        guest("logout")
+        print("Requested GNOME logout after disconnect with RustDesk running")
+    guest("greeter")
 
 
 def main():
     mode = os.environ["REMOTE"]
-    assert mode in ("view", "immediate", "settled", "connected")
+    assert mode in ("view", "control", "view-stopped", "control-stopped")
     os.environ["RD_E2E_PASSWORD"] = (GUEST / "share/password").read_text().strip()
     print(f"GDM scenario: {mode}, QEMU keyboard login, RustDesk desktop")
     password = secrets.token_hex(10)
@@ -222,6 +275,9 @@ def main():
     for cycle in range(1, cycles + 1):
         print(f"GDM login and desktop check {cycle}/{cycles}")
         check_local_greeter()
+        if cycle == 1:
+            probe = Path(__file__).with_name("gdm_state.py").read_bytes()
+            subprocess.run(SSH + ["sudo python3 - current"], input=probe, check=True, timeout=16)
         local_login(password)
         check_desktop(mode, cycle == cycles)
     print(f"PASS: {cycles} native GDM logins with desktop mode {mode}")

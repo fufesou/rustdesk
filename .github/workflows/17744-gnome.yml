@@ -1,4 +1,4 @@
-name: GDM 46 desktop disconnect and logout comparison 17744
+name: GDM 46 service stop before logout 17744
 on:
   push:
     branches: [e2e/17744-gdm-console]
@@ -19,7 +19,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        remote: [view, immediate, settled, connected]
+        remote: [view, control, view-stopped, control-stopped]
     env:
       SOURCE: '9b36a1b653501c882e333a32d384ada8ea4f7fb6'
       BUILD: '50734170149'

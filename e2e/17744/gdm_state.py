@@ -35,7 +35,7 @@ def inspect(bus, name, properties):
         print("GDM display probe:", name, error.get_dbus_name())
 
 
-def inspect_journal():
+def inspect_journal(current_only):
     import json
     import re
     from collections import Counter
@@ -49,8 +49,10 @@ def inspect_journal():
         r"org\.(?:gnome|freedesktop)\.[A-Za-z.]+|(?:[A-Za-z0-9_]+/){1,3}[A-Za-z0-9_.-]+\.js:[0-9]+"
     )
     uid = str(pwd.getpwnam("gdm").pw_uid)
+    current = subprocess.check_output(["pgrep", "-x", "-u", uid, "gnome-shell"], text=True).split()
+    print("GDM display probe: active greeter shell count", len(current))
     raw = subprocess.check_output(["journalctl", "-b", "--since", "150 seconds ago", "--no-pager",
-                                   "-o", "json", "--output-fields=MESSAGE,_COMM,_UID"])
+                                   "-o", "json", "--output-fields=MESSAGE,_COMM,_UID,_PID"])
     rows = Counter()
     for line in raw.splitlines():
         record = json.loads(line)
@@ -59,6 +61,10 @@ def inspect_journal():
                         "systemd", "gdm-session-wor", "gdm-wayland-ses", "rustdesk", "gsd-power"):
             continue
         role = "greeter" if record.get("_UID") == uid else "system" if record.get("_UID") == "0" else "user"
+        if name == "gnome-shell" and role == "greeter":
+            role = "current" if record.get("_PID") in current else "previous"
+        if current_only and role != "current":
+            continue
         message = record.get("MESSAGE", "")
         if not isinstance(message, str):
             continue
@@ -69,8 +75,8 @@ def inspect_journal():
         print(f"GDM event: {role} {name} {tags} ({count})")
 
 
-if sys.argv[1:] == ["journal"]:
-    inspect_journal()
+if sys.argv[1:] in (["journal"], ["current"]):
+    inspect_journal(sys.argv[1] == "current")
     sys.exit(0)
 
 bus = shell_bus()
