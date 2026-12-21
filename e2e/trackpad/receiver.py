@@ -3,17 +3,18 @@
 import time
 
 from cases import broadcast
-from ime import shell, wait_for
+from ime import APP, shell, wait_for
 
 CONTINUING_STROKES_API = 26
 SETTLE = 0.65
 DOWN, UP, MOVE, CANCEL = "0", "1", "2", "3"
+WITHOUT_START = ("orphan", "extra-end", "extra-update")
 CHECKS = (
     ("normal pan", "valid", "pan"),
+    ("orphan end", "extra-end", "none"),
     ("open pan", "interrupt", "open"),
     ("replace interrupted pan", "restart", "pan"),
     ("orphan update", "orphan", "none"),
-    ("orphan end", "extra-end", "none"),
     ("interrupt before first move", "extra-start-break", "none"),
     ("pan after idle interrupt", "valid", "pan"),
     ("interrupt active pan", "extra-live-break", "release"),
@@ -30,15 +31,33 @@ CHECKS = (
 )
 
 
-def observed_events(command):
+def observed_events(command, shade_open, elapsed):
     if broadcast("receiver-" + command) != "sent":
         raise RuntimeError(f"Failed to dispatch {command}")
     time.sleep(SETTLE)
+    panel = shade_open()
+    # On master an orphan can dispatch a swipe timed from a previous START.
+    # Preserve the early shade observation and let that swipe finish before
+    # returning to the app or starting a different measurement.
+    if elapsed:
+        time.sleep(elapsed)
+        panel = shade_open() or panel
     result = broadcast("receiver-read")
     if not result.startswith("touches-"):
         raise RuntimeError(f"Could not observe {command}")
     values = result.removeprefix("touches-").strip(",")
-    return values.split(",") if values else []
+    return (values.split(",") if values else []), panel
+
+
+def restore_focus():
+    def app_focused():
+        focus = [line for line in shell("dumpsys", "window").splitlines()
+                 if "mCurrentFocus=" in line]
+        if any("NotificationShade" in line for line in focus):
+            shell("cmd", "statusbar", "collapse")
+        return any(APP in line for line in focus)
+
+    wait_for("Gesture target did not regain focus", app_focused)
 
 
 def expected_events(kind, events, api):
@@ -64,15 +83,17 @@ def split_receiver_checks(suite, service, shade_open):
     shell("settings", "put", "secure", "accessibility_enabled", "1")
     wait_for("Receiver unavailable", lambda: broadcast("receiver-init") == "listening")
     time.sleep(SETTLE)
+    opened_at = time.monotonic()
     for name, command, kind in CHECKS:
-        events = observed_events(command)
-        panel = shade_open()
+        now = time.monotonic()
+        if command not in WITHOUT_START:
+            opened_at = now
+        events, panel = observed_events(command, shade_open, now - opened_at)
         ok = not panel and expected_events(kind, events, suite.api)
         outcome = "PASS" if ok else "FAIL"
         if suite.label == "master" and not ok:
             outcome = "REPRODUCED"
         suite.record(name, outcome, {"events": events, "shade": panel})
         if panel:
-            shell("cmd", "statusbar", "collapse")
-            wait_for("Panel still open", lambda: not shade_open())
+            restore_focus()
     shell("settings", "put", "secure", "enabled_accessibility_services", '""')
