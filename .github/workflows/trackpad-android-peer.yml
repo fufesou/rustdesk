@@ -1,0 +1,67 @@
+name: Android trackpad peer compatibility
+
+on:
+  push:
+    branches: [e2e/pr15650-android-trackpad]
+    paths:
+      - .github/workflows/trackpad-android-peer.yml
+      - e2e/android-peer/*.py
+      - e2e/android-peer/*.java
+
+permissions:
+  actions: read
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  verify:
+    if: github.repository == 'fufesou/rustdesk'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          persist-credentials: false
+          sparse-checkout: e2e/android-peer
+      - name: Compile the independent foreground touch target
+        run: |
+          set -euo pipefail
+          build="$ANDROID_HOME/build-tools/35.0.0"
+          jar="$ANDROID_HOME/platforms/android-34/android.jar"
+          root="$RUNNER_TEMP/target"
+          mkdir -p "$root/classes"
+          javac -source 8 -target 8 -classpath "$jar" -d "$root/classes" e2e/android-peer/TouchTarget.java
+          cd "$root"
+          cat > AndroidManifest.xml <<'XML'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="org.rustdesk.test">
+            <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="31"/>
+            <application android:theme="@android:style/Theme.Material.Light.NoActionBar">
+              <activity android:name=".TouchTarget" android:exported="true" />
+            </application>
+          </manifest>
+          XML
+          "$build/aapt2" link -I "$jar" --manifest AndroidManifest.xml -o target-base.apk
+          "$build/d8" --min-api 24 --lib "$jar" --output . classes/org/rustdesk/test/*.class
+          zip -q target-base.apk classes.dex
+          "$build/zipalign" 4 target-base.apk aligned.apk
+          export SIGN_PASS="$(openssl rand -hex 18)"
+          keytool -genkeypair -alias runner -keystore runner.p12 -storepass:env SIGN_PASS \
+            -keyalg RSA -keysize 2048 -validity 2 -dname 'CN=Temporary test'
+          "$build/apksigner" sign --ks runner.p12 --ks-pass env:SIGN_PASS --out target.apk aligned.apk
+          "$build/apksigner" verify target.apk
+      - name: Record release hashes and verify the APK signing certificates
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd "$RUNNER_TEMP"
+          for pair in 1.2.3-aarch64 1.3.7-x86_64 1.3.8-x86_64; do
+            apk="rustdesk-$pair-signed.apk"
+            gh release download "${pair%-*}" -R rustdesk/rustdesk -p "$apk"
+            "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$apk" \
+              | grep -F 'certificate SHA-256 digest:' | tee -a releases.txt
+            sha256sum "$apk" | tee -a releases.txt
+          done
+          cat releases.txt >> "$GITHUB_STEP_SUMMARY"
