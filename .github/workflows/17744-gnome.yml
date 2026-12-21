@@ -20,12 +20,10 @@ jobs:
       fail-fast: false
       matrix:
         release: [noble]
-        version: [candidate, master]
-        login: [hex, after-logout]
+        login: [layout-sensitive, after-logout]
     env:
-      SOURCE: ${{ matrix.version == 'master' && '0d0ed8b3ebaffb79f996c24dd583f84fc1c8ce37' || '03edbeaf4f1adce87dad90a43abddc5f9c9f7d79' }}
-      BUILD: ${{ matrix.version == 'master' && '50644754883' || '50656328460' }}
-      BUILD_REPO: ${{ matrix.version == 'master' && 'rustdesk/rustdesk' || 'fufesou/rustdesk' }}
+      SOURCE: 'c105d905bf58156a5bff33a703a76c885cbd6844'
+      BUILD: '50728964503'
       LOGIN: ${{ matrix.login }}
       CYCLES: 5
       RELEASE: ${{ matrix.release }}
@@ -63,7 +61,6 @@ jobs:
           mkdir "$RUNNER_TEMP/evidence"
           PYTHONPATH=inputs/e2e/pr120 python3 - <<'PY'
           import inputs, os
-          inputs.REPO = os.environ['BUILD_REPO']
           inputs.BUILDS['host'] = (int(os.environ['BUILD']), os.environ['SOURCE'], '1.5.5')
           inputs.fetch('host', 'deb', inputs.TEMP / 'host')
           PY
