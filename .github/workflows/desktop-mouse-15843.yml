@@ -20,7 +20,7 @@ jobs:
         source: ${{ fromJSON(contains(github.event.head_commit.message, '[compare]') && '["master","fix"]' || '["fix"]') }}
     env:
       CASE: ${{ matrix.source }}
-      SOURCE_SHA: ${{ matrix.source == 'fix' && 'd0abba7fbdff46ccc3af0d600895b42de4fa8aa3' || 'ce7424b360ac757a23796f218100bed6f667d576' }}
+      SOURCE_SHA: ${{ matrix.source == 'fix' && 'a4dd1ad690787d7a6a37882764e37395656d6510' || 'ce7424b360ac757a23796f218100bed6f667d576' }}
       HOST_VERSION: ${{ matrix.runner == 'windows-2022' && '1.4.9' || '1.5.5' }}
       FLUTTER_SUPPRESS_ANALYTICS: 'true'
     steps:
