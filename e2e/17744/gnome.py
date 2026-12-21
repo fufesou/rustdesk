@@ -7,7 +7,7 @@ import subprocess
 import time
 
 from capture import verify_capture
-from controller import HOST, PORT, Session, proto
+from controller import HOST, PORT, Session, decode_frame, proto
 
 GUEST = Path(os.environ["RUNNER_TEMP"]) / "guest"
 SSH = [
@@ -39,14 +39,38 @@ def type_text(session, text):
         time.sleep(0.14)
 
 
+def wait_for_password_prompt(session, display):
+    # Only inspect pre-login frames in memory. Never print the image or OCR text.
+    def password_field(message):
+        if not message.HasField("video_frame"):
+            return False
+        for frame in message.video_frame.vp8s.frames:
+            if frame.key:
+                pixels = decode_frame(frame.data, display, "scale=1920:1440:flags=lanczos,negate")
+                ppm = b"P6\n1920 1440\n255\n" + pixels
+                ocr = subprocess.run(["tesseract", "stdin", "stdout", "--psm", "11"],
+                                     input=ppm, capture_output=True, check=True, timeout=10)
+                text = ocr.stdout.lower()
+                if b"password" in text or b"passwort" in text:
+                    return True
+                time.sleep(0.4)
+                session.send(proto.Message(misc=proto.Misc(refresh_video=True)))
+        return False
+
+    session.send(proto.Message(misc=proto.Misc(refresh_video=True)))
+    session.wait_for("GDM password field in the remote video", password_field)
+    print("PASS: confirmed GDM password prompt in the remote video")
+
+
 def login(password):
     guest("greeter")
     with socket.socket() as sock:
-        session, _ = connect(sock)
-        time.sleep(1)
+        session, display = connect(sock)
+        time.sleep(2)
         type_text(session, "rdtester")
         session.press_key(proto.Return)
-        time.sleep(2)
+        time.sleep(1)
+        wait_for_password_prompt(session, display)
         type_text(session, password)
         session.press_key(proto.Return)
         print("Submitted a disposable account through the native GDM prompt")
@@ -72,7 +96,9 @@ def check_desktop():
 
 def main():
     os.environ["RD_E2E_PASSWORD"] = (GUEST / "share/password").read_text().strip()
-    password = secrets.token_hex(10) + TEXT
+    plain = os.environ["SCENARIO"] == "candidate-plain-login"
+    print("GDM scenario: ASCII login control" if plain else "GDM scenario: layout-sensitive login")
+    password = secrets.token_hex(10) + ("" if plain else TEXT)
     subprocess.run(SSH + ["sudo chpasswd"], input=f"rdtester:{password}\n",
                    text=True, check=True, timeout=15)
     for cycle in (1, 2):

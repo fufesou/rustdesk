@@ -229,6 +229,17 @@ diagnostics() {
     sudo journalctl -b -u rustdesk --no-pager -o cat |
         awk 'match($0, /Uinput layout unavailable|Uinput layout refresh failed|Cannot determine the active XKB group|Uinput layout refresh exceeded|greeter --server did not stay up/) { print substr($0,RSTART,RLENGTH) }' |
         sort | uniq -c
+    for account in gdm gdm-greeter rdtester; do
+        if getent passwd "$account" >/dev/null; then
+            home=$(getent passwd "$account" | cut -d: -f6)
+            if sudo test -d "$home/.local/share/logs/RustDesk"; then
+                echo "Layout diagnostics for $account"
+                sudo find "$home/.local/share/logs/RustDesk" -type f -name '*.log' \
+                    -exec awk 'match($0, /Uinput layout unavailable|Uinput layout refresh failed|Cannot determine the active XKB group|Uinput layout refresh exceeded|using legacy character mapping|Cannot connect to Xwayland|environment variable not found/) {print substr($0,RSTART,RLENGTH)}' {} + |
+                    sort | uniq -c
+            fi
+        fi
+    done
 }
 
 case "$1" in
