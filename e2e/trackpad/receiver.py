@@ -10,6 +10,16 @@ SETTLE = 0.65
 DOWN, UP, MOVE, CANCEL = "0", "1", "2", "3"
 WITHOUT_START = ("orphan", "extra-end", "extra-update")
 CALIBRATION_POINT = ("330", "560")
+START = (330, 560)
+PAN_END = (330, 480)
+POINTER = (490, 640)
+DRAG_END = (410, 640)
+TRANSITIONS = (
+    ("mouse press after moving away from open pan", "extra-pan-press"),
+    ("interrupt open pan at last update", "extra-pan-control"),
+    ("interrupt open pan after pointer motion", "extra-pan-hover"),
+    ("pan during mouse drag", "extra-mouse-pan"),
+)
 CHECKS = (
     ("open pan before mouse drag", "interrupt", "open"),
     ("mouse drag replacing pan", "extra-mouse", "replacement"),
@@ -93,6 +103,50 @@ def expected_events(kind, events, api):
     raise ValueError(kind)
 
 
+def read_points(events):
+    raw = broadcast("receiver-points")
+    if not raw.startswith("points-"):
+        raise RuntimeError("Touch coordinates unavailable")
+    samples = [tuple(map(int, row.split(":")))
+               for row in raw.removeprefix("points-").strip(",").split(",") if row]
+    if [str(action) for action, x, y in samples] != events:
+        raise RuntimeError("The target was still receiving events during measurement")
+    return samples
+
+
+def transition_matches(command, points, api):
+    edges = [(str(action), (x, y)) for action, x, y in points if str(action) != MOVE]
+    movement = any(str(action) == MOVE for action, x, y in points)
+    if command == "extra-mouse-pan":
+        return movement and edges == [(DOWN, START), (UP, DRAG_END)]
+    expected = []
+    if api >= CONTINUING_STROKES_API:
+        if not movement:
+            return False
+        expected = [(DOWN, START), (UP, PAN_END)]
+    if command == "extra-pan-press":
+        expected += [(DOWN, POINTER), (UP, POINTER)]
+    if not expected:
+        return not points
+    return edges == expected
+
+
+def check_transitions(suite, shade_open):
+    for name, command in TRANSITIONS:
+        restore_focus()
+        start = time.monotonic()
+        events, panel = observed_events(command, shade_open, 0)
+        points = read_points(events)
+        ok = not panel and transition_matches(command, points, suite.api)
+        failure = "REPRODUCED" if suite.label == "master" else "FAIL"
+        suite.record(name, "PASS" if ok else failure,
+                     {"events": events, "shade": panel, "points": points})
+        # Master leaves the interrupted stroke pressed. Release it after
+        # measuring so it cannot cancel the next independent observation.
+        if suite.label == "master" and command in ("extra-pan-control", "extra-pan-hover"):
+            observed_events("extra-end", shade_open, time.monotonic() - start)
+
+
 def split_receiver_checks(suite, service, shade_open):
     shell("settings", "put", "secure", "enabled_accessibility_services", service)
     shell("settings", "put", "secure", "accessibility_enabled", "1")
@@ -112,4 +166,5 @@ def split_receiver_checks(suite, service, shade_open):
         suite.record(name, outcome, {"events": events, "shade": panel})
         if panel:
             restore_focus()
+    check_transitions(suite, shade_open)
     shell("settings", "put", "secure", "enabled_accessibility_services", '""')

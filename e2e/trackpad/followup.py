@@ -59,6 +59,16 @@ def location_checks(suite):
     hold_at_target(suite, "buttonless finger hold target after hover", hover + hold("finger"))
 
 
+def mouse_hold_checks(suite):
+    for side, point in (("left", LEFT_POINT), ("right", RIGHT_POINT)):
+        press = [frame("finger", DOWN, point) + ",hold", frame("finger", UP, point)]
+        event = measured_press(press)
+        stayed = event["start"] == event["end"] and bool(event["press"])
+        clicked = all(at_target(xy, event["start"]) for xy in event["press"])
+        ok = matches("right click", event) and stayed and clicked
+        suite.record(f"mouse hold {side} keeps cursor", "PASS" if ok else "FAIL", event)
+
+
 def button_transition(suite, mode):
     # Use one device ID. Start without a button, then set BUTTON_PRIMARY on MOVE.
     first = frame("finger", DOWN)
@@ -88,3 +98,4 @@ def controller_checks(suite, mode):
                 "up", target=suite.pr)
     hover = [frame("finger", HOVER, LEFT_POINT), frame("finger", HOVER, RIGHT_POINT)]
     suite.check("hover after buttonless cancel", hover, "move", target=suite.pr)
+    mouse_hold_checks(suite)

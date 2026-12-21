@@ -38,6 +38,8 @@ jobs:
           - {api: 34, dpi: 240, peer: android}
           - {api: 24, dpi: 240, peer: receiver}
           - {api: 25, dpi: 240, peer: receiver}
+          - {api: 26, dpi: 240, peer: receiver}
+          - {api: 29, dpi: 240, peer: receiver}
           - {api: 34, dpi: 240, peer: receiver}
           - {api: 36, dpi: 240, peer: receiver}
     steps:
@@ -57,8 +59,8 @@ jobs:
         run: |
           case "$GITHUB_REF_NAME" in
             e2e/pr15650-android-trackpad)
-              build=daf6e77ab218f2e85761dbde0ff64d26b591425b
-              run=50728662286 ;;
+              build=8e69291f31d207ef78f9b251d4faa7eee4bf5839
+              run=50808823464 ;;
             e2e/pr17431-android-touchpad)
               build=f887f632cedf9a4ad06237ef346a9bdd5210f67a
               run=50506154886 ;;
@@ -80,6 +82,7 @@ jobs:
           echo 'Buttonless cases use SOURCE_MOUSE with TOOL_TYPE_FINGER, no classification, no buttons and no pad ID. The paired primary cases set BUTTON_PRIMARY. The mouse control uses TOOL_TYPE_MOUSE. No physical vendor device was used.' >> "$GITHUB_STEP_SUMMARY"
           echo 'REPRODUCED marks a missing behavior on master. GAP marks an unmet probe shared by both builds. The original 493 case names are retained. Primary drags in mouse mode must move in the expected direction without clicks or wheel events. Buttonless swipes must scroll. The Android control uses the unchanged master service. The receiver jobs exercise #17745 independently.' >> "$GITHUB_STEP_SUMMARY"
           echo 'Long presses are calibrated against actual X11 targets. Two profiles also check both image margins and an advertised touchpad. The historical wheel expectations and raw observations are preserved in [the original rerun](https://github.com/fufesou/rustdesk/actions/runs/50730170203).' >> "$GITHUB_STEP_SUMMARY"
+          echo 'Mouse mode checks right clicks at the existing cursor for two different press locations. The original 72 service checks are repeated and extended to APIs 26 and 29. Four additional checks per Android version record foreground touch coordinates when a pointer moves during a pan or a pan arrives during a mouse drag. On API 26 and later an interrupted pan must end at its last update. Earlier Android versions should discard an uncommitted pan.' >> "$GITHUB_STEP_SUMMARY"
       - name: Install the pinned X11 receiver
         if: matrix.peer != 'android' && matrix.peer != 'receiver'
         env:
