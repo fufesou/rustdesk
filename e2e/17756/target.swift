@@ -1,9 +1,42 @@
 import AppKit
 
+final class Ruler: NSView {
+    override func draw(_ dirtyRect: NSRect) {
+        NSColor.white.setFill()
+        dirtyRect.fill()
+        let spacing: CGFloat = 10
+        let major: CGFloat = spacing * 5
+        for x in stride(from: 0 as CGFloat, to: bounds.width, by: spacing) {
+            let labeled = x.truncatingRemainder(dividingBy: major) == 0
+            (labeled ? NSColor.systemBlue : NSColor.lightGray).setFill()
+            NSRect(x: x, y: 0, width: labeled ? 2 : 1, height: bounds.height).fill()
+            if labeled {
+                let attributes: [NSAttributedString.Key: Any] = [
+                    .font: NSFont.monospacedDigitSystemFont(ofSize: 14, weight: .medium),
+                    .foregroundColor: NSColor.black, .backgroundColor: NSColor.white
+                ]
+                for y in stride(from: major, to: bounds.height, by: major) {
+                    ("\(Int(x))" as NSString).draw(at: CGPoint(x: x + 3, y: y), withAttributes: attributes)
+                }
+            }
+        }
+    }
+}
+
 final class Target: NSScrollView {
+    private var count = 0
+
     override func scrollWheel(with event: NSEvent) {
+        count += 1
         print("wheel \(event.scrollingDeltaX) \(event.scrollingDeltaY) \(event.modifierFlags.contains(.shift))")
         super.scrollWheel(with: event)
+        fflush(stdout)
+    }
+
+    func showPosition() {
+        let origin = contentView.bounds.origin
+        window?.title = "RustDesk #17756    ·    \(count) wheel events    ·    X \(origin.x)    Y \(origin.y)"
+        print("offset \(origin.x) \(origin.y)")
         fflush(stdout)
     }
 }
@@ -20,7 +53,7 @@ let window = NSWindow(contentRect: frame, styleMask: [.titled], backing: .buffer
 let view = Target(frame: NSRect(origin: .zero, size: frame.size))
 view.hasHorizontalScroller = true
 view.hasVerticalScroller = true
-view.documentView = NSView(frame: NSRect(origin: .zero, size: screen.frame.size))
+view.documentView = Ruler(frame: NSRect(origin: .zero, size: screen.frame.size))
 window.contentView = view
 window.level = .floating
 window.makeKeyAndOrderFront(nil)
@@ -35,10 +68,8 @@ view.contentView.postsBoundsChangedNotifications = true
 let observation = NotificationCenter.default.addObserver(
     forName: NSView.boundsDidChangeNotification, object: view.contentView, queue: .main
 ) { _ in
-    let origin = view.contentView.bounds.origin
-    print("offset \(origin.x) \(origin.y)")
-    fflush(stdout)
+    view.showPosition()
 }
-print("offset \(view.contentView.bounds.origin.x) \(view.contentView.bounds.origin.y)")
-fflush(stdout)
+print("window \(window.windowNumber)")
+view.showPosition()
 application.run()

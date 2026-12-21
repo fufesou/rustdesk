@@ -105,7 +105,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { case: release, source: '1.5.5', run: '' }
+          - { case: master, source: '0d0ed8b3ebaffb79f996c24dd583f84fc1c8ce37', run: '50745866907' }
     env:
       CASE: ${{ matrix.case }}
       HOST_VERSION: '1.5.5'
@@ -217,6 +217,10 @@ jobs:
         if: always()
         with:
           name: shift-wheel-${{ matrix.case }}-${{ github.run_attempt }}
-          path: ${{ env.RESULTS }}
+          path: |
+            ${{ env.RESULTS }}
+            before.png
+            forward.png
+            backward.png
           retention-days: 7
           if-no-files-found: error

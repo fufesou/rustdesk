@@ -43,6 +43,18 @@ Future<void> shift(bool down) async {
   await Future<void>.delayed(settle);
 }
 
+Future<void> captureTarget(String label) async {
+  final window =
+      trace.readAsLinesSync().singleWhere((s) => s.startsWith('window '));
+  final id = int.parse(window.split(' ').last);
+  expect(id, greaterThan(0));
+  final file = '${results.parent.path}/$label.png';
+  final capture =
+      await Process.run('/usr/sbin/screencapture', ['-x', '-o', '-l$id', file]);
+  expect(capture.exitCode, 0, reason: capture.stderr.toString());
+  expect(File(file).lengthSync(), greaterThan(0));
+}
+
 Future<Offset> wheel(Listener input, Offset delta, String label) async {
   final start = position();
   final lines = trace.readAsLinesSync().length;
@@ -73,8 +85,11 @@ Future<bool> exercise(Listener input, String mode) async {
   try {
     final converted = await wheel(input, vertical, '$mode shift-y');
     expectAxis(converted, Axis.horizontal);
+    if (mode == kKeyMapMode) await captureTarget('before');
     forward = await wheel(input, horizontal, '$mode shift-x');
+    if (mode == kKeyMapMode) await captureTarget('forward');
     backward = await wheel(input, -horizontal, '$mode shift-minus-x');
+    if (mode == kKeyMapMode) await captureTarget('backward');
   } finally {
     await shift(false);
   }
@@ -83,8 +98,8 @@ Future<bool> exercise(Listener input, String mode) async {
   if (forward == Offset.zero && backward == Offset.zero) return false;
   expectAxis(forward, Axis.horizontal);
   expectAxis(backward, Axis.horizontal);
-  expect(forward.dx.sign, normal.dx.sign);
-  expect(backward.dx.sign, -normal.dx.sign);
+  expect(forward, normal);
+  expect(backward, -normal);
   return true;
 }
 
@@ -100,11 +115,14 @@ Future<void> verify(Listener input) async {
         () => trace.existsSync() && trace.lengthSync() > 0, 'AppKit target');
     await Future<void>.delayed(settle);
     final lost = <String>[];
-    for (final mode in [kKeyLegacyMode, kKeyMapMode, kKeyTranslateMode]) {
+    const modes = [kKeyLegacyMode, kKeyMapMode, kKeyTranslateMode];
+    for (final mode in modes) {
       if (!await exercise(input, mode)) lost.add(mode);
     }
     record('Modes losing Shift + horizontal wheel: $lost');
-    expect(lost, isEmpty);
+    final variant = Platform.environment['CASE'];
+    expect(variant, isIn(['release', 'master', 'fix']));
+    expect(lost, variant == 'fix' ? isEmpty : equals(modes));
   } finally {
     await session.close();
   }
