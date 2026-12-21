@@ -9,7 +9,7 @@ permissions:
   contents: read
 
 env:
-  SOURCE: '0d0ed8b3ebaffb79f996c24dd583f84fc1c8ce37'
+  SOURCE: 'ce95f6ed4ad1f9b92d7c01e04f5a8498de4fab9b'
   BRIDGE_SOURCE: '0d0ed8b3ebaffb79f996c24dd583f84fc1c8ce37'
   BRIDGE_RUN: '50647060481'
   HOMEBREW_NO_AUTO_UPDATE: '1'
