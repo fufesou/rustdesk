@@ -85,8 +85,9 @@ def check_marker(session, display, changed):
 
 def observe(stage):
     command = ('user=$(loginctl show-session "$(loginctl show-seat seat0 -p ActiveSession --value)" -p Name --value); '
-               f'sudo -u "$user" python3 /mnt/pr118/wheel_probe.py {stage} "$(cat "$HOME/listener")"')
-    result = subprocess.run(SSH + [command], timeout=25)
+               f'sudo -u "$user" python3 - {stage} "$(cat "$HOME/listener")"')
+    probe = Path(__file__).with_name("gdm_probe.py").read_bytes()
+    result = subprocess.run(SSH + [command], input=probe, timeout=25)
     if result.returncode:
         print(f"GDM inspection unavailable at {stage}, exit {result.returncode}")
 
@@ -145,14 +146,15 @@ def main():
     password = secrets.token_hex(10) + ("" if plain else TEXT)
     subprocess.run(SSH + ["sudo chpasswd"], input=f"rdtester:{password}\n",
                    text=True, check=True, timeout=15)
-    for cycle in (1, 2):
-        print(f"GDM login and desktop check {cycle}/2")
+    cycles = int(os.environ["CYCLES"])
+    for cycle in range(1, cycles + 1):
+        print(f"GDM login and desktop check {cycle}/{cycles}")
         login(password)
         check_desktop()
-        if cycle == 1:
+        if cycle < cycles:
             guest("logout")
             print("Requested GNOME logout without restarting RustDesk")
-    print("PASS: two native GDM logins and two GNOME input checks across logout")
+    print(f"PASS: {cycles} native GDM logins and GNOME input checks across logout")
 
 
 if __name__ == "__main__":

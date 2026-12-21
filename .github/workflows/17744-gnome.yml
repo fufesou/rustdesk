@@ -27,6 +27,7 @@ jobs:
       BUILD: ${{ matrix.version == 'master' && '50644754883' || '50656328460' }}
       BUILD_REPO: ${{ matrix.version == 'master' && 'rustdesk/rustdesk' || 'fufesou/rustdesk' }}
       LOGIN: ${{ matrix.login }}
+      CYCLES: 4
       RELEASE: ${{ matrix.release }}
       PR118_BACKEND: installed-wayland
     steps:
@@ -74,10 +75,9 @@ jobs:
           sudo setfacl -m "u:$(id -u):rw" /dev/kvm
           fixture=guest/e2e/pr118
           cp e2e/17744/gnome.sh "$fixture/guest_desktop.sh"
-          cp e2e/17744/gdm_probe.py "$fixture/wheel_probe.py"
           sed -i "s/^image=noble-/image=$RELEASE-/;s|cloud-images.ubuntu.com/noble/current|cloud-images.ubuntu.com/$RELEASE/current|" "$fixture/boot_guest.sh"
           bash "$fixture/boot_guest.sh" "$RUNNER_TEMP/guest" "$RUNNER_TEMP/host/"*.deb legacy
-      - name: Log in twice over Legacy input with a GNOME logout in between
+      - name: Test repeated Legacy logins across GNOME logout
         run: |
           deps="$RUNNER_TEMP/deps"
           python3 -m pip install --target "$deps" --only-binary=:all: grpcio-tools==1.76.0 imageio-ffmpeg==0.6.0
