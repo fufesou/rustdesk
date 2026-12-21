@@ -140,6 +140,7 @@ jobs:
           printf 'Job %s on %s %s\n' "$GITHUB_SHA" "$ImageOS" "$ImageVersion" >> evidence/source.txt
           echo 'Two disposable emulators connect through ADB loopback forwarding. The script enables input in the receiver and accepts the Android screen-sharing prompt. TouchTarget observes the foreground events.' >> "$GITHUB_STEP_SUMMARY"
           echo 'The tab check only opens the controller Share Screen page. A physical button release may complete a remote click. Quiet cancellation probes require no receiver events. The pad is virtual.' >> "$GITHUB_STEP_SUMMARY"
+          echo 'Each sequence uses a fresh controller, target activity and Android input service. A direct remote tap must pass first. Android forces touch mode even when the local option is N.' >> "$GITHUB_STEP_SUMMARY"
           cat evidence/source.txt >> "$GITHUB_STEP_SUMMARY"
       - name: Enable KVM on this hosted runner
         run: |

@@ -31,6 +31,7 @@ def record(suite, case, observation, valid):
 
 
 def dispatch(sequence):
+    ime.wait_for("Controller window not focused", controller_focused, run.READY_SECONDS)
     if broadcast("/".join(sequence)) != "dispatched":
         raise AssertionError("Input did not reach the activity")
     time.sleep(SETTLE_SECONDS)
@@ -112,17 +113,74 @@ def matches(expected, events):
     raise ValueError(expected)
 
 
-def observe(suite):
-    for name, sequence, expected in gestures():
+def controller_focused():
+    windows = ime.shell("dumpsys", "window")
+    return any("mCurrentFocus=" in line and ime.APP + "/" in line and ".MainActivity" in line
+               for line in windows.splitlines())
+
+
+def service_record():
+    info = peer.shell("dumpsys", "activity", "services", ime.APP)
+    return next((line.strip() for line in info.splitlines()
+                 if "* ServiceRecord{" in line and "/.InputService}" in line), None)
+
+
+def restart_input():
+    previous = service_record()
+    if not previous or not peer.listening():
+        raise AssertionError("Expected a running Android receiver")
+    peer.shell("settings", "put", "secure", "enabled_accessibility_services", '""')
+    ime.wait_for("Receiver service did not unbind", lambda: not service_record())
+    peer.shell("settings", "put", "secure", "enabled_accessibility_services", run.SERVICE)
+    peer.shell("settings", "put", "secure", "accessibility_enabled", "1")
+    active = ime.wait_for("Receiver service did not rebind", service_record)
+    if active == previous or not peer.listening():
+        raise AssertionError("Receiver service was not replaced cleanly")
+    print("Fresh receiver input service", flush=True)
+
+
+GROUPS = (
+    ("classified scroll", "stationary classified cancel after scroll"),
+    ("stationary classified cancel",),
+    ("primary cancel release",),
+    ("cancel during pad drag", "mouse after cancel"),
+    ("resting finger cancel",),
+)
+
+
+def observe(suite, group):
+    probes = {name: (sequence, expected) for name, sequence, expected in gestures()}
+    for name in ("touch tap", *group):
         if not peer.target_focused():
             raise AssertionError("Target lost focus before " + name)
         before = peer.events()
+        sequence, expected = probes[name]
         dispatch(sequence)
         after = peer.events()
         if after[:len(before)] != before or not peer.target_focused():
             raise AssertionError("Target focus or events lost during " + name)
         observed = after[len(before):]
-        record(suite, name, observed, matches(expected, observed))
+        valid = matches(expected, observed)
+        if name == "touch tap":
+            print("Remote tap before", group[0], observed, flush=True)
+            if not valid:
+                raise AssertionError("Failed remote tap control before " + group[0])
+            if group != GROUPS[0]:
+                continue
+        record(suite, name, observed, valid)
+
+
+def isolated(suite, group, port):
+    # Interrupted contacts can remain pressed. Replace the input service,
+    # controller and target before the next independent sequence.
+    peer.shell("am", "force-stop", peer.TARGET.split("/")[0])
+    restart_input()
+    with ExitStack() as session:
+        run.start_app(session, suite, MODE)
+        if group == GROUPS[0]:
+            local_checks(suite)
+        connect(port)
+        observe(suite, group)
 
 
 def compare(resources, version):
@@ -134,11 +192,8 @@ def compare(resources, version):
     device = run.setup_device(resources, suite)
     for label in run.BUILDS:
         suite.label = label
-        with ExitStack() as session:
-            run.start_app(session, suite, MODE)
-            local_checks(suite)
-            connect(port)
-            observe(suite)
+        for group in GROUPS:
+            isolated(suite, group, port)
             if device.poll() is not None:
                 raise AssertionError("Virtual pad stopped")
     if suite.failures:
