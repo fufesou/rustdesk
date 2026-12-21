@@ -58,7 +58,7 @@ area = Gtk.DrawingArea()
 def draw(widget, context):
     text = entry.get_text()
     if text:
-        color = (1, 0, 1) if text == '-/yz@' else (0, 0, 1)
+        color = (1, 0, 1) if text == 'ÄÖÜäöüß-/yz@' else (0, 0, 1)
     else:
         color = (0, 1, 0) if entry.has_focus() else (1, 0, 0)
     state.write_text({(1, 0, 1): 'matched', (0, 0, 1): 'different', (0, 1, 0): 'focused', (1, 0, 0): 'unfocused'}[color])

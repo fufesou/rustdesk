@@ -18,6 +18,7 @@ SSH = [
     "-o", f"UserKnownHostsFile={GUEST / 'known_hosts'}", "e2e@127.0.0.1",
 ]
 TEXT = "-/yz@"
+DESKTOP_TEXT = "ÄÖÜäöüß-/yz@"
 BLACK_LIMIT = 32
 GREETER_TIMEOUT = 75
 
@@ -181,11 +182,11 @@ def check_desktop():
             time.sleep(0.2)
         check_marker(session, display, False)
         print("PASS: focused empty GTK entry on GNOME Wayland")
-        type_text(session, TEXT)
+        type_text(session, DESKTOP_TEXT)
         time.sleep(0.6)
         check_marker(session, display, True)
         guest("matched")
-        print("PASS: GNOME Wayland received the exact Legacy text -/yz@")
+        print(f"PASS: GNOME Wayland received the exact Legacy text {DESKTOP_TEXT}")
         session.disconnect()
 
 
@@ -204,7 +205,7 @@ def main():
         if cycle < cycles:
             guest("logout")
             print("Requested GNOME logout without restarting RustDesk")
-    print(f"PASS: {cycles} native GDM logins and GNOME input checks across logout")
+    print("PASS: native GDM login and GNOME Wayland desktop check")
 
 
 if __name__ == "__main__":

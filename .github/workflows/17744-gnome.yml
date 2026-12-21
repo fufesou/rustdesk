@@ -1,7 +1,7 @@
-name: GDM and GNOME Wayland Legacy input 17744
+name: Native GNOME Wayland desktop character control 17744
 on:
   push:
-    branches: [e2e/17744-gnome-wayland]
+    branches: [e2e/17744-gnome-clipboard]
 
 permissions:
   actions: read
@@ -19,16 +19,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - {release: noble, login: layout-sensitive, cycles: 5}
-          - {release: noble, login: hex, cycles: 5}
-          - {release: resolute, login: layout-sensitive, cycles: 3}
+        version: [previous, candidate]
     env:
-      SOURCE: '63a7caa78a616d0abe024b725c3fd103928b101c'
-      BUILD: '50778008395'
-      LOGIN: ${{ matrix.login }}
-      CYCLES: ${{ matrix.cycles }}
-      RELEASE: ${{ matrix.release }}
+      SOURCE: ${{ matrix.version == 'previous' && '9b36a1b653501c882e333a32d384ada8ea4f7fb6' || '63a7caa78a616d0abe024b725c3fd103928b101c' }}
+      BUILD: ${{ matrix.version == 'previous' && '50734170149' || '50778008395' }}
+      LOGIN: hex
+      CYCLES: 1
+      RELEASE: noble
       PR118_BACKEND: installed-wayland
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
@@ -83,7 +80,7 @@ jobs:
           sed -i 's| -display none | -display none -qmp unix:$state/monitor,server=on,wait=off |' "$fixture/boot_guest.sh"
           sed -i "s/^image=noble-/image=$RELEASE-/;s|cloud-images.ubuntu.com/noble/current|cloud-images.ubuntu.com/$RELEASE/current|" "$fixture/boot_guest.sh"
           bash "$fixture/boot_guest.sh" "$RUNNER_TEMP/guest" "$RUNNER_TEMP/host/"*.deb legacy
-      - name: Verify repeated Legacy input across GNOME logout
+      - name: Verify the native GTK entry and the decoded remote frame
         run: |
           deps="$RUNNER_TEMP/deps"
           python3 -m pip install --target "$deps" --only-binary=:all: grpcio-tools==1.76.0 imageio-ffmpeg==0.6.0
