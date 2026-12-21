@@ -83,16 +83,33 @@ def check_marker(session, display, changed):
     session.wait_for("exact GTK text" if changed else "empty GTK focus", matches)
 
 
+def observe(stage):
+    command = ('user=$(loginctl show-session "$(loginctl show-seat seat0 -p ActiveSession --value)" -p Name --value); '
+               f'sudo -u "$user" python3 /mnt/pr118/wheel_probe.py {stage} "$(cat "$HOME/listener")"')
+    result = subprocess.run(SSH + [command], timeout=25)
+    if result.returncode:
+        print(f"GDM inspection unavailable at {stage}, exit {result.returncode}")
+
+
 def login(password):
     guest("greeter")
     with socket.socket() as sock:
         session, display = connect(sock)
         time.sleep(4)
         inspect_prompt(session, display, "before username")
+        observe("start")
+        if os.environ["LOGIN"] == "layout-sensitive":
+            type_text(session, TEXT)
+            time.sleep(0.6)
+            observe("sample")
+            for _ in TEXT:
+                session.press_key(proto.Backspace)
+                time.sleep(0.14)
         type_text(session, "rdtester")
         session.press_key(proto.Return)
         time.sleep(3)
         inspect_prompt(session, display, "after username")
+        observe("ready")
         type_text(session, password)
         session.press_key(proto.Return)
         print("Submitted a disposable account through the native GDM prompt")

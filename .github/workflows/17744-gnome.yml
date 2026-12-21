@@ -23,8 +23,9 @@ jobs:
         version: [candidate, master]
         login: [hex, layout-sensitive]
     env:
-      SOURCE: ${{ matrix.version == 'master' && '085b7a10a404a6b87d99735b7399f474f4e1bf93' || '03edbeaf4f1adce87dad90a43abddc5f9c9f7d79' }}
-      BUILD: ${{ matrix.version == 'master' && '50592857725' || '50656328460' }}
+      SOURCE: ${{ matrix.version == 'master' && '0d0ed8b3ebaffb79f996c24dd583f84fc1c8ce37' || '03edbeaf4f1adce87dad90a43abddc5f9c9f7d79' }}
+      BUILD: ${{ matrix.version == 'master' && '50644754883' || '50656328460' }}
+      BUILD_REPO: ${{ matrix.version == 'master' && 'rustdesk/rustdesk' || 'fufesou/rustdesk' }}
       LOGIN: ${{ matrix.login }}
       RELEASE: ${{ matrix.release }}
       PR118_BACKEND: installed-wayland
@@ -61,6 +62,7 @@ jobs:
           mkdir "$RUNNER_TEMP/evidence"
           PYTHONPATH=inputs/e2e/pr120 python3 - <<'PY'
           import inputs, os
+          inputs.REPO = os.environ['BUILD_REPO']
           inputs.BUILDS['host'] = (int(os.environ['BUILD']), os.environ['SOURCE'], '1.5.5')
           inputs.fetch('host', 'deb', inputs.TEMP / 'host')
           PY
@@ -72,6 +74,7 @@ jobs:
           sudo setfacl -m "u:$(id -u):rw" /dev/kvm
           fixture=guest/e2e/pr118
           cp e2e/17744/gnome.sh "$fixture/guest_desktop.sh"
+          cp e2e/17744/gdm_probe.py "$fixture/wheel_probe.py"
           sed -i "s/^image=noble-/image=$RELEASE-/;s|cloud-images.ubuntu.com/noble/current|cloud-images.ubuntu.com/$RELEASE/current|" "$fixture/boot_guest.sh"
           bash "$fixture/boot_guest.sh" "$RUNNER_TEMP/guest" "$RUNNER_TEMP/host/"*.deb legacy
       - name: Log in twice over Legacy input with a GNOME logout in between
