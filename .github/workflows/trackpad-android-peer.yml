@@ -20,21 +20,20 @@ jobs:
   compare:
     if: github.repository == 'fufesou/rustdesk'
     runs-on: ubuntu-24.04
-    name: Android API 31 to official ${{ matrix.version }}
+    name: Android API ${{ matrix.api }} to ${{ matrix.version }}
     timeout-minutes: 32
     strategy:
       fail-fast: false
       matrix:
         include:
-          - version: '1.2.3'
-            cpu: aarch64
-            sha: 3c95170ba70883ab7fda14f165729de4b11557983a657009e2ea99363248d381
-          - version: '1.3.7'
-            cpu: x86_64
-            sha: f6a12aa110a6e5425fed1ff366ed9bec2776646eac562fb9f81f539bee17edb4
-          - version: '1.3.8'
-            cpu: x86_64
-            sha: b41fd4cffb482afca07a48bd04a4d7fa80fc3067da49a34f534f742b7897c47a
+          - version: master
+            api: 34
+            script: handoff
+            sha: 71808b8fecabe8ca3f256e08f2e5201cf19e5f89b911ef004b27502fbba46f3d
+          - version: receiver
+            api: 34
+            script: handoff
+            sha: 2e4c84c1680f14ab13a042c84da6fad9bd8288f6a03a24ee83c177aed2f03add
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
         with:
@@ -74,7 +73,7 @@ jobs:
             -keyalg RSA -keysize 2048 -validity 2 -dname 'CN=Temporary test'
           "$build/apksigner" sign --ks runner.p12 --ks-pass env:SIGN_PASS --out target.apk aligned.apk
           "$build/apksigner" verify target.apk
-      - name: Pin the official peer and verified controller pair
+      - name: Pin the peer and verified controller pair
         env:
           GH_TOKEN: ${{ github.token }}
           PEER: ${{ matrix.version }}
@@ -83,10 +82,6 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/evidence"
           cd "$RUNNER_TEMP"
-          apk="rustdesk-$PEER-$CPU-signed.apk"
-          gh release download "$PEER" -R rustdesk/rustdesk -p "$apk" -O receiver.apk
-          echo "$SHA  receiver.apk" | sha256sum -c -
-          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify receiver.apk
           run=50808823464
           gh run download "$run" -R "$GITHUB_REPOSITORY" -n trackpad-pair -D pair
           (cd pair && sha256sum -c SHA256SUMS)
@@ -94,9 +89,22 @@ jobs:
           grep -Fx 'pr=83a604b650916c7b0a3605b042d024dd5a6273c3' pair/source.txt
           grep -Fx 'build=8e69291f31d207ef78f9b251d4faa7eee4bf5839' pair/source.txt
           cp pair/SHA256SUMS pair/source.txt evidence/
-          printf '%s  %s\n' "$SHA" "$apk" >> evidence/SHA256SUMS
+          case "$PEER" in
+            master|receiver)
+              cp "pair/$PEER.apk" receiver.apk
+              "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'system-images;android-31;google_apis;x86_64'
+              echo 'The controller runs #15650. The receiver runs master or master with only the #17745 input service. The test declines the optional log folder and skips file sharing.' >> "$GITHUB_STEP_SUMMARY" ;;
+            1.2.3|1.3.7|1.3.8)
+              apk="rustdesk-$PEER-$CPU-signed.apk"
+              gh release download "$PEER" -R rustdesk/rustdesk -p "$apk" -O receiver.apk
+              printf '%s  %s\n' "$SHA" "$apk" >> evidence/SHA256SUMS
+              echo 'Both controllers connect to the same signed Android release.' >> "$GITHUB_STEP_SUMMARY" ;;
+            *) exit 1 ;;
+          esac
+          echo "$SHA  receiver.apk" | sha256sum -c -
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify receiver.apk
           printf 'Job %s on %s %s\n' "$GITHUB_SHA" "$ImageOS" "$ImageVersion" >> evidence/source.txt
-          echo 'Two disposable Android 12 emulators are connected through ADB loopback forwarding. The script enables input in the receiver and accepts the Android screen-sharing prompt. The receiver app is the signed release. TouchTarget observes click, long press and system Back.' >> "$GITHUB_STEP_SUMMARY"
+          echo 'Two disposable emulators connect through ADB loopback forwarding. The script enables input in the receiver and accepts the Android screen-sharing prompt. TouchTarget observes the foreground events.' >> "$GITHUB_STEP_SUMMARY"
           cat evidence/source.txt >> "$GITHUB_STEP_SUMMARY"
       - name: Enable KVM on this hosted runner
         run: |
@@ -104,14 +112,14 @@ jobs:
           [[ -c /dev/kvm && -r /dev/kvm && -w /dev/kvm ]]
       - uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
         with:
-          api-level: 31
+          api-level: ${{ matrix.api }}
           target: google_apis
           arch: x86_64
           profile: pixel_4
           ram-size: 2304M
           disk-size: 4096M
           emulator-options: -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -camera-back none -cores 2
-          script: ANDROID_SERIAL=emulator-5554 RECEIVER_SERIAL=emulator-5556 PYTHONPATH="$PWD:$PWD/e2e/trackpad:$PWD/reference/e2e/pr17002" XDG_CONFIG_HOME="$RUNNER_TEMP/config" /usr/bin/python3 -u e2e/android-peer/compare_peers.py ${{ matrix.version }}
+          script: ANDROID_SERIAL=emulator-5554 RECEIVER_SERIAL=emulator-5556 PYTHONPATH="$PWD:$PWD/e2e/trackpad:$PWD/reference/e2e/pr17002" XDG_CONFIG_HOME="$RUNNER_TEMP/config" /usr/bin/python3 -u e2e/android-peer/${{ matrix.script }}.py ${{ matrix.version }}
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         if: always()
         with:

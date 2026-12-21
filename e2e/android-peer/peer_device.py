@@ -15,7 +15,8 @@ SCREEN = "/data/local/tmp/trackpad-ui.xml"
 BOOT_SECONDS = 300
 UI_SECONDS = 60
 ALLOWED = ("Share Screen", "Start Service", "Enable service", "OK", "Start now", "Cancel", "Warning",
-           "Stop Service", "Input Control", "Allow", "Connection", "Permissions")
+           "Stop Service", "Input Control", "Allow", "Connection", "Permissions",
+           "Choose folder", "Skip")
 
 
 def adb(*args, timeout=30):
@@ -59,11 +60,12 @@ def prepare_receiver(version):
     shell("wm", "dismiss-keyguard")
     shell("settings", "put", "secure", "immersive_mode_confirmations", "confirmed")
     adb("install", "--no-incremental", "-t", str(TEMP / "target/target.apk"), timeout=120)
-    adb("install", "--no-incremental", "-g", str(TEMP / "receiver.apk"), timeout=120)
+    adb("install", "--no-incremental", "-t", "-g", str(TEMP / "receiver.apk"), timeout=120)
     if f"versionName={version}" not in shell("dumpsys", "package", APP):
         raise RuntimeError("Installed peer version mismatch")
     # The 1.3.x service setup asks for file access even in a screen-only session.
-    shell("appops", "set", APP, "MANAGE_EXTERNAL_STORAGE", "allow")
+    if version.startswith("1.3."):
+        shell("appops", "set", APP, "MANAGE_EXTERNAL_STORAGE", "allow")
     ime.configure_host()
     fixture = Path(os.environ["XDG_CONFIG_HOME"]) / "rustdesk"
     app_dir = f"/data/user/0/{APP}"
@@ -128,6 +130,10 @@ def share(version):
     wait_for("Input service did not bind",
              lambda: "InputService" in shell("dumpsys", "accessibility"), UI_SECONDS)
     tap_label("Enable service" if version == "1.2.3" else "Start Service")
+    if version == "1.5.5":
+        wait_for("No log directory prompt", lambda: "Choose folder" in dict(labels()), UI_SECONDS)
+        shell("input", "keyevent", "KEYCODE_BACK")
+        tap_label("Skip")
     tap_label("OK")
     tap_label("Start now")
     wait_for("Receiver did not start listening", listening, UI_SECONDS)
