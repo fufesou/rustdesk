@@ -2,7 +2,7 @@
 
 import re
 
-from cases import (CANCEL, DOWN, EVENTS, HOVER, MICRO_MOVE, MOVE, RIGHT, UP,
+from cases import (CANCEL, CENTER, DOWN, EVENTS, HOVER, MICRO_MOVE, MOVE, RIGHT, UP,
                    frame, matches, measure, stroke)
 
 LEFT_POINT, RIGHT_POINT = (240, 590), (480, 590)
@@ -74,11 +74,30 @@ def button_transition(suite, mode):
         suite.check(f"{mode} primary {timing}", sequence, expected, probe=True)
 
 
+def cancel_checks(suite, mode):
+    if suite.api < 34:
+        return
+
+    def probe(name, sequence, expected):
+        suite.check(f"{mode} cancel {name}", sequence, expected, probe=True)
+
+    resting = f"pad,{DOWN},0,{CENTER[0]},{CENTER[1]}"
+    probe("resting finger", [resting, frame("pad", CANCEL)], "no click")
+    stop = [frame("swipe", DOWN) + ",immediate", frame("swipe", CANCEL)]
+    probe("stationary classified swipe", stop, "no click")
+    for device in ("pad", "mouse"):
+        drag = stroke(device, "left", suite.density, cancel=True)
+        probe(f"{device} drag", drag, "drag")
+        hover = [frame(device, HOVER, point) for point in (LEFT_POINT, RIGHT_POINT)]
+        probe(f"{device} hover after drag", hover, "move")
+
+
 def controller_checks(suite, mode):
     button_transition(suite, mode)
     down = frame("finger", DOWN)
     suite.check(f"{mode} short stationary hold", [down + ",gap", frame("finger", UP)], "click")
     suite.check(f"{mode} cancelled pending tap", [down, frame("finger", CANCEL)], "no click")
+    cancel_checks(suite, mode)
     if mode == "touch":
         location_checks(suite)
         return
