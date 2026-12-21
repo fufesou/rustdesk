@@ -24,8 +24,8 @@ jobs:
           - {keyboard: de, login: after-logout, cycles: 3}
           - {keyboard: us, login: layout-sensitive, cycles: 3}
     env:
-      SOURCE: '9b36a1b653501c882e333a32d384ada8ea4f7fb6'
-      BUILD: '50734170149'
+      SOURCE: '8a997a67fbb064f8e3357c0c1549d9639735be5c'
+      BUILD: '50762604189'
       LOGIN: ${{ matrix.login }}
       CYCLES: ${{ matrix.cycles }}
       GDM_LAYOUT: ${{ matrix.keyboard }}
