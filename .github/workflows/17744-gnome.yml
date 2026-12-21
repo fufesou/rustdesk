@@ -1,4 +1,4 @@
-name: GDM 46 logout on clean Ubuntu, master and PR 17744
+name: GDM 46 logout with matched local and remote desktop input 17744
 on:
   push:
     branches: [e2e/17744-gdm-console]
@@ -15,28 +15,21 @@ jobs:
   greeter:
     if: github.repository == 'fufesou/rustdesk'
     runs-on: ubuntu-24.04
-    timeout-minutes: 35
+    timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
         include:
           - {version: clean, remote: local}
-          - version: master
-            remote: both
-            repo: rustdesk/rustdesk
-            source: '0d0ed8b3ebaffb79f996c24dd583f84fc1c8ce37'
-            build: '50644754883'
-          - version: pr
-            remote: both
-            repo: fufesou/rustdesk
-            source: '9b36a1b653501c882e333a32d384ada8ea4f7fb6'
-            build: '50734170149'
+          - {version: installed, remote: local}
+          - {version: installed, remote: desktop}
+          - {version: installed, remote: both}
     env:
-      SOURCE: ${{ matrix.source }}
-      BUILD: ${{ matrix.build }}
-      BUILD_REPO: ${{ matrix.repo }}
+      SOURCE: '9b36a1b653501c882e333a32d384ada8ea4f7fb6'
+      BUILD: '50734170149'
+      VERSION: ${{ matrix.version }}
       REMOTE: ${{ matrix.remote }}
-      CYCLES: 18
+      CYCLES: 20
       RELEASE: noble
       PR118_BACKEND: installed-wayland
     steps:
@@ -86,7 +79,6 @@ jobs:
           mkdir "$RUNNER_TEMP/evidence"
           PYTHONPATH=inputs/e2e/pr120 python3 - <<'PY'
           import inputs, os
-          inputs.REPO = os.environ["BUILD_REPO"]
           inputs.BUILDS['host'] = (int(os.environ['BUILD']), os.environ['SOURCE'], '1.5.5')
           inputs.fetch('host', 'deb', inputs.TEMP / 'host')
           PY
@@ -99,7 +91,7 @@ jobs:
           fixture=guest/e2e/pr118
           sed -i 's| -display none | -display none -qmp unix:$state/monitor,server=on,wait=off |' "$fixture/boot_guest.sh"
           sed -i "s/^image=noble-/image=$RELEASE-/;s|cloud-images.ubuntu.com/noble/current|cloud-images.ubuntu.com/$RELEASE/current|" "$fixture/boot_guest.sh"
-          if [[ $REMOTE == local ]]; then
+          if [[ $VERSION == clean ]]; then
             echo "Runner $ImageOS $ImageVersion $RUNNER_ARCH, clean guest $RELEASE"
             cp clean/e2e/17744/gnome.sh "$fixture/guest_desktop.sh"
             sed -i '/^package=/d; /^cp "\$package" /d; /share\/password/d; s/^mode=\$3$/mode=$2/' "$fixture/boot_guest.sh"

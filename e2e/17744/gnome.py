@@ -80,9 +80,21 @@ def display_status():
     echo "GDM shell states:"
     ps -u gdm -C gnome-shell -o comm=,stat= | awk '$1=="gnome-shell" {print "GDM shell state:", $2}'
     sudo journalctl -b --since "120 seconds ago" -o cat --no-pager |
-        awk 'match($0, /Failed to post KMS update|Page flip timed out|Failed to apply DRM|Failed to set power save|Failed to set mode|Failed to open gpu|Failed to create backend|Session never registered|Failed to initialize renderer|gnome-shell crashed|Failed to start GNOME|Failed to create framebuffer|Failed to lock front buffer|Failed to acquire modesetting|No GPUs found/) {print "GDM display event:", substr($0,RSTART,RLENGTH)}' | sort | uniq -c
+        awk 'match($0, /Failed to post KMS update|Page flip timed out|Failed to apply DRM|Failed to set power save|Failed to set mode|Failed to open gpu|Failed to create backend|Session never registered|Failed to initialize renderer|gnome-shell crashed|Failed to start GNOME|Failed to create framebuffer|Failed to lock front buffer|Failed to acquire modesetting|No GPUs found|JS ERROR|NoReply|Failed to register|[Tt]imed out|GNOME Shell started|Failed to connect to bus|Failed to activate service|Failed to start gdm|Failed to activate session|Failed to switch VT/) {print "GDM display event:", substr($0,RSTART,RLENGTH)}' | sort | uniq -c
     """
     subprocess.run(SSH + [command], check=True, timeout=10)
+
+
+def diagnose_black_console():
+    display_status()
+    probe = Path(__file__).with_name("gdm_state.py").read_bytes()
+    result = subprocess.run(SSH + ["sudo -u gdm python3 -"], input=probe, timeout=18)
+    if result.returncode:
+        print("GDM display probe: unavailable, exit", result.returncode)
+    with virtual_console(GUEST / "monitor") as stream:
+        qmp(stream, "send-key", keys=[{"type": "qcode", "data": "shift"}])
+    time.sleep(4)
+    print("GDM center after diagnostic local Shift:", local_console())
 
 
 def check_local_greeter():
@@ -94,7 +106,7 @@ def check_local_greeter():
         if local[1] >= BLACK_LIMIT:
             return
         if elapsed >= GREETER_TIMEOUT:
-            display_status()
+            diagnose_black_console()
             raise TimeoutError("GDM console stayed black before any input or remote connection")
         time.sleep(2)
 
@@ -187,6 +199,29 @@ def login(password):
     print("PASS: GDM accepted the Legacy login and opened GNOME Wayland")
 
 
+def require_entry_state(expected):
+    assert expected in ("focused", "matched")
+    command = f'sudo grep -qx {expected} "/run/user/$(id -u rdtester)/legacy-entry-state"'
+    subprocess.run(SSH + [command], check=True, timeout=10)
+
+
+def local_desktop():
+    with virtual_console(GUEST / "monitor") as stream:
+        qmp(stream, "send-key", keys=[{"type": "qcode", "data": "esc"}])
+    time.sleep(1)
+    guest("target")
+    require_entry_state("focused")
+    # QEMU physical key positions for -/yz@ on the configured German keyboard.
+    with virtual_console(GUEST / "monitor") as stream:
+        for chord in (("slash",), ("shift", "7"), ("z",), ("y",), ("alt_r", "q")):
+            keys = [{"type": "qcode", "data": key} for key in chord]
+            qmp(stream, "send-key", keys=keys, **{"hold-time": 65})
+            time.sleep(0.18)
+    time.sleep(1)
+    require_entry_state("matched")
+    print("PASS: GNOME Wayland received the exact local text -/yz@")
+
+
 def check_desktop():
     with socket.socket() as sock:
         session, display = connect(sock)
@@ -209,8 +244,8 @@ def check_desktop():
 
 def main():
     remote = os.environ["REMOTE"]
-    assert remote in ("local", "both")
-    if remote == "both":
+    assert remote in ("local", "desktop", "both")
+    if remote != "local":
         os.environ["RD_E2E_PASSWORD"] = (GUEST / "share/password").read_text().strip()
     print(f"GDM scenario: remote {remote}, hex login control")
     password = secrets.token_hex(10)
@@ -221,12 +256,13 @@ def main():
         print(f"GDM login and desktop check {cycle}/{cycles}")
         guest("greeter")
         check_local_greeter()
-        if remote == "local":
-            local_login(password)
-            guest("target")
-            time.sleep(6)
-        else:
+        if remote == "both":
             login(password)
+        else:
+            local_login(password)
+        if remote == "local":
+            local_desktop()
+        else:
             check_desktop()
         if cycle < cycles:
             guest("logout")
