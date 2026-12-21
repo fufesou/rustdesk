@@ -19,9 +19,8 @@ pub(super) fn prepare_layout(event: &base::message_proto::KeyEvent) {
 }
 
 #[cfg(feature = "drm")]
-fn is_unnamed_wayland_greeter() -> bool {
+fn drm_without_wayland_endpoint() -> bool {
     crate::platform::linux::drm_capture_enabled()
-        && crate::platform::linux::is_login_screen_wayland_cached()
         && !base::platform::linux::wayland_probe::env_names_wayland_endpoint()
 }
 
@@ -29,9 +28,9 @@ fn is_unnamed_wayland_greeter() -> bool {
 pub(super) fn greeter_maps_character(chr: char) -> bool {
     // Check the base map for a physical key. The click resolves the current lock state.
     !chr.is_ascii()
-        && is_unnamed_wayland_greeter()
-        && base::platform::linux::is_gdm_user(&crate::username())
+        && drm_without_wayland_endpoint()
         && std::env::var_os("DISPLAY").map_or(true, |value| value.is_empty())
+        && matches!(crate::username().as_str(), "gdm" | "sddm" | "plasmalogin")
         && layout::resolve(chr, (false, false), None)
             .is_ok_and(|mapping| matches!(mapping.key, Key::Raw(_)))
 }
