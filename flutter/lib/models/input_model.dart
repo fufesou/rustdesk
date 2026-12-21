@@ -1736,13 +1736,38 @@ class InputModel {
       case 'long_press':
         // Buttonless FINGER held still past the long-press threshold: the
         // native side buffered the DOWN, so it reports the gesture here
-        // instead of replaying an instant tap. Use the same right-click path
-        // as the touchscreen long-press.
+        // instead of replaying an instant tap. Mirror the touchscreen
+        // long-press: in touch mode move to the reported position first and
+        // ignore positions outside the remote image; mouse mode keeps the
+        // cursor where it is.
         if (!isViewOnly && !isViewCamera) {
-          unawaited(tap(MouseButtons.right));
+          unawaited(_nativeTrackpadLongPress(_nativePositionForTouch(x, y)));
         }
         return;
     }
+  }
+
+  Future<void> _nativeTrackpadLongPress(Offset position) async {
+    if (parent.target?.ffiModel.touchMode ?? false) {
+      final moved =
+          await parent.target!.cursorModel.move(position.dx, position.dy);
+      if (!moved) return;
+    }
+    await tap(MouseButtons.right);
+  }
+
+  /// FlutterView-local physical pixels -> the gesture-local logical position
+  /// used by [CursorModel.move], matching a RawGestureDetector's localPosition.
+  /// [CursorModel.move] applies getAdjustY() itself; subtracting it here would
+  /// shift the remote cursor twice when the canvas is adjusted.
+  Offset _nativePositionForTouch(double rawX, double rawY) {
+    final mediaData = MediaQueryData.fromView(
+        WidgetsBinding.instance.platformDispatcher.views.first);
+    final dpr = mediaData.devicePixelRatio;
+    return Offset(
+      rawX / dpr - mediaData.padding.left,
+      rawY / dpr - mediaData.padding.top,
+    );
   }
 
   /// FlutterView-local physical pixels -> remote canvas coords, mirroring
@@ -1751,14 +1776,9 @@ class InputModel {
   /// divide by the device pixel ratio to get the logical local position the
   /// event-based helper starts from.
   Offset _nativePositionForRemoteCanvas(double rawX, double rawY) {
-    final mediaData = MediaQueryData.fromView(
-        WidgetsBinding.instance.platformDispatcher.views.first);
-    final dpr = mediaData.devicePixelRatio;
+    final position = _nativePositionForTouch(rawX, rawY);
     final adjustY = parent.target?.canvasModel.getAdjustY() ?? 0.0;
-    return Offset(
-      rawX / dpr - mediaData.padding.left,
-      rawY / dpr - mediaData.padding.top - adjustY,
-    );
+    return Offset(position.dx, position.dy - adjustY);
   }
 
   /// [FIX #15630] Send a smooth scroll for an Android trackpad 2-finger gesture.

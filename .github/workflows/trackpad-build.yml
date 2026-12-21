@@ -14,12 +14,12 @@ permissions:
   contents: read
 
 env:
-  MASTER: '0d0ed8b3ebaffb79f996c24dd583f84fc1c8ce37'
-  NATIVE_RUN: '50647060481'
-  RECEIVER_PR: '9472762065fb821588880e61087748832c8a1852'
+  MASTER: '51e32937abebe71d2c797188e14c411c8791a03b'
+  NATIVE_RUN: '50794861332'
+  RECEIVER_PR: '658e18726a229616577fec0dfd62b9f0e2edb2b2'
   SERVICE: 'flutter/android/app/src/main/kotlin/com/carriez/flutter_hbb/InputService.kt'
   SERVICE_MASTER: 'c9fe36ad4c0ac96db852514a250f907d2f8ffe41'
-  SERVICE_MERGED: '97ed7c513308fb76d3d58805906458d979a6556c'
+  SERVICE_MERGED: 'c99a702d06ebdfeba6216d520961cf2208b97e1c'
 
 defaults:
   run:
@@ -50,8 +50,8 @@ jobs:
         run: |
           case "$GITHUB_REF_NAME" in
             e2e/pr15650-android-trackpad)
-              pr=2d580655fa07f7ec5da5281772ee3652f06b3278
-              tree=6b3bb972510eb0f18ab99120469623ee2486a729 ;;
+              pr=83a604b650916c7b0a3605b042d024dd5a6273c3
+              tree=1e6bc84ea92346b0c23309c30bc3ef3b467131d5 ;;
             e2e/pr17431-android-touchpad)
               pr=45d917c61405ab22228a659fdd70214cb236e2be
               tree=6753ca4d285f5e7828eb60965a4b24f3e9c886f0 ;;
@@ -69,7 +69,7 @@ jobs:
           # The receiver PR branched before the latest master. Verify both blobs
           # and the result of applying just its InputService.kt delta on master.
           base=d524e1edfca0750668de6a7d09b73a7740863bc4
-          tip=c2613fd6f2ee42c3bde80e625a3631a0a28d5317
+          tip=f33bf24268f166500d5cae96fb5cbf0e3fbe5409
           for blob in "$base" "$tip"; do
             gh api "repos/rustdesk/rustdesk/git/blobs/$blob" --jq .content | base64 --decode > "$RUNNER_TEMP/$blob.kt"
             [[ "$(git hash-object "$RUNNER_TEMP/$blob.kt")" == "$blob" ]]

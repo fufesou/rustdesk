@@ -28,7 +28,9 @@ public final class Replay extends Instrumentation {
     private static final int PAN_START = 4, PAN_UPDATE = 5, PAN_END = 6;
     private static final int POINTER_MOVE = 0, LEFT_DOWN = 9, LEFT_MOVE = 8, LEFT_UP = 10;
     private static final int DRAG_DISTANCE = 80;
+    private static final int POINTER_X = X + 2 * DRAG_DISTANCE, POINTER_Y = Y + DRAG_DISTANCE;
     private final StringBuffer touches = new StringBuffer();
+    private final StringBuffer points = new StringBuffer();
     private Activity activity;
     private int pad;
     private long down;
@@ -165,6 +167,9 @@ public final class Replay extends Instrumentation {
                 View target = new View(activity);
                 target.setOnTouchListener((view, event) -> {
                     touches.append(event.getActionMasked()).append(',');
+                    points.append(event.getActionMasked()).append(':')
+                            .append(Math.round(event.getRawX())).append(':')
+                            .append(Math.round(event.getRawY())).append(',');
                     return true;
                 });
                 activity.setContentView(target);
@@ -172,7 +177,9 @@ public final class Replay extends Instrumentation {
             return "listening";
         }
         if ("receiver-read".equals(command)) return "touches-" + touches;
+        if ("receiver-points".equals(command)) return "points-" + points;
         touches.setLength(0);
+        points.setLength(0);
         if (command.startsWith("receiver-extra-")) {
             receiverExtra(service, command);
             return "sent";
@@ -196,7 +203,13 @@ public final class Replay extends Instrumentation {
         switch (command) {
             case "receiver-extra-mouse":
             case "receiver-extra-mouse-break":
-                mouseDrag(service, command.endsWith("-break"));
+            case "receiver-extra-mouse-pan":
+                mouseDrag(service, command);
+                break;
+            case "receiver-extra-pan-control":
+            case "receiver-extra-pan-hover":
+            case "receiver-extra-pan-press":
+                finishPan(service, command);
                 break;
             case "receiver-extra-start-break":
                 sendPan(service, PAN_START);
@@ -222,14 +235,35 @@ public final class Replay extends Instrumentation {
         }
     }
 
-    private void mouseDrag(InputService service, boolean interrupt) {
+    private void finishPan(InputService service, String command) {
+        sendPan(service, PAN_START);
+        sendPan(service, PAN_UPDATE);
+        SystemClock.sleep(FRAME_MS);
+        if (!command.endsWith("-control")) {
+            service.onMouseInput(POINTER_MOVE, POINTER_X, POINTER_Y);
+        }
+        if (command.endsWith("-press")) {
+            service.onMouseInput(LEFT_DOWN, POINTER_X, POINTER_Y);
+            SystemClock.sleep(TAP_GAP_MS);
+            service.onMouseInput(LEFT_UP, POINTER_X, POINTER_Y);
+        } else {
+            onUi(service::onInterrupt);
+        }
+    }
+
+    private void mouseDrag(InputService service, String command) {
         // Real mouse input is received on a worker while interrupts run on the UI thread.
         service.onMouseInput(POINTER_MOVE, X, Y);
         service.onMouseInput(LEFT_DOWN, X, Y);
         SystemClock.sleep(FRAME_MS);
         service.onMouseInput(LEFT_MOVE, X + DRAG_DISTANCE, Y);
         SystemClock.sleep(FRAME_MS);
-        if (interrupt) onUi(service::onInterrupt);
+        if (command.endsWith("-break")) onUi(service::onInterrupt);
+        if (command.endsWith("-pan")) {
+            sendPan(service, PAN_START);
+            sendPan(service, PAN_UPDATE);
+            sendPan(service, PAN_END);
+        }
         service.onMouseInput(LEFT_MOVE, X + DRAG_DISTANCE, Y + DRAG_DISTANCE);
         SystemClock.sleep(FRAME_MS);
         service.onMouseInput(LEFT_UP, X + DRAG_DISTANCE, Y + DRAG_DISTANCE);
