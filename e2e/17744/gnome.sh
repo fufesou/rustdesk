@@ -156,11 +156,20 @@ prepare_session() {
             sleep 1
         done
         session_command "$user" systemctl --user is-active graphical-session.target
+        if [[ -f "$HOME/with-xapp" ]]; then
+            # Exercise the GNOME Wayland desktop with its Xwayland server already running.
+            session_command "$user" systemd-run --user --quiet --collect --unit=gnome-clock /usr/bin/xclock
+            sleep 2
+            session_command "$user" systemctl --user is-active gnome-clock
+            pgrep -u "$user" -x Xwayland >/dev/null
+            echo "PASS: Xwayland active alongside the native Wayland desktop"
+        fi
     fi
     local first
     first=$(wait_listener "$user")
     sleep 10
     wait_listener "$user" > "$HOME/listener"
+    if pgrep -u "$user" -x Xwayland >/dev/null; then echo "Xwayland present before connection"; fi
     if [[ $first != "$(cat "$HOME/listener")" ]]; then
         echo "Listener changed while the session was starting"
     fi
@@ -200,6 +209,10 @@ setup() {
     install_packages gdm3 gnome-session gnome-shell xdg-desktop-portal-gnome pipewire wireplumber \
         gstreamer1.0-tools dbus-x11 dconf-cli python3-gi python3-gi-cairo gir1.2-gtk-3.0 libayatana-appindicator3-1
     dpkg-query -W gdm3 gnome-shell
+    if [[ $(lsb_release -cs) == noble ]]; then
+        install_packages x11-apps
+        touch "$HOME/with-xapp"
+    fi
     sudo systemctl stop gdm3
     sudo useradd -m -s /bin/bash rdtester
     sudo -u rdtester mkdir -p /home/rdtester/.config
@@ -231,6 +244,13 @@ EOF
 
 diagnostics() {
     systemctl show gdm3 rustdesk -p ActiveState -p Result
+    if [[ -s "$HOME/listener" ]]; then
+        if sudo test -d "/proc/$(cat "$HOME/listener")"; then
+            echo "Original listener still running"
+        else
+            echo "Original listener exited"
+        fi
+    fi
     entry_state
     sudo journalctl -b -o cat --no-pager _SYSTEMD_USER_UNIT=gnome-input-test.service |
         awk '/^(AttributeError|ImportError|ModuleNotFoundError|TypeError|ValueError|RuntimeError|KeyError):/ {print substr($0,1,120)}'
@@ -250,7 +270,7 @@ diagnostics() {
             if sudo test -d "$home/.local/share/logs/RustDesk"; then
                 echo "Layout diagnostics for $account"
                 sudo find "$home/.local/share/logs/RustDesk" -type f -name '*.log' \
-                    -exec awk 'match($0, /Uinput layout unavailable|Uinput layout refresh failed|Cannot determine the active XKB group|Uinput layout refresh exceeded|using legacy character mapping|Cannot connect to Xwayland|environment variable not found/) {print substr($0,RSTART,RLENGTH)}' {} + |
+                    -exec awk 'match($0, /Uinput layout unavailable|Uinput layout refresh failed|Cannot determine the active XKB group|Uinput layout refresh exceeded|using legacy character mapping|Cannot connect to Xwayland|environment variable not found|Connection closed: (connection manager error|connection manager window closed|Reset by the peer|Peer close|End|Timeout)|start --server with user|[Ff]ailed to initialize|[Pp]anic|[Ff]ailed to connect to [a-zA-Z]+)/) {print substr($0,RSTART,RLENGTH)}' {} + |
                     sort | uniq -c
             fi
         fi
