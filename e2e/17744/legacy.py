@@ -1,4 +1,4 @@
-"""Use the packaged Breeze theme to authenticate a disposable user through SDDM."""
+"""Authenticate on stock Fedora Plasma Login and check each Plasma logout."""
 import os
 from pathlib import Path
 import secrets
@@ -7,8 +7,7 @@ import subprocess
 import time
 
 from capture import verify_capture
-from wayland_consent import qmp, virtual_console
-from controller import HOST, PORT, Session, decode_frame, proto
+from controller import HOST, PORT, Session, decode_frame, proto, LEFT_DOWN, LEFT_UP, MOUSE_MOVE
 
 GUEST = Path(os.environ["RUNNER_TEMP"]) / "guest"
 SSH = [
@@ -16,14 +15,14 @@ SSH = [
     "-o", "ConnectTimeout=5", "-o", "StrictHostKeyChecking=yes",
     "-o", f"UserKnownHostsFile={GUEST / 'known_hosts'}", "e2e@127.0.0.1",
 ]
-CYCLES = 2
+PUNCTUATION = "-/yz@"
 NATIVE = "äöüß"
 
 
 def guest(phase):
     layout = os.environ["LAYOUT"]
     assert layout in ("de", "us")
-    subprocess.run(SSH + ["bash /mnt/pr118/guest_desktop.sh legacy wayland", layout, phase],
+    subprocess.run(SSH + ["bash fixture/guest_desktop.sh", layout, phase],
                    check=True, timeout=245)
 
 
@@ -34,72 +33,70 @@ def legacy_text(session, text):
         time.sleep(0.15)
 
 
-def local_submit(password):
-    assert os.environ["LAYOUT"] == "de" and password.endswith(NATIVE)
-    keys = {"ä": "apostrophe", "ö": "semicolon", "ü": "bracket_left", "ß": "minus"}
-    with virtual_console(GUEST / "monitor") as stream:
-        for char in [*password, "ret"]:
-            key = {"type": "qcode", "data": keys.get(char, char)}
-            qmp(stream, "send-key", keys=[key], **{"hold-time": 65})
-            time.sleep(0.16)
-    print("Submitted the disposable account with the local German keyboard")
+def reveal_prompt(session, display):
+    # Plasma Login hides the form ten seconds after activity. Click away from all controls.
+    for mask in (MOUSE_MOVE, LEFT_DOWN, LEFT_UP):
+        event = proto.MouseEvent(mask=mask, x=display.x + 75, y=display.y + display.height // 3)
+        session.send(proto.Message(mouse_event=event))
+        time.sleep(0.22)
+    session.press_key(proto.Backspace)
+
+    def keyframe(message):
+        return message.HasField("video_frame") and any(f.key for f in message.video_frame.vp8s.frames)
+    for _ in range(4):
+        time.sleep(0.55)
+        session.send(proto.Message(misc=proto.Misc(refresh_video=True)))
+        message = session.wait_for("Plasma Login keyframe", keyframe)
+    frame = next(f for f in message.video_frame.vp8s.frames if f.key)
+    selected = prompt = False
+    for transform in ("scale=1600:1000", "crop=iw*0.5:ih*0.6,scale=1600:1000,negate"):
+        pixels = decode_frame(frame.data, display, transform)
+        result = subprocess.run(
+            ["tesseract", "stdin", "stdout", "--psm", "11"], check=True, timeout=12,
+            input=b"P6\n1600 1000\n255\n" + pixels, capture_output=True,
+        )
+        text = b"".join(result.stdout.lower().split())
+        selected |= b"cloudtester" in text
+        prompt |= b"password" in text
+        print(f"Plasma Login account visible={selected}, password field={prompt}")
+        if selected and prompt:
+            return
+    raise RuntimeError("Plasma Login did not display the disposable account or password prompt")
 
 
 def submit(password):
     with socket.create_connection((HOST, PORT), timeout=20) as sock:
         session = Session(sock)
         display = session.login()
-
-        def visible(message):
-            if not message.HasField("video_frame"):
-                return False
-            for frame in message.video_frame.vp8s.frames:
-                if frame.key:
-                    pixels = decode_frame(frame.data, display, "scale=80:60:flags=area")
-                    if max(pixels) - min(pixels) > 55:
-                        return True
-                    session.send(proto.Message(misc=proto.Misc(refresh_video=True)))
-            return False
-
-        session.wait_for("visible SDDM greeter", visible)
+        session.wait_for("first video frame", lambda message: message.HasField("video_frame"))
         verify_capture(GUEST / "monitor", "drm")
-        time.sleep(3.15)
-        if os.environ["MODE"] == "local":
-            local_submit(password)
-        else:
-            legacy_text(session, password)
-            session.press_key(proto.Return)
-            print("Submitted the disposable account through RustDesk Legacy")
+        time.sleep(4)
+        reveal_prompt(session, display)
+        legacy_text(session, password)
+        session.press_key(proto.Return)
+        print("Submitted the disposable account through RustDesk Legacy")
         time.sleep(2)
-
-
-def set_password(suffix):
-    password = secrets.token_hex(10) + suffix
-    if os.environ["MODE"] == "mixed":
-        password = "ÄÖÜäöüß-/yz@" + password
-    subprocess.run(SSH + ["sudo chpasswd"], input=f"plasma:{password}\n",
-                   text=True, check=True, timeout=15)
-    return password
 
 
 def main():
     os.environ["RD_E2E_PASSWORD"] = (GUEST / "share/password").read_text().strip()
+    scenarios = [("punctuation", PUNCTUATION)]
+    if os.environ["LAYOUT"] == "de":
+        scenarios += [("native", NATIVE), ("mixed", "ÄÖÜ" + NATIVE + PUNCTUATION)]
+    else:
+        scenarios *= 3
     guest("greeter")
-    guest("fresh")
-    switch = os.environ["MODE"] == "after-logout"
-    suffix = "-/yz@" if switch else NATIVE
-    password = set_password("" if os.environ["MODE"] == "mixed" else suffix)
-    for cycle in range(1, CYCLES + 1):
-        print(f"SDDM login and logout {cycle}/{CYCLES}")
+    for cycle, (label, sample) in enumerate(scenarios, start=1):
+        print(f"Plasma Login cycle {cycle}: {label}")
+        password = secrets.token_hex(12) + sample
+        subprocess.run(SSH + ["sudo chpasswd"], input=f"plasma:{password}\n",
+                       text=True, check=True, timeout=15)
         submit(password)
         guest("desktop")
-        if switch and cycle == 1:
-            print("SDDM switching to native German characters before logout")
-            password = set_password(NATIVE)
         time.sleep(5)
         guest("logout")
         guest("greeter")
-    print(f"PASS: {CYCLES} Breeze logins, Plasma logouts and returns to SDDM")
+    print(f"PASS: {len(scenarios)} Plasma Login authentications and Plasma logout cycles")
 
 
 if __name__ == "__main__":

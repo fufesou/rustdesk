@@ -1,11 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
-share=/mnt/pr118
-layout=${3:?}
+umask 077
+share="$HOME/fixture"
+layout=${1:?}
 [[ $layout == de || $layout == us ]]
-install_packages() {
-    sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq "$@" >"$HOME/packages.log"
-}
 
 wait_session() {
     local user=$1 class=$2 sid
@@ -27,7 +25,7 @@ wait_listener() {
     local user=$1 pid
     for attempt in {1..75}; do
         pid=$(sudo ss -Hlpt '( sport = :21118 )' | sed -nE 's/.*"rustdesk",pid=([0-9]+).*/\1/p' | head -n1)
-        if [[ -n $pid && $(ps -o euser= -p "$pid" | xargs) == "$user" ]]; then
+        if [[ -n $pid && $(ps -o euser:24= -p "$pid" | xargs) == "$user" ]]; then
             echo "$pid"
             return
         fi
@@ -51,7 +49,7 @@ plasma_session() {
 
 logout_plasma() {
     plasma_session gdbus call --session --dest org.kde.Shutdown --object-path /Shutdown --method org.kde.Shutdown.logout
-    wait_session sddm greeter
+    wait_session plasmalogin greeter
 }
 
 check_plasma() {
@@ -61,7 +59,7 @@ check_plasma() {
         if pgrep -u plasma -x plasmashell >/dev/null &&
            plasma_session systemctl --user is-active --quiet plasma-workspace.target; then
             check_service
-            echo "PASS: SDDM authenticated the disposable account and started Plasma Wayland"
+            echo "PASS: Plasma Login authenticated the disposable account and started Plasma Wayland"
             return
         fi
         sleep 1
@@ -70,82 +68,57 @@ check_plasma() {
     return 1
 }
 
-check_greeter() {
-    wait_session sddm greeter
-    wait_listener sddm >/dev/null
-    sleep 7
-    wait_listener sddm >/dev/null
-    pgrep -u sddm -f 'sddm-greeter.*--theme /usr/share/sddm/themes/breeze' >/dev/null
-    if sudo journalctl -b --no-pager -o cat | grep -Ei 'failed to load theme|falling back to (the )?(default |embedded )?theme' >/dev/null; then
-        echo "The Breeze theme failed to load" >&2
-        return 1
-    fi
-    check_service
-    echo "PASS: packaged Breeze theme and SDDM Wayland listener ready"
+greeter_session() {
+    local runtime="/run/user/$(id -u plasmalogin)"
+    sudo -u plasmalogin env XDG_RUNTIME_DIR="$runtime" DBUS_SESSION_BUS_ADDRESS="unix:path=$runtime/bus" "$@"
 }
 
-case "${4:-setup}" in
+check_greeter() {
+    wait_session plasmalogin greeter
+    wait_listener plasmalogin >/dev/null
+    sleep 5
+    local pid list state
+    pid=$(wait_listener plasmalogin)
+    greeter_session systemctl --user is-active --quiet plasma-login.service
+    list=$(greeter_session gdbus call --session --dest org.kde.keyboard --object-path /Layouts --method org.kde.KeyboardLayouts.getLayoutsList)
+    echo "Plasma Login KWin layout: $list"
+    [[ $list == "([('$layout',"* && $list != *"), ("* ]]
+    [[ $(greeter_session qdbus-qt6 org.kde.keyboard /Layouts org.kde.KeyboardLayouts.getLayout) = 0 ]]
+    state="$(getent passwd plasmalogin | cut -d: -f6)/.local/state/plasma-login-greeterstaterc"
+    [[ $(greeter_session kreadconfig6 --file "$state" --group General --key LastLoggedInUser) = plasma ]]
+    sudo awk 'BEGIN {RS="\0"; FS="="} /^(WAYLAND_DISPLAY|WAYLAND_SOCKET|DISPLAY|DBUS_SESSION_BUS_ADDRESS)=/ {print "Plasma Login listener:", $1, "present"}' "/proc/$pid/environ"
+    check_service
+    echo "PASS: Plasma Login Manager and the greeter listener are ready"
+}
+
+case "${2:?}" in
     greeter) check_greeter; exit ;;
-    fresh)
-        before=$(loginctl show-seat seat0 -p ActiveSession --value)
-        sudo systemctl restart sddm
-        check_greeter
-        after=$(loginctl show-seat seat0 -p ActiveSession --value)
-        [[ -n $before && -n $after && $before != "$after" ]]
-        echo "PASS: fresh greeter started after RustDesk service startup"
-        exit ;;
     desktop) check_plasma; exit ;;
     logout) check_service; logout_plasma; exit ;;
     setup) ;;
     *) exit 2 ;;
 esac
 
-sudo apt-get update -qq
-install_packages sddm kwin-wayland qt6-wayland qml6-module-qtquick qml6-module-qtqml-workerscript \
-    dbus-x11 libgl1-mesa-dri libayatana-appindicator3-1 sddm-theme-breeze
-install_packages --no-install-recommends plasma-session-wayland plasma-desktop xdg-desktop-portal-kde \
-    xdg-desktop-portal libglib2.0-bin xwayland
-dpkg-query -W sddm kwin-wayland sddm-theme-breeze plasma-workspace plasma-session-wayland
+cat /etc/fedora-release
+sudo dnf -q -y --setopt=install_weak_deps=False install \
+    plasma-login-manager plasma-workspace plasma-desktop plasma-keyboard kwin kf6-kconfig \
+    mesa-dri-drivers qt6-qttools qt6-qtwayland google-noto-sans-fonts pipewire wireplumber \
+    xorg-x11-server-Xwayland xdg-desktop-portal-kde xkeyboard-config xz binutils iproute psmisc \
+    libxdo alsa-lib gtk3 libXfixes libXtst libva gstreamer1-plugins-base libayatana-appindicator-gtk3 \
+    pulseaudio-libs opus glib2 procps-ng openssl > "$HOME/packages.log"
+rpm -q plasma-login-manager plasma-workspace kwin
 test -f /usr/share/wayland-sessions/plasma.desktop
-test -f /usr/share/sddm/themes/breeze/Main.qml
-sudo systemctl stop sddm
-sudo useradd -m -s /bin/bash plasma
-# The controller sets the per-run test password before connecting.
-printf 'plasma:%s\n' "$(openssl rand -hex 20)" | sudo chpasswd
-home=$(getent passwd sddm | cut -d: -f6)
-sudo install -d -o sddm -g sddm "$home/.config" "$home/.config/rustdesk"
-sudo install -d /etc/sddm.conf.d
-sudo tee /etc/default/keyboard >/dev/null <<EOF
-XKBMODEL="pc105"
-XKBLAYOUT="$layout"
-XKBVARIANT=""
-XKBOPTIONS=""
-EOF
-sudo tee "$home/.config/kxkbrc" >/dev/null <<EOF
-[Layout]
-Use=true
-LayoutList=$layout
-Model=pc105
-EOF
-sudo tee /etc/sddm.conf.d/99-greeter.conf >/dev/null <<EOF
-[General]
-DisplayServer=wayland
-GreeterEnvironment=QT_QUICK_BACKEND=software
-[Wayland]
-CompositorCommand=kwin_wayland --no-lockscreen --no-global-shortcuts
-[Theme]
-Current=breeze
-[Users]
-MinimumUid=$(id -u plasma)
-MaximumUid=$(id -u plasma)
-[Autologin]
-User=
-Session=
-EOF
-sudo systemctl restart sddm
-wait_session sddm greeter
 sudo modprobe uinput
-umask 077
+sudo modprobe virtio_gpu
+sudo localectl --no-convert set-x11-keymap "$layout" pc105
+sudo useradd -m -c 'Cloud Tester' -s /bin/bash plasma
+printf 'plasma:%s\n' "$(openssl rand -hex 20)" | sudo chpasswd
+home=$(getent passwd plasmalogin | cut -d: -f6)
+sudo install -d -m 750 -o plasmalogin -g plasmalogin "$home"
+sudo install -d -m 700 -o plasmalogin -g plasmalogin "$home/.config" "$home/.config/rustdesk" "$home/.local" "$home/.local/state"
+state="$home/.local/state/plasma-login-greeterstaterc"
+sudo -u plasmalogin kwriteconfig6 --file "$state" --group General --key LastLoggedInUser plasma
+sudo -u plasmalogin kwriteconfig6 --file "$state" --group General --key LastLoggedInSession plasma.desktop
 printf "password = '%s'\n" "$(cat "$share/password")" > RustDesk.toml
 cat > RustDesk2.toml <<'EOF'
 [options]
@@ -158,9 +131,20 @@ allow-drm-capture = 'Y'
 EOF
 sudo install -d -m 700 /root/.config/rustdesk
 sudo install -m 600 RustDesk*.toml /root/.config/rustdesk/
-sudo install -m 600 -o sddm -g sddm RustDesk*.toml "$home/.config/rustdesk/"
+sudo install -m 600 -o plasmalogin -g plasmalogin RustDesk*.toml "$home/.config/rustdesk/"
 sudo install -d -m 700 -o plasma -g plasma /home/plasma/.config{,/rustdesk}
 sudo install -m 600 -o plasma -g plasma RustDesk*.toml /home/plasma/.config/rustdesk/
-install_packages "$share/rustdesk.deb"
-sudo systemctl restart rustdesk
+
+# Run the exact same Flutter binary, plugin directory, DRM library and unit as the CI deb.
+ar p "$share/rustdesk.deb" data.tar.xz | sudo tar -xJpf - -C / --no-same-owner ./usr/share/rustdesk ./usr/lib/rustdesk
+sudo ln -s /usr/share/rustdesk/rustdesk /usr/bin/rustdesk
+sudo install -m 644 /usr/share/rustdesk/files/systemd/rustdesk.service /etc/systemd/system/rustdesk.service
+sudo restorecon -R /usr/share/rustdesk /usr/lib/rustdesk /usr/bin/rustdesk /etc/systemd/system/rustdesk.service "$home" /home/plasma
+for f in /usr/share/rustdesk/{rustdesk,lib/librustdesk.so} /usr/lib/rustdesk/libdrmtap.so.0; do
+    if LD_LIBRARY_PATH=/usr/share/rustdesk/lib ldd "$f" | grep 'not found'; then exit 1; fi
+done
+sudo systemctl daemon-reload
+sudo systemctl start plasmalogin
+wait_session plasmalogin greeter
+sudo systemctl start rustdesk
 systemctl show rustdesk -p InvocationID --value > "$HOME/service-invocation"
