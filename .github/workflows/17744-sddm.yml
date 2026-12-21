@@ -19,10 +19,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        layout: [de, de-logout, de-direct]
+        layout: [de-xenv, de-logout, de-direct]
     env:
-      SOURCE: 'e35f86b53dd66fa826e1bfd252d867b24f65bb93'
-      BUILD: '50765896447'
+      SOURCE: '5f615fb9cbce4c416426fb6af84ac758f0307a00'
+      BUILD: '50769947435'
       LAYOUT: ${{ matrix.layout }}
       PR118_BACKEND: installed-wayland
     steps:
@@ -118,6 +118,6 @@ jobs:
           done
           sudo journalctl -b --no-pager -o cat | grep -Eio 'Failed to (start|create|load|open|read) [a-zA-Z0-9 .-]{1,65}|No screens found|[A-Za-z0-9_]+\.qml:[0-9]+:[0-9]+: [a-zA-Z0-9 ."]+|Display server started|Greeter session started' | sort -u | tail -25
           sudo journalctl -b --no-pager -o cat | grep -Eo 'Public field (mismatch|short|match) [0-9]+ (case|other|complete|ascii|late)' | sort | uniq -c | head -24
-          sudo grep -rhEo 'Failed to create clipboard|Failed to set clipboard|Failed to get clipboard|Failed to open clipboard|Could not find wayland compositor|Uinput layout unavailable|Uinput layout refresh failed \(previous mapping retained: (true|false)\)|Cannot determine the active XKB group|Uinput layout-aware keyboard input failed|Uinput layout refresh exceeded|greeter --server did not stay up' /var/lib/sddm/.local/share/logs /root/.local/share/logs | sort | uniq -c
+          sudo grep -rhEo 'set_clipboard_content: failed to set clipboard|Failed to create clipboard|Failed to set clipboard|Failed to get clipboard|Failed to open clipboard|Could not find wayland compositor|Uinput layout unavailable|Uinput layout refresh failed \(previous mapping retained: (true|false)\)|Cannot determine the active XKB group|Uinput layout-aware keyboard input failed|Uinput layout refresh exceeded|greeter --server did not stay up' /var/lib/sddm/.local/share/logs /root/.local/share/logs | sort | uniq -c
           END
           fi

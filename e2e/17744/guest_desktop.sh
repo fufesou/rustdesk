@@ -106,6 +106,8 @@ cycle() {
     pid=$(wait_listener plasma)
     sudo grep -zq '^WAYLAND_DISPLAY=.' "/proc/$pid/environ"
     sudo grep -zq '^DBUS_SESSION_BUS_ADDRESS=.' "/proc/$pid/environ"
+    umask 077
+    sudo grep -zE '^(DISPLAY|XAUTHORITY)=.' "/proc/$pid/environ" | sort -z > "$HOME/desktop-x11" || test "$?" -eq 1
     echo "PASS: Plasma Wayland server has a display and session bus"
     if [[ $scenario == de-direct ]]; then
         # Force consecutive seat observations without an empty seat in between.
@@ -147,6 +149,24 @@ if [[ ${4:-} == check-listener ]]; then
     for var in WAYLAND_DISPLAY WAYLAND_SOCKET DISPLAY XAUTHORITY DBUS_SESSION_BUS_ADDRESS RUSTDESK_DRM_CAPTURE; do
         if sudo grep -zq "^$var=." "/proc/$current/environ"; then echo "SDDM environment: $var present"; else echo "SDDM environment: $var absent"; fi
     done
+    if sudo grep -zq '^DISPLAY=.' "/proc/$current/environ"; then
+        if [[ -s "$HOME/desktop-x11" ]] && sudo grep -zE '^(DISPLAY|XAUTHORITY)=.' "/proc/$current/environ" | sort -z | cmp -s - "$HOME/desktop-x11"; then
+            echo "SDDM X11: both variable values match the previous desktop"
+        fi
+        sudo python3 - "$current" <<'PY'
+import os, pathlib, subprocess, sys
+fields = pathlib.Path(f"/proc/{sys.argv[1]}/environ").read_bytes().split(b"\0")
+named = [os.fsdecode(v) for v in fields if v.startswith((b"DISPLAY=", b"XAUTHORITY="))]
+probe = """
+import ctypes
+x = ctypes.CDLL("libX11.so.6")
+x.XOpenDisplay.restype = ctypes.c_void_p
+print("SDDM X11: XOpenDisplay", "connected" if x.XOpenDisplay(None) else "unavailable")
+"""
+subprocess.run(["sudo", "-u", "sddm", "env", "-i", *named, "/usr/bin/python3", "-c", probe],
+               check=True, timeout=5)
+PY
+    fi
     sudo journalctl -b --since "-10 seconds" -o cat --no-pager |
         awk 'match($0, /Public field (mismatch|match) [0-9]+ (case|other|complete|ascii|late)/) {print substr($0,RSTART,RLENGTH)}'
     check_service
@@ -287,6 +307,16 @@ if [[ $scenario == de-logout || $scenario == de-direct ]]; then
     sudo install -m 600 -o plasma -g plasma RustDesk*.toml /home/plasma/.config/rustdesk/
 fi
 install_packages "$share/rustdesk.deb"
+if [[ $scenario == de-xenv ]]; then
+    sudo mkdir -p /run/systemd/system/rustdesk.service.d
+    sudo tee /run/systemd/system/rustdesk.service.d/50-x11.conf >/dev/null <<'XENV'
+[Service]
+Environment=DISPLAY=:82 XAUTHORITY=/run/rd-absent-xauth
+XENV
+    sudo systemctl daemon-reload
+    test ! -e /tmp/.X11-unix/X82
+    echo "SDDM X11: configured absent X11 display on the parent service"
+fi
 sudo systemctl restart rustdesk
 systemctl show rustdesk -p InvocationID --value > "$HOME/service-invocation"
 wait_listener sddm > "$HOME/checked-listener"
