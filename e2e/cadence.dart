@@ -59,9 +59,7 @@ Future<int> straightDrag(Listener input, Sender sender, int hz) async {
     source.sample(x);
     move(x);
   }
-  input.onPointerUp!(
-      PointerUpEvent(kind: PointerDeviceKind.mouse, position: point(lineEnd)));
-  final tail = Stopwatch()..start();
+  final (tail, callUs) = timedRelease(input, lineEnd);
   await waitUntil(() => lines().any((s) => s.startsWith('up ')), 'no up');
   tail.stop();
   await Future<void>.delayed(settle);
@@ -70,7 +68,7 @@ Future<int> straightDrag(Listener input, Sender sender, int hz) async {
   final events = lines();
   final up = events.singleWhere((s) => s.startsWith('up '));
   print(
-      'MOUSE hz=$hz releaseTailMs=${tail.elapsedMilliseconds} upX=${up.split(' ').last}');
+      'MOUSE hz=$hz releaseTailMs=${tail.elapsedMilliseconds} releaseCallUs=$callUs upX=${up.split(' ').last}');
   expect(source.report(hz, 'input'), greaterThan(0));
   expect(sent.report(hz, 'sent'), greaterThan(0));
   final minimumStep = observeLine(hz, events);

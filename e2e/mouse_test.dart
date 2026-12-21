@@ -145,7 +145,14 @@ Future<void> waitUntil(bool Function() condition, String what) async {
   }
 }
 
-Future<void> drag(Listener input) async {
+(Stopwatch, int) timedRelease(Listener input, int x) {
+  final event = PointerUpEvent(kind: PointerDeviceKind.mouse, position: point(x));
+  final tail = Stopwatch()..start();
+  input.onPointerUp!(event);
+  return (tail, tail.elapsedMicroseconds);
+}
+
+Future<(Stopwatch, int)> drag(Listener input) async {
   input.onPointerHover!(PointerHoverEvent(
       kind: PointerDeviceKind.mouse, position: point(dragStart)));
   if (Platform.isLinux) {
@@ -177,10 +184,11 @@ Future<void> drag(Listener input) async {
     last = now;
     move(i == sampleCount - 1 ? dragEnd : 150 + i % 200);
   }
-  input.onPointerUp!(
-      PointerUpEvent(kind: PointerDeviceKind.mouse, position: point(dragEnd)));
+  clock.stop();
+  final timing = timedRelease(input, dragEnd);
   print(
       'MOUSE injected $sampleCount drag samples in ${clock.elapsedMilliseconds} ms maxInputGapUs=$longestGap');
+  return timing;
 }
 
 Future<void> checkTarget(Listener input, Sender sender) async {
@@ -194,8 +202,7 @@ Future<void> checkTarget(Listener input, Sender sender) async {
   await waitUntil(trace.existsSync, 'missing OS observer');
   await Future<void>.delayed(settle);
   final initial = sender.moves;
-  await drag(input);
-  final tail = Stopwatch()..start();
+  final (tail, callUs) = await drag(input);
   await waitUntil(
       () => trace.readAsStringSync().contains('up '), 'missing release');
   tail.stop();
@@ -207,7 +214,7 @@ Future<void> checkTarget(Listener input, Sender sender) async {
   final moves = events.where((s) => s.startsWith('move ')).length;
   final x = int.parse(up.split(' ').last);
   print(
-      'MOUSE samples=$sampleCount sent=$sent observedMoves=$moves releaseTailMs=${tail.elapsedMilliseconds} downX=${down.split(' ').last} upX=$x lastSentX=${sender.lastX}');
+      'MOUSE samples=$sampleCount sent=$sent observedMoves=$moves releaseTailMs=${tail.elapsedMilliseconds} releaseCallUs=$callUs downX=${down.split(' ').last} upX=$x lastSentX=${sender.lastX}');
   expect(sender.buttons, ['down', 'up']);
   expect(sender.lastX, closeTo(dragEnd, tolerance));
   if (fixed) {
@@ -237,7 +244,6 @@ Future<void> checkScroll(Listener input, Sender sender) async {
   for (final takeover in [false, true]) {
     final start = sender.buttons.length;
     final moves = sender.moves;
-    // Keep all events in one turn so the first native call is still in flight.
     hoverPair(input);
     input.onPointerSignal!(
         const PointerScrollEvent(scrollDelta: Offset(0, 100)));
@@ -245,9 +251,15 @@ Future<void> checkScroll(Listener input, Sender sender) async {
     input.onPointerPanZoomUpdate!(
         const PointerPanZoomUpdateEvent(panDelta: Offset(0, 20)));
     final wheel = gFFI.inputModel.scroll(1);
-    if (takeover) gFFI.cursorModel.gotMouseControl = false;
-    await wheel;
     final sent = sender.buttons.sublist(start);
+    expect(sender.lastX, closeTo(dragEnd, tolerance));
+    expect(sent, containsAllInOrder(['wheel', 'trackpad', 'wheel']));
+    if (takeover) {
+      // The scrolls are already queued in Rust. Only a new hover is pending.
+      hoverPair(input);
+      gFFI.cursorModel.gotMouseControl = false;
+    }
+    await wheel;
     final target = takeover ? dragStart : dragEnd;
     int observedX() => int.parse(trace
         .readAsLinesSync()
@@ -260,14 +272,10 @@ Future<void> checkScroll(Listener input, Sender sender) async {
     final observed = observedX();
     print('MOUSE scroll takeover=$takeover moves=${sender.moves - moves} '
         'x=${sender.lastX} hostX=$observed events=$sent');
-    expect(sender.moves - moves, takeover ? 1 : 2);
+    expect(sender.moves - moves, takeover ? 3 : 2);
     expect(sender.lastX, closeTo(target, tolerance));
     expect(observed, closeTo(hostX(target), tolerance));
-    if (takeover) {
-      expect(sent, isEmpty);
-    } else {
-      expect(sent, containsAllInOrder(['wheel', 'trackpad', 'wheel']));
-    }
+    expect(sender.buttons.sublist(start), sent);
   }
 }
 
