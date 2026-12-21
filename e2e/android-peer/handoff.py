@@ -2,6 +2,7 @@
 
 from contextlib import ExitStack
 import json
+import os
 import sys
 import time
 
@@ -24,7 +25,7 @@ def pad(action, y):
     return f"pad,{action},0,{PAD_X},{y}"
 
 
-def gestures():
+def gestures(direction):
     pan = [pad(DOWN, 590), pad(MOVE, 660), pad(MOVE, 730), pad(UP, 730)]
     click = [frame("mouse", HOVER, CLICK), frame("mouse", DOWN, CLICK) + ",gap",
              frame("mouse", UP, CLICK)]
@@ -34,8 +35,12 @@ def gestures():
     yield "pan", pan
     yield "click", click
     yield "drag", drag
-    yield "mouse during pan", [*pan[:-1], *click, pan[-1]]
-    yield "pan during drag", [*drag[:3], *pan, *drag[3:]]
+    if direction == "forward":
+        yield "mouse during pan", [*pan[:-1], *click, pan[-1]]
+    elif direction == "reverse":
+        yield "pan during drag", [*drag[:3], *pan, *drag[3:]]
+    else:
+        raise ValueError("Unknown handoff direction")
 
 
 def measure(sequence):
@@ -93,7 +98,7 @@ def matches(name, points, controls):
 def exercise(receiver):
     failures = []
     controls = {}
-    for name, sequence in gestures():
+    for name, sequence in gestures(os.environ["HANDOFF_DIRECTION"]):
         events, shade = measure(sequence)
         points = endpoints(events)
         valid = not shade and not {"CANCEL", "BACK"}.intersection(events)

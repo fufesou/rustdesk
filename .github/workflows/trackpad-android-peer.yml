@@ -20,7 +20,9 @@ jobs:
   compare:
     if: github.repository == 'fufesou/rustdesk'
     runs-on: ubuntu-24.04
-    name: Android API ${{ matrix.api }} to ${{ matrix.version }}
+    name: Android API ${{ matrix.api }} to ${{ matrix.version }} ${{ matrix.direction }}
+    env:
+      HANDOFF_DIRECTION: ${{ matrix.direction }}
     timeout-minutes: 32
     strategy:
       fail-fast: false
@@ -29,10 +31,12 @@ jobs:
           - version: master
             api: 34
             script: handoff
+            direction: reverse
             sha: 71808b8fecabe8ca3f256e08f2e5201cf19e5f89b911ef004b27502fbba46f3d
           - version: receiver
             api: 34
             script: handoff
+            direction: reverse
             sha: 2e4c84c1680f14ab13a042c84da6fad9bd8288f6a03a24ee83c177aed2f03add
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
@@ -123,7 +127,7 @@ jobs:
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         if: always()
         with:
-          name: android-to-${{ matrix.version }}
+          name: android-to-${{ matrix.version }}${{ matrix.direction && format('-{0}', matrix.direction) || '' }}
           path: ${{ runner.temp }}/evidence
           if-no-files-found: error
           retention-days: 7
