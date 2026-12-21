@@ -62,6 +62,17 @@ impl Source {
                 },
             });
         }
+        // GDM 46 may not expose GNOME Shell on the greeter server's session bus.
+        #[cfg(feature = "drm")]
+        if std::env::var_os("DISPLAY").is_none()
+            && needs_greeter_socket()
+            && crate::username() == "gdm"
+        {
+            return Ok(Self::Wayland {
+                keymap: super::wayland::read_greeter_keymap()?,
+                group: None,
+            });
+        }
         // Other compositors need the effective keymap and active group of our
         // uinput device, including per-device options and custom keymap overrides.
         // wl_keyboard exposes a seat map that may belong to a physical keyboard.
@@ -95,13 +106,16 @@ fn name_has_owner(connection: &Connection, name: &str) -> ResultType<bool> {
     Ok(owned)
 }
 
-fn kde_keymap() -> ResultType<Vec<u8>> {
-    // The greeter can reach KWin on the session bus without a named Wayland display.
-    #[cfg(feature = "drm")]
-    if crate::platform::linux::drm_capture_enabled()
+#[cfg(feature = "drm")]
+fn needs_greeter_socket() -> bool {
+    crate::platform::linux::drm_capture_enabled()
         && crate::platform::linux::is_login_screen_wayland_cached()
         && !base::platform::linux::wayland_probe::env_names_wayland_endpoint()
-    {
+}
+
+fn kde_keymap() -> ResultType<Vec<u8>> {
+    #[cfg(feature = "drm")]
+    if needs_greeter_socket() {
         return super::wayland::read_greeter_keymap();
     }
     super::wayland::read_keymap()
