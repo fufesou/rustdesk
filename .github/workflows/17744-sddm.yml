@@ -22,8 +22,8 @@ jobs:
         layout: [de]
         version: [candidate, mixed, local, after-logout]
     env:
-      SOURCE: 'e35f86b53dd66fa826e1bfd252d867b24f65bb93'
-      BUILD: '50765896447'
+      SOURCE: '5f615fb9cbce4c416426fb6af84ac758f0307a00'
+      BUILD: '50769947435'
       MODE: ${{ matrix.version }}
       LAYOUT: ${{ matrix.layout }}
       PR118_BACKEND: installed-wayland
