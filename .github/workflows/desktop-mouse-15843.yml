@@ -9,10 +9,17 @@ defaults:
   run:
     shell: bash
 jobs:
+  bridge:
+    if: github.repository == 'fufesou/rustdesk'
+    uses: ./.github/workflows/bridge.yml
+    with:
+      comparison-head: 'efaa6c2df0708717c01223627ca3bf048496d1f5'
+      comparison-base: 'ce7424b360ac757a23796f218100bed6f667d576'
   desktop:
+    needs: bridge
     if: github.repository == 'fufesou/rustdesk'
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 30
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
@@ -20,7 +27,8 @@ jobs:
         source: ${{ fromJSON(contains(github.event.head_commit.message, '[compare]') && '["master","fix"]' || '["fix"]') }}
     env:
       CASE: ${{ matrix.source }}
-      SOURCE_SHA: ${{ matrix.source == 'fix' && '760fc023866e27001979767e286d62864c881742' || 'ce7424b360ac757a23796f218100bed6f667d576' }}
+      SOURCE_SHA: ${{ matrix.source == 'fix' && 'efaa6c2df0708717c01223627ca3bf048496d1f5' || 'ce7424b360ac757a23796f218100bed6f667d576' }}
+      VCPKG_DEFAULT_HOST_TRIPLET: ${{ matrix.runner == 'windows-2022' && 'x64-windows-static' || matrix.runner == 'macos-26-intel' && 'x64-osx' || 'x64-linux' }}
       HOST_VERSION: ${{ matrix.runner == 'windows-2022' && '1.4.9' || '1.5.5' }}
       FLUTTER_SUPPRESS_ANALYTICS: 'true'
     steps:
@@ -32,6 +40,7 @@ jobs:
         with:
           ref: ${{ env.SOURCE_SHA }}
           path: app
+          submodules: recursive
           persist-credentials: false
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
         if: runner.os == 'Linux'
@@ -42,16 +51,65 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
-          github-token: ${{ github.token }}
-          run-id: '50640512595'
-          name: bridge-artifact
+          name: ${{ env.SOURCE_SHA }}
           path: app
+      - name: Verify generated bindings against controller source
+        working-directory: app
+        run: |
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          echo "MOUSE $CASE $SOURCE_SHA $ImageOS $ImageVersion $RUNNER_ARCH"
+          grep -q 'debug_name: "session_send_mouse"' src/bridge_generated.rs
+          grep -q 'sessionSendMouse(' flutter/lib/generated_bridge.dart
+          if [[ "$CASE" == fix ]]; then
+            grep -q 'use input_dispatch::FLUTTER_RUST_BRIDGE_HANDLER' src/flutter_ffi.rs
+            if grep -q 'static ref FLUTTER_RUST_BRIDGE_HANDLER' src/bridge_generated.rs; then exit 1; fi
+          else
+            grep -q 'static ref FLUTTER_RUST_BRIDGE_HANDLER' src/bridge_generated.rs
+          fi
+      - name: Install Linux build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq clang libclang-dev cmake ninja-build nasm pkg-config \
+            libasound2-dev libunwind-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \
+            libgtk-3-dev libpulse-dev libva-dev libvdpau-dev libxcb-randr0-dev libxcb-shape0-dev \
+            libxcb-xfixes0-dev libxdo-dev libxfixes-dev libpam0g-dev libgbm-dev libdrm-dev
+      - name: Install NASM 2 for Intel macOS
+        if: runner.os == 'macOS'
+        run: |
+          if ! command -v pkg-config; then brew install pkg-config; fi
+          curl -fsSLO https://www.nasm.us/pub/nasm/releasebuilds/2.16.03/macosx/nasm-2.16.03-macosx.zip
+          echo "0d29bcd8a5fc617333f4549c7c1f93d1866a4a0915c40359e0a8585bb1a5aa75  nasm-2.16.03-macosx.zip" | shasum -a 256 -c -
+          unzip -q nasm-2.16.03-macosx.zip
+          echo "$PWD/nasm-2.16.03" >> "$GITHUB_PATH"
+      - uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9
+        with:
+          toolchain: ${{ runner.os == 'macOS' && '1.81' || '1.75' }}
+      - uses: lukka/run-vcpkg@b1a0dd252f06b9e25b3c022a9a03bd7a427fb6a2
+        with:
+          vcpkgDirectory: ${{ github.workspace }}/vcpkg
+          vcpkgGitCommitId: 9e593bb18ea69cc5095e012465dcd675a822ed0d
+          doNotCache: true
+      - name: Build native controller and record loaded library
+        working-directory: app
+        run: |
+          "$VCPKG_ROOT/vcpkg" install --classic --triplet "$VCPKG_DEFAULT_HOST_TRIPLET" \
+            --overlay-ports="$PWD/res/vcpkg" aom libvpx libyuv opus
+          cargo build --locked --release --features flutter --lib \
+            --config profile.release.lto=false --config profile.release.codegen-units=16
+          python3 - <<'PY'
+          import hashlib, os, pathlib
+          lib = {"Linux":"liblibrustdesk.so","macOS":"liblibrustdesk.dylib","Windows":"librustdesk.dll"}[os.environ["RUNNER_OS"]]
+          path = pathlib.Path("target/release", lib).resolve(strict=True)
+          for file in [path, pathlib.Path("src/bridge_generated.rs"), pathlib.Path("flutter/lib/generated_bridge.dart")]:
+              print("MOUSE sha256", file.name, hashlib.sha256(file.read_bytes()).hexdigest())
+          with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as env:
+              print(f"LIBRARY={path}", file=env)
+          PY
       - name: Record build and download official packages
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          test "$(git -C app rev-parse HEAD)" = "$SOURCE_SHA"
-          echo "MOUSE $CASE $SOURCE_SHA $ImageOS $ImageVersion $RUNNER_ARCH"
           cp e2e/mouse_test.dart app/flutter/test/runner_mouse_test.dart
           cp e2e/cadence.dart app/flutter/test/cadence.dart
           fetch() {
@@ -61,13 +119,10 @@ jobs:
           }
           case "$RUNNER_OS" in
             Linux) fetch 1.5.5 deb 351ad84e10042e061170287ef5332c9fd8d2c8a41596441ea1fefbc452f4f26f ;;
-            Windows)
-              fetch 1.4.9 msi c87d2f4cef2a5acd6003b6507dcfbf5d5168a256db082cd90b54d35193224aaa
-              fetch 1.5.5 msi ce62a2b8a9071c295eb7a8661854005caeca502a27d99fee377ebc5e775efa8b
-              ;;
+            Windows) fetch 1.4.9 msi c87d2f4cef2a5acd6003b6507dcfbf5d5168a256db082cd90b54d35193224aaa ;;
             macOS) fetch 1.5.5 dmg 394f9951c073bc5c6e26a99fe91da84f97287fb4ba933f626bd1afeb90a0120c ;;
           esac
-      - name: Extract Windows SDK and portable components from the official MSIs
+      - name: Extract Windows SDK and official receiver
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
@@ -76,17 +131,11 @@ jobs:
           & "$env:SystemRoot\System32\tar.exe" -xf $archive -C $env:RUNNER_TEMP
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Join-Path $env:RUNNER_TEMP 'flutter\bin' | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
-          foreach ($v in @('1.4.9','1.5.5')) {
-            $msi = (Resolve-Path "rustdesk-$v-x86_64.msi").Path
-            $dest = Join-Path $env:RUNNER_TEMP "rd-$v"
-            $job = Start-Process msiexec -ArgumentList "/a `"$msi`" /qn TARGETDIR=`"$dest`"" -Wait -PassThru
-            if ($job.ExitCode -ne 0) {throw "Extraction failed $($job.ExitCode)"}
-            if ($v -eq '1.4.9') {
-              "HOST=$((Get-ChildItem -Path $dest -Filter rustdesk.exe -Recurse | Select-Object -First 1).FullName)" >> $env:GITHUB_ENV
-            } else {
-              "LIBRARY=$((Get-ChildItem -Path $dest -Filter librustdesk.dll -Recurse | Select-Object -First 1).FullName)" >> $env:GITHUB_ENV
-            }
-          }
+          $msi = (Resolve-Path "rustdesk-$env:HOST_VERSION-x86_64.msi").Path
+          $dest = Join-Path $env:RUNNER_TEMP "rd-$env:HOST_VERSION"
+          $job = Start-Process msiexec -ArgumentList "/a `"$msi`" /qn TARGETDIR=`"$dest`"" -Wait -PassThru
+          if ($job.ExitCode -ne 0) {throw "Extraction failed $($job.ExitCode)"}
+          "HOST=$((Get-ChildItem -Path $dest -Filter rustdesk.exe -Recurse | Select-Object -First 1).FullName)" >> $env:GITHUB_ENV
       - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2
         if: runner.os != 'Windows'
         with:
@@ -107,9 +156,6 @@ jobs:
           hdiutil attach rustdesk-1.5.5-x86_64.dmg -nobrowse -mountpoint "$RUNNER_TEMP/disk"
           bundle="$RUNNER_TEMP/disk/RustDesk.app/Contents"
           echo "HOST=$bundle/MacOS/RustDesk" >> "$GITHUB_ENV"
-          lib=$(find "$bundle" -name liblibrustdesk.dylib | head -1)
-          test -f "$lib"
-          echo "LIBRARY=$lib" >> "$GITHUB_ENV"
       - name: Observe native cursor and drag release
         if: runner.os != 'Linux'
         working-directory: app/flutter
@@ -124,8 +170,6 @@ jobs:
           sudo apt-get -y -qq satisfy "$(dpkg-deb -f "$pkg" Depends)"
           sudo apt-get install -y -qq dbus-x11 libayatana-appindicator3-1 libegl1 libgl1-mesa-dri xvfb xauth acl cloud-image-utils qemu-system-x86 qemu-utils
           sudo setfacl -m "u:$(id -u):rw" /dev/kvm
-          dpkg-deb -x "$pkg" "$RUNNER_TEMP/controller"
-          export LIBRARY="$RUNNER_TEMP/controller/usr/share/rustdesk/lib/librustdesk.so"
           fixture=guest/e2e/pr118
           sed -i '/^def record_order(codes, event, order):/a\    global last_x\n    if event.type == codes.EV_ABS and event.code == codes.ABS_X:\n        last_x = event.value' "$fixture/wheel_probe.py"
           sed -i 's/{kind} {micros}/{kind} {micros} {last_x}/' "$fixture/wheel_probe.py"
