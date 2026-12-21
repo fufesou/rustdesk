@@ -1,0 +1,222 @@
+#!/usr/bin/env bash
+set -euo pipefail
+share=/mnt/pr118
+
+install_packages() {
+    sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq "$@" >"$HOME/packages.log"
+}
+
+configure_gnome() {
+    sudo install -d /etc/dconf/profile /etc/dconf/db/local.d
+    printf '%s\n' user-db:user system-db:local | sudo tee /etc/dconf/profile/user >/dev/null
+    printf '%s\n' user-db:user system-db:local system-db:gdm file-db:/usr/share/gdm/greeter-dconf-defaults |
+        sudo tee /etc/dconf/profile/gdm >/dev/null
+    sudo tee /etc/dconf/db/local.d/01-legacy-input >/dev/null <<'EOF'
+[org/gnome/login-screen]
+disable-user-list=true
+[org/gnome/desktop/input-sources]
+sources=[('xkb', 'de')]
+mru-sources=[('xkb', 'de')]
+[org/gnome/desktop/interface]
+enable-animations=false
+[org/gnome/desktop/session]
+idle-delay=uint32 0
+[org/gnome/shell]
+welcome-dialog-last-shown-version='100.0'
+EOF
+    sudo dconf update
+    sudo tee /etc/default/keyboard >/dev/null <<'EOF'
+XKBMODEL="pc105"
+XKBLAYOUT="de"
+XKBVARIANT=""
+XKBOPTIONS=""
+EOF
+    sudo tee /etc/gdm3/custom.conf >/dev/null <<'EOF'
+[daemon]
+WaylandEnable=true
+DefaultSession=gnome.desktop
+EOF
+}
+
+# The only remote observation of the text is the color of the GTK window.
+install_target() {
+    sudo tee /usr/local/bin/gnome-input-test.py >/dev/null <<'PY'
+import gi
+gi.require_version('Gtk', '3.0')
+from gi.repository import Gtk
+
+window = Gtk.Window()
+box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+entry = Gtk.Entry()
+area = Gtk.DrawingArea()
+
+def draw(widget, context):
+    text = entry.get_text()
+    if text:
+        color = (1, 0, 1) if text == '-/yz@' else (0, 0, 1)
+    else:
+        color = (0, 1, 0) if entry.has_focus() else (1, 0, 0)
+    context.set_source_rgb(*color)
+    context.paint()
+
+area.connect('draw', draw)
+entry.connect('changed', lambda *_: area.queue_draw())
+entry.connect('notify::has-focus', lambda *_: area.queue_draw())
+box.pack_start(entry, False, True, 0)
+box.pack_start(area, True, True, 0)
+window.add(box)
+window.fullscreen()
+window.show_all()
+window.present()
+entry.grab_focus()
+Gtk.main()
+PY
+}
+
+active_user() {
+    local sid
+    sid=$(loginctl show-seat seat0 -p ActiveSession --value)
+    [[ -n $sid ]] || return 1
+    [[ $(loginctl show-session "$sid" -p Type --value) == wayland ]] || return 1
+    [[ $(loginctl show-session "$sid" -p Class --value) == "$1" ]] || return 1
+    loginctl show-session "$sid" -p Name --value
+}
+
+wait_session() {
+    local user
+    for attempt in {1..75}; do
+        if user=$(active_user "$1") && pgrep -u "$user" -x gnome-shell >/dev/null; then
+            case "$1/$user" in
+                greeter/gdm|greeter/gdm-greeter|user/rdtester) echo "$user"; return ;;
+            esac
+        fi
+        sleep 1
+    done
+    echo "Missing active GNOME Wayland $1 session" >&2
+    return 1
+}
+
+session_command() {
+    local user=$1 runtime
+    shift
+    runtime="/run/user/$(id -u "$user")"
+    sudo -u "$user" env XDG_RUNTIME_DIR="$runtime" DBUS_SESSION_BUS_ADDRESS="unix:path=$runtime/bus" "$@"
+}
+
+check_environment() {
+    local user=$1
+    session_command "$user" gdbus call --session --dest org.freedesktop.DBus \
+        --object-path /org/freedesktop/DBus --method org.freedesktop.DBus.NameHasOwner org.gnome.Shell |
+        grep -q true
+    session_command "$user" gsettings get org.gnome.desktop.input-sources sources | grep -F "('xkb', 'de')"
+    if [[ $user != rdtester ]]; then
+        session_command "$user" env DCONF_PROFILE=gdm gsettings get org.gnome.login-screen disable-user-list |
+            grep -qx true
+    fi
+    echo "PASS: GNOME Shell on Wayland with German input ($user)"
+}
+
+wait_listener() {
+    local pid
+    for attempt in {1..75}; do
+        pid=$(sudo ss -Hlpt '( sport = :21118 )' | sed -nE 's/.*"rustdesk",pid=([0-9]+).*/\1/p' | head -n1)
+        if [[ -n $pid && $(ps -o uid= -p "$pid" | xargs) == "$(id -u "$1")" ]]; then
+            echo "$pid"
+            return
+        fi
+        sleep 1
+    done
+    echo "Missing RustDesk listener for $1" >&2
+    return 1
+}
+
+check_service() {
+    local current
+    current=$(systemctl show rustdesk -p InvocationID --value)
+    [[ -n $current && $current == "$(cat "$HOME/service-invocation")" ]]
+    echo "PASS: RustDesk service invocation unchanged"
+}
+
+prepare_session() {
+    local user
+    user=$(wait_session "$1")
+    wait_listener "$user" >/dev/null
+    sleep 5
+    wait_listener "$user" > "$HOME/listener"
+    check_service
+    check_environment "$user"
+    echo "PASS: RustDesk listener owned by the active $1"
+    if [[ $1 == user ]]; then
+        session_command "$user" systemd-run --user --quiet --collect --unit=gnome-input-test \
+            --setenv=GDK_BACKEND=wayland /usr/bin/python3 /usr/local/bin/gnome-input-test.py
+        sleep 3
+        session_command "$user" systemctl --user is-active gnome-input-test
+    fi
+}
+
+configure_rustdesk() {
+    local account=$1 home
+    home=$(getent passwd "$account" | cut -d: -f6)
+    [[ -n $home && $home != / && $home != /nonexistent ]]
+    sudo install -d -m 700 -o "$account" "$home/.config/rustdesk"
+    sudo install -m 600 -o "$account" RustDesk*.toml "$home/.config/rustdesk/"
+}
+
+setup() {
+    local greeter
+    sudo apt-get update -qq
+    install_packages gdm3 gnome-session gnome-shell xdg-desktop-portal-gnome pipewire wireplumber \
+        gstreamer1.0-tools dbus-x11 dconf-cli python3-gi python3-gi-cairo gir1.2-gtk-3.0 libayatana-appindicator3-1
+    dpkg-query -W gdm3 gnome-shell
+    sudo systemctl stop gdm3
+    sudo useradd -m -s /bin/bash rdtester
+    configure_gnome
+    install_target
+    sudo systemctl restart gdm3
+    greeter=$(wait_session greeter)
+    echo "PASS: initial GDM Wayland session ($greeter)"
+    sudo modprobe uinput
+    umask 077
+    printf "password = '%s'\n" "$(cat "$share/password")" > RustDesk.toml
+    cat > RustDesk2.toml <<'EOF'
+[options]
+direct-server = 'Y'
+custom-rendezvous-server = '127.0.0.1'
+enable-lan-discovery = 'N'
+approve-mode = 'password'
+verification-method = 'use-permanent-password'
+allow-drm-capture = 'Y'
+EOF
+    configure_rustdesk root
+    configure_rustdesk "$greeter"
+    configure_rustdesk rdtester
+    install_packages "$share/rustdesk.deb"
+    sudo systemctl restart rustdesk
+    systemctl show rustdesk -p InvocationID --value > "$HOME/service-invocation"
+}
+
+diagnostics() {
+    systemctl show gdm3 rustdesk -p ActiveState -p Result
+    sudo journalctl -b -o cat --no-pager |
+        grep -Eio 'authentication failure|session opened for user rdtester|session closed for user rdtester|GdmDisplay: Session never registered|Failed to create backend|Failed to start GNOME|Failed to start gdm|gnome-shell crashed|Unable to open display|No GPUs found|Failed to connect to bus|Failed to start session|Failed to raise RLIMIT' |
+        sort | uniq -c
+    sid=$(loginctl show-seat seat0 -p ActiveSession --value)
+    if [[ -n $sid ]]; then
+        loginctl show-session "$sid" -p Type -p Class -p Active
+    fi
+    sudo journalctl -b -u rustdesk --no-pager -o cat |
+        grep -Eo 'Uinput layout unavailable|Uinput layout refresh failed|Cannot determine the active XKB group|Uinput layout refresh exceeded|greeter --server did not stay up' |
+        sort | uniq -c
+}
+
+case "$1" in
+    legacy) setup ;;
+    greeter|user) prepare_session "$1" ;;
+    logout)
+        check_service
+        test "$(wait_listener rdtester)" = "$(cat "$HOME/listener")"
+        session_command rdtester gnome-session-quit --logout --no-prompt
+        ;;
+    diagnostics) set +e; diagnostics ;;
+    *) exit 2 ;;
+esac
