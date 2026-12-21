@@ -18,6 +18,8 @@ SSH = [
 ]
 CYCLES = 2
 NATIVE = "äöüß"
+MIXED = "ÄÖÜäöüß-/yz@"
+MODE = os.environ["MODE"]
 
 
 def guest(phase):
@@ -35,12 +37,16 @@ def legacy_text(session, text):
 
 
 def local_submit(password):
-    assert os.environ["LAYOUT"] == "de" and password.endswith(NATIVE)
-    keys = {"ä": "apostrophe", "ö": "semicolon", "ü": "bracket_left", "ß": "minus"}
+    assert os.environ["LAYOUT"] == "de"
+    keys = {"ä": "apostrophe", "ö": "semicolon", "ü": "bracket_left", "ß": "minus",
+            "-": "slash", "/": "shift 7", "y": "z", "z": "y", "@": "alt_r q"}
     with virtual_console(GUEST / "monitor") as stream:
         for char in [*password, "ret"]:
-            key = {"type": "qcode", "data": keys.get(char, char)}
-            qmp(stream, "send-key", keys=[key], **{"hold-time": 65})
+            positions = keys.get(char.lower(), char).split()
+            if char.isupper():
+                positions.insert(0, "shift")
+            chord = [{"type": "qcode", "data": pos} for pos in positions]
+            qmp(stream, "send-key", keys=chord, **{"hold-time": 65})
             time.sleep(0.16)
     print("Submitted the disposable account with the local German keyboard")
 
@@ -64,7 +70,7 @@ def submit(password):
         session.wait_for("visible SDDM greeter", visible)
         verify_capture(GUEST / "monitor", "drm")
         time.sleep(3.15)
-        if os.environ["MODE"] == "local":
+        if MODE.startswith("local-"):
             local_submit(password)
         else:
             legacy_text(session, password)
@@ -75,8 +81,10 @@ def submit(password):
 
 def set_password(suffix):
     password = secrets.token_hex(10) + suffix
-    if os.environ["MODE"] == "mixed":
-        password = "ÄÖÜäöüß-/yz@" + password
+    if MODE in ("mixed", "local-mixed"):
+        password = MIXED + password
+    if MODE == "mixed-tail":
+        password += MIXED
     subprocess.run(SSH + ["sudo chpasswd"], input=f"plasma:{password}\n",
                    text=True, check=True, timeout=15)
     return password
@@ -86,9 +94,8 @@ def main():
     os.environ["RD_E2E_PASSWORD"] = (GUEST / "share/password").read_text().strip()
     guest("greeter")
     guest("fresh")
-    switch = os.environ["MODE"] == "after-logout"
-    suffix = "-/yz@" if switch else NATIVE
-    password = set_password("" if os.environ["MODE"] == "mixed" else suffix)
+    switch = MODE.endswith("after-logout")
+    password = set_password("-/yz@" if switch else "")
     for cycle in range(1, CYCLES + 1):
         print(f"SDDM login and logout {cycle}/{CYCLES}")
         submit(password)

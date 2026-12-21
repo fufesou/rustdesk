@@ -1,7 +1,7 @@
-name: SDDM Breeze Wayland German characters 17744
+name: SDDM Breeze German mixed case and physical controls 17744
 on:
   push:
-    branches: [e2e/17744-sddm-characters]
+    branches: [e2e/17744-sddm-keyboard-control]
 
 permissions:
   actions: read
@@ -20,7 +20,7 @@ jobs:
       fail-fast: false
       matrix:
         layout: [de]
-        version: [candidate, mixed, local, after-logout]
+        version: [mixed, local-mixed, mixed-tail, after-logout, local-after-logout]
     env:
       SOURCE: 'e35f86b53dd66fa826e1bfd252d867b24f65bb93'
       BUILD: '50765896447'
