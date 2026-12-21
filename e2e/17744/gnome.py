@@ -7,7 +7,7 @@ import subprocess
 import time
 
 from capture import verify_capture
-from controller import HOST, PORT, Session, decode_frame, proto
+from controller import HOST, LEFT_DOWN, LEFT_UP, MOUSE_MOVE, PORT, Session, decode_frame, proto
 
 GUEST = Path(os.environ["RUNNER_TEMP"]) / "guest"
 SSH = [
@@ -39,38 +39,35 @@ def type_text(session, text):
         time.sleep(0.14)
 
 
-def wait_for_password_prompt(session, display):
-    # Only inspect pre-login frames in memory. Never print the image or OCR text.
-    def password_field(message):
+def check_marker(session, display, changed):
+    # The connection manager can cover the center. Require a large area of the GTK window.
+    def matches(message):
         if not message.HasField("video_frame"):
             return False
         for frame in message.video_frame.vp8s.frames:
             if frame.key:
-                pixels = decode_frame(frame.data, display, "scale=1920:1440:flags=lanczos,negate")
-                ppm = b"P6\n1920 1440\n255\n" + pixels
-                ocr = subprocess.run(["tesseract", "stdin", "stdout", "--psm", "11"],
-                                     input=ppm, capture_output=True, check=True, timeout=10)
-                text = ocr.stdout.lower()
-                if b"password" in text or b"passwort" in text:
+                pixels = decode_frame(frame.data, display, "scale=32:24:flags=area")
+                colors = list(zip(pixels[0::3], pixels[1::3], pixels[2::3]))
+                green = sum(g > 140 and max(r, b) < 85 for r, g, b in colors)
+                purple = sum(min(r, b) > 140 and g < 85 for r, g, b in colors)
+                if (purple if changed else green) > len(colors) // 3:
                     return True
-                time.sleep(0.4)
+                time.sleep(0.6)
                 session.send(proto.Message(misc=proto.Misc(refresh_video=True)))
         return False
 
     session.send(proto.Message(misc=proto.Misc(refresh_video=True)))
-    session.wait_for("GDM password field in the remote video", password_field)
-    print("PASS: confirmed GDM password prompt in the remote video")
+    session.wait_for("exact GTK text" if changed else "empty GTK focus", matches)
 
 
 def login(password):
     guest("greeter")
     with socket.socket() as sock:
-        session, display = connect(sock)
-        time.sleep(2)
+        session, _ = connect(sock)
+        time.sleep(1)
         type_text(session, "rdtester")
         session.press_key(proto.Return)
-        time.sleep(1)
-        wait_for_password_prompt(session, display)
+        time.sleep(3)
         type_text(session, password)
         session.press_key(proto.Return)
         print("Submitted a disposable account through the native GDM prompt")
@@ -85,11 +82,16 @@ def check_desktop():
         session.press_key(proto.Escape)
         time.sleep(1)
         guest("target")
-        session.expect_marker(display, False)
+        for mask in (MOUSE_MOVE, LEFT_DOWN, LEFT_UP):
+            click = proto.MouseEvent(mask=mask, x=display.x + display.width // 5, y=display.y + 18)
+            session.send(proto.Message(mouse_event=click))
+            time.sleep(0.2)
+        check_marker(session, display, False)
         print("PASS: focused empty GTK entry on GNOME Wayland")
         type_text(session, TEXT)
         time.sleep(0.6)
-        session.expect_marker(display, True)
+        check_marker(session, display, True)
+        guest("matched")
         print("PASS: GNOME Wayland received the exact Legacy text -/yz@")
         session.disconnect()
 

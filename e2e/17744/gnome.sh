@@ -246,6 +246,7 @@ case "$1" in
     legacy) setup ;;
     greeter|user) prepare_session "$1" ;;
     target) start_target ;;
+    matched) sudo grep -qx matched "/run/user/$(id -u rdtester)/legacy-entry-state" ;;
     logout)
         check_service
         test "$(wait_listener rdtester)" = "$(cat "$HOME/listener")"

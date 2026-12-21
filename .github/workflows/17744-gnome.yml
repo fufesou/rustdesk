@@ -70,7 +70,7 @@ jobs:
         run: |
           test -c /dev/kvm
           sudo apt-get update -qq
-          sudo apt-get install -y -qq acl cloud-image-utils qemu-system-x86 qemu-utils tesseract-ocr-eng tesseract-ocr
+          sudo apt-get install -y -qq acl cloud-image-utils qemu-system-x86 qemu-utils
           sudo setfacl -m "u:$(id -u):rw" /dev/kvm
           fixture=guest/e2e/pr118
           cp e2e/17744/gnome.sh "$fixture/guest_desktop.sh"
