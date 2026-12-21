@@ -229,11 +229,18 @@ import QtQuick 2.15
 Rectangle {
     width: 1024
     height: 768
+    readonly property string sample: "ÄÖÜäöüß-/yz@"
     color: !field.activeFocus ? "yellow" : field.text === "" ? "#00ff00" :
-           field.text.indexOf("/") === 0 ? "#00ffff" :
-           field.text === "-/yz@" ? "#ff00ff" : field.text === 'ß-zy"' ? "#ff0000" : "#0000ff"
+           field.text === sample ? "#ff00ff" : sample.indexOf(field.text) === 0 ? "#0000ff" : "#ff0000"
     TextInput {
         id: field
+        onTextChanged: {
+            const expected = parent.sample.slice(0, text.length);
+            if (text !== expected)
+                console.log("Public field mismatch", text.length, text.toLowerCase() === expected.toLowerCase() ? "case" : "other");
+            else if (text === parent.sample)
+                console.log("Public field match", text.length, "complete");
+        }
         focus: true
         anchors.fill: parent
         activeFocusOnPress: true

@@ -40,7 +40,7 @@ def check_text(session, display):
     verify_capture(guest / "monitor", "drm")
     if os.environ["LAYOUT"] == "us-sway":
         activate_physical_keyboard()
-    for char in "-/yz@":
+    for char in "ÄÖÜäöüß-/yz@":
         event = proto.KeyEvent(press=True, chr=ord(char), mode=proto.Legacy)
         session.send(proto.Message(key_event=event))
         time.sleep(0.15)
@@ -54,16 +54,14 @@ def check_text(session, display):
             if not frame.key:
                 continue
             red, green, blue = decode_frame(frame.data, display, CENTER_CROP)[:3]
-            if red < 85 and min(green, blue) > 140:
-                raise AssertionError("SDDM received / as the first character instead of -")
             if red > 140 and max(green, blue) < 85:
-                raise AssertionError('Reproduced #17744: SDDM received ß-zy" instead of -/yz@')
+                raise AssertionError("Unexpected prefix in the public German input field")
             if min(red, blue) > 140 and green < 85:
                 return True
         return False
 
-    session.wait_for("the exact -/yz@ text in the SDDM field", matches)
-    print("PASS: SDDM received -/yz@ via Legacy", flush=True)
+    session.wait_for("the exact ÄÖÜäöüß-/yz@ text in the SDDM field", matches)
+    print("PASS: SDDM received ÄÖÜäöüß-/yz@ via Legacy", flush=True)
 
 
 with socket.create_connection((HOST, PORT), timeout=15) as sock:
