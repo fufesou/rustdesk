@@ -1,7 +1,7 @@
-name: SDDM Wayland Legacy input 17744
+name: SDDM Breeze Wayland login and logout 17744
 on:
   push:
-    branches: [e2e/17744-sddm-wayland-layout]
+    branches: [e2e/17744-sddm-login]
 
 permissions:
   actions: read
@@ -15,14 +15,15 @@ jobs:
   greeter:
     if: github.repository == 'fufesou/rustdesk'
     runs-on: ubuntu-24.04
-    timeout-minutes: 80
+    timeout-minutes: 35
     strategy:
       fail-fast: false
       matrix:
-        layout: [de, us, de-stale, de-logout, de-direct, us-sway]
+        layout: [de, us]
+        version: [master, candidate]
     env:
-      SOURCE: '9b36a1b653501c882e333a32d384ada8ea4f7fb6'
-      BUILD: '50734170149'
+      SOURCE: ${{ matrix.version == 'master' && '0d0ed8b3ebaffb79f996c24dd583f84fc1c8ce37' || '9b36a1b653501c882e333a32d384ada8ea4f7fb6' }}
+      BUILD: ${{ matrix.version == 'master' && '50644754883' || '50734170149' }}
       LAYOUT: ${{ matrix.layout }}
       PR118_BACKEND: installed-wayland
     steps:
@@ -69,36 +70,15 @@ jobs:
           sudo setfacl -m "u:$(id -u):rw" /dev/kvm
           fixture=guest/e2e/pr118
           cp e2e/17744/guest_desktop.sh "$fixture/"
-          if [[ $LAYOUT == us-sway ]]; then
-            sed -i 's| -display none | -display none -monitor unix:$state/monitor,server=on,wait=off |' "$fixture/boot_guest.sh"
-          fi
           sed -i 's/^image=noble-/image=resolute-/; s|cloud-images.ubuntu.com/noble/current|cloud-images.ubuntu.com/resolute/current|; s/guest_desktop.sh \$mode \$desktop/guest_desktop.sh $mode $desktop $LAYOUT/' "$fixture/boot_guest.sh"
           bash "$fixture/boot_guest.sh" "$RUNNER_TEMP/guest" "$RUNNER_TEMP/host/"*.deb legacy
-      - name: Check the text on the remote greeter over a real Legacy session
+      - name: Submit layout-sensitive credentials through Breeze over Legacy and verify Plasma
         run: |
           deps="$RUNNER_TEMP/deps"
           python3 -m pip install --target "$deps" --only-binary=:all: grpcio-tools==1.76.0 imageio-ffmpeg==0.6.0
           PYTHONPATH="$deps" python3 -m grpc_tools.protoc -Ilibs/base/protos "--python_out=$deps" libs/base/protos/message.proto
           export PYTHONPATH="$deps:$GITHUB_WORKSPACE/controller/e2e/pr116:$GITHUB_WORKSPACE/inputs/e2e/pr120"
-          state="$RUNNER_TEMP/guest"
-          cycles=1
-          if [[ $LAYOUT == de-logout || $LAYOUT == de-direct ]]; then
-            cycles=3
-          fi
-          for ((cycle=1; cycle<=cycles; cycle++)); do
-            if ((cycles > 1)); then
-              echo "Plasma Wayland logout $cycle of $cycles ($LAYOUT)"
-              ssh -i "$state/key" -p 2222 -o BatchMode=yes -o ConnectTimeout=5 -o StrictHostKeyChecking=yes \
-                -o "UserKnownHostsFile=$state/known_hosts" e2e@127.0.0.1 \
-                "bash /mnt/pr118/guest_desktop.sh legacy wayland $LAYOUT cycle"
-            fi
-            input_result=0
-            python3 e2e/17744/legacy.py || input_result=$?
-            ssh -i "$state/key" -p 2222 -o BatchMode=yes -o ConnectTimeout=5 -o StrictHostKeyChecking=yes \
-              -o "UserKnownHostsFile=$state/known_hosts" e2e@127.0.0.1 \
-              "bash /mnt/pr118/guest_desktop.sh legacy wayland $LAYOUT check-listener"
-            if ((input_result)); then exit "$input_result"; fi
-          done
+          python3 -u e2e/17744/legacy.py
       - name: Collect only allowlisted guest diagnostics
         if: always()
         run: |
@@ -107,16 +87,9 @@ jobs:
             ssh -i "$state/key" -p 2222 -o BatchMode=yes -o ConnectTimeout=5 -o StrictHostKeyChecking=yes \
               -o "UserKnownHostsFile=$state/known_hosts" e2e@127.0.0.1 'bash -s' <<'END'
           systemctl show sddm rustdesk -p ActiveState -p Result
-          for name in org.kde.KWin org.gnome.Shell; do
-            if reply=$(sudo -u sddm env -u DBUS_SESSION_BUS_ADDRESS -u DISPLAY XDG_RUNTIME_DIR="/run/user/$(id -u sddm)" \
-                dbus-send --session --print-reply=literal --dest=org.freedesktop.DBus /org/freedesktop/DBus \
-                org.freedesktop.DBus.NameHasOwner "string:$name"); then
-              echo "SDDM $name ownership $(echo "$reply" | grep -Eo 'true|false')"
-            else
-              echo "SDDM $name ownership query failed"
-            fi
-          done
-          sudo journalctl -b --no-pager -o cat | grep -Eio 'Failed to (start|create|load|open|read) [a-zA-Z0-9 .-]{1,65}|No screens found|[A-Za-z0-9_]+\.qml:[0-9]+:[0-9]+: [a-zA-Z0-9 ."]+|Display server started|Greeter session started' | sort -u | tail -25
+          sudo journalctl -b --no-pager -o cat |
+            awk 'match($0, /Authentication (error|failed|succeeded)|authentication failure|[Gg]reeter session started|[Dd]isplay server started|[Ff]alling back to (the )?(default |embedded )?theme|[Ff]ailed to load (theme|user)|[Mm]odule [A-Za-z0-9."]+ is not installed|[A-Za-z0-9_]+\.qml:[0-9]+:[0-9]+|Session started for user|Wayland session started|Starting Wayland user session/) {print substr($0,RSTART,RLENGTH)}' |
+            sort | uniq -c | tail -28
           sudo grep -rhEo 'Uinput layout unavailable|Uinput layout refresh failed \(previous mapping retained: (true|false)\)|Cannot determine the active XKB group|Uinput layout-aware keyboard input failed|Uinput layout refresh exceeded|greeter --server did not stay up' /var/lib/sddm/.local/share/logs /root/.local/share/logs | sort | uniq -c
           END
           fi

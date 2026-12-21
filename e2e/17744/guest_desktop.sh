@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 share=/mnt/pr118
-scenario=${3:?}
-layout=${scenario%%-*}
+layout=${3:?}
 [[ $layout == de || $layout == us ]]
 install_packages() {
     sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq "$@" >"$HOME/packages.log"
@@ -55,146 +54,59 @@ logout_plasma() {
     wait_session sddm greeter
 }
 
-session_endpoints() {
-    sudo grep -zoE '^(WAYLAND_DISPLAY|DBUS_SESSION_BUS_ADDRESS)=.+' "/proc/$1/environ" | tr '\0' '\n' | sort
-}
-
-check_endpoints() {
-    local pid=$1 phase=$2 portal endpoints
-    if sudo grep -zqE '^(WAYLAND_DISPLAY|DBUS_SESSION_BUS_ADDRESS)=.' "/proc/$pid/environ"; then
-        # A later service refresh may discover SDDM's own portal after the seat transition.
-        if [[ $phase != replacement ]]; then
-            echo "The initial greeter listener inherited a display or session bus" >&2
-            return 1
-        fi
-        endpoints=$(session_endpoints "$pid")
-        for portal in $(pgrep -u sddm -f '(^|/)xdg-desktop-portal'); do
-            if [[ $endpoints == "$(session_endpoints "$portal")" ]]; then
-                echo "PASS: replacement listener endpoints match SDDM's portal"
-                return
-            fi
-        done
-        echo "Replacement listener endpoints do not match an SDDM portal" >&2
-        return 1
-    else
-        [[ $? == 1 ]]
-        echo "PASS: $phase greeter listener has no named display or session bus"
-    fi
-}
-
-cycle() {
-    local pid
-    check_service
-    # SDDM auto-login runs once per display manager start. Leave RustDesk running.
-    sudo systemctl restart sddm
+check_plasma() {
     wait_session plasma user
-    pid=$(wait_listener plasma)
+    wait_listener plasma >/dev/null
     for attempt in {1..60}; do
         if pgrep -u plasma -x plasmashell >/dev/null &&
-           plasma_session systemctl --user is-active --quiet plasma-workspace.target &&
-           sudo grep -zq '^WAYLAND_DISPLAY=.' "/proc/$pid/environ" &&
-           sudo grep -zq '^DBUS_SESSION_BUS_ADDRESS=.' "/proc/$pid/environ"; then
-            break
+           plasma_session systemctl --user is-active --quiet plasma-workspace.target; then
+            check_service
+            echo "PASS: SDDM authenticated the disposable account and started Plasma Wayland"
+            return
         fi
         sleep 1
-        pid=$(wait_listener plasma)
     done
-    pgrep -u plasma -x plasmashell >/dev/null
-    plasma_session systemctl --user is-active plasma-workspace.target
-    # Let the Plasma startup jobs finish before asking KDE to end the session.
-    sleep 5
-    pid=$(wait_listener plasma)
-    sudo grep -zq '^WAYLAND_DISPLAY=.' "/proc/$pid/environ"
-    sudo grep -zq '^DBUS_SESSION_BUS_ADDRESS=.' "/proc/$pid/environ"
-    echo "PASS: Plasma Wayland server has a display and session bus"
-    if [[ $scenario == de-direct ]]; then
-        # Force consecutive seat observations without an empty seat in between.
-        sudo systemctl kill --kill-whom=main --signal=STOP rustdesk
-        trap 'sudo systemctl kill --kill-whom=main --signal=CONT rustdesk' EXIT
-        echo "Paused service main process until the greeter owns seat0"
-    fi
-    logout_plasma
-    if [[ $scenario == de-direct ]]; then
-        sudo systemctl kill --kill-whom=main --signal=CONT rustdesk
-        trap - EXIT
-    fi
-    pid=$(wait_listener sddm)
-    check_endpoints "$pid" initial
-    # The service can replace the early greeter server when seat input becomes ready.
-    # Observe the next service refresh including its Wayland environment scan.
-    sleep 5
-    local settled
-    settled=$(wait_listener sddm)
-    if [[ $pid != "$settled" ]]; then
-        echo "The greeter listener changed before reconnect"
-        check_endpoints "$settled" replacement
-    else
-        echo "The greeter listener survived the service refresh"
-    fi
-    pid=$settled
-    echo "$pid" > "$HOME/checked-listener"
-    check_service
-    echo "PASS: SDDM owns the new RustDesk listener"
+    echo "Missing active Plasma desktop after login" >&2
+    return 1
 }
 
-if [[ ${4:-} == check-listener ]]; then
-    pid=$(cat "$HOME/checked-listener")
-    current=$(wait_listener sddm)
-    if [[ $pid != "$current" ]]; then
-        echo "The greeter listener changed during input" >&2
-        exit 1
+check_greeter() {
+    wait_session sddm greeter
+    wait_listener sddm >/dev/null
+    sleep 7
+    wait_listener sddm >/dev/null
+    pgrep -u sddm -f 'sddm-greeter.*--theme /usr/share/sddm/themes/breeze' >/dev/null
+    if sudo journalctl -b --no-pager -o cat | grep -Ei 'failed to load theme|falling back to (the )?(default |embedded )?theme' >/dev/null; then
+        echo "The Breeze theme failed to load" >&2
+        return 1
     fi
     check_service
-    echo "PASS: SDDM listener stayed active throughout the input test"
-    exit 0
-fi
-if [[ ${4:-} == devices ]]; then
-    sudo -u sddm python3 - <<'PY'
-import json, os, pathlib, subprocess
-runtime = pathlib.Path(f"/run/user/{os.geteuid()}")
-ipc, = runtime.glob("sway-ipc.*.sock")
-devices = json.loads(subprocess.check_output(["swaymsg", "-s", ipc, "-r", "-t", "get_inputs"]))
-for device, language in [("AT Translated Set 2 keyboard", "German"), ("RustDesk UInput Keyboard", "English (US)")]:
-    layouts = [d.get("xkb_active_layout_name") for d in devices if d["name"] == device and d["type"] == "keyboard"]
-    if layouts != [language]:
-        raise AssertionError(f"{device} expected {language}, found {layouts}")
-    print(f"PASS: Sway uses {language} for {device}")
-PY
-    exit 0
-fi
-if [[ ${4:-} == cycle ]]; then
-    cycle
-    exit 0
-fi
+    echo "PASS: packaged Breeze theme and SDDM Wayland listener ready"
+}
+
+case "${4:-setup}" in
+    greeter) check_greeter; exit ;;
+    desktop) check_plasma; exit ;;
+    logout) check_service; logout_plasma; exit ;;
+    setup) ;;
+    *) exit 2 ;;
+esac
+
 sudo apt-get update -qq
 install_packages sddm kwin-wayland qt6-wayland qml6-module-qtquick qml6-module-qtqml-workerscript \
-    dbus-x11 libgl1-mesa-dri libayatana-appindicator3-1
-dpkg-query -W sddm kwin-wayland
-compositor="kwin_wayland --no-lockscreen --no-global-shortcuts"
-if [[ $scenario == us-sway ]]; then
-    install_packages --no-install-recommends sway
-    dpkg-query -W sway
-    sudo tee /etc/sway/greeter.conf >/dev/null <<'EOF'
-xwayland disable
-default_border none
-seat seat0 keyboard_grouping none
-input type:keyboard xkb_layout us
-input "1:1:AT_Translated_Set_2_keyboard" xkb_layout de
-EOF
-    compositor="/usr/bin/env WLR_RENDERER=pixman /usr/bin/sway --unsupported-gpu -c /etc/sway/greeter.conf"
-fi
-if [[ $scenario == de-logout || $scenario == de-direct ]]; then
-    install_packages --no-install-recommends plasma-session-wayland plasma-desktop xdg-desktop-portal-kde \
-        xdg-desktop-portal libglib2.0-bin xwayland
-    dpkg-query -W plasma-workspace plasma-session-wayland
-    test -f /usr/share/wayland-sessions/plasma.desktop
-    sudo useradd -m -s /bin/bash plasma
-    printf 'plasma:%s\n' "$(openssl rand -hex 20)" | sudo chpasswd
-fi
+    dbus-x11 libgl1-mesa-dri libayatana-appindicator3-1 sddm-theme-breeze
+install_packages --no-install-recommends plasma-session-wayland plasma-desktop xdg-desktop-portal-kde \
+    xdg-desktop-portal libglib2.0-bin xwayland
+dpkg-query -W sddm kwin-wayland sddm-theme-breeze plasma-workspace plasma-session-wayland
+test -f /usr/share/wayland-sessions/plasma.desktop
+test -f /usr/share/sddm/themes/breeze/Main.qml
 sudo systemctl stop sddm
+sudo useradd -m -s /bin/bash plasma
+# The controller sets the per-run test password before connecting.
+printf 'plasma:%s\n' "$(openssl rand -hex 20)" | sudo chpasswd
 home=$(getent passwd sddm | cut -d: -f6)
 sudo install -d -o sddm -g sddm "$home/.config" "$home/.config/rustdesk"
-sudo install -d /etc/sddm.conf.d /usr/share/sddm/themes/legacy-input
+sudo install -d /etc/sddm.conf.d
 sudo tee /etc/default/keyboard >/dev/null <<EOF
 XKBMODEL="pc105"
 XKBLAYOUT="$layout"
@@ -212,46 +124,18 @@ sudo tee /etc/sddm.conf.d/99-greeter.conf >/dev/null <<EOF
 DisplayServer=wayland
 GreeterEnvironment=QT_QUICK_BACKEND=software
 [Wayland]
-CompositorCommand=$compositor
+CompositorCommand=kwin_wayland --no-lockscreen --no-global-shortcuts
 [Theme]
-Current=legacy-input
-EOF
-sudo tee /usr/share/sddm/themes/legacy-input/metadata.desktop >/dev/null <<'EOF'
-[SddmGreeterTheme]
-Name=Legacy input test
-Type=sddm-theme
-MainScript=Main.qml
-QtVersion=6
-EOF
-# The test field has no login handler. Only the equality result reaches the controller.
-sudo tee /usr/share/sddm/themes/legacy-input/Main.qml >/dev/null <<'EOF'
-import QtQuick 2.15
-Rectangle {
-    width: 1024
-    height: 768
-    color: !field.activeFocus ? "yellow" : field.text === "" ? "#00ff00" :
-           field.text.indexOf("/") === 0 ? "#00ffff" :
-           field.text === "-/yz@" ? "#ff00ff" : field.text === 'ß-zy"' ? "#ff0000" : "#0000ff"
-    TextInput {
-        id: field
-        focus: true
-        anchors.fill: parent
-        activeFocusOnPress: true
-        echoMode: TextInput.NoEcho
-        Component.onCompleted: forceActiveFocus()
-    }
-}
+Current=breeze
+[Users]
+MinimumUid=$(id -u plasma)
+MaximumUid=$(id -u plasma)
+[Autologin]
+User=
+Session=
 EOF
 sudo systemctl restart sddm
 wait_session sddm greeter
-if [[ $scenario == de-stale ]]; then
-    sudo -u sddm python3 - <<'PY'
-import os, socket
-with socket.socket(socket.AF_UNIX) as stale:
-    stale.bind(f"/run/user/{os.geteuid()}/wayland-31")
-print("Created a stale socket next to KWin's live socket")
-PY
-fi
 sudo modprobe uinput
 umask 077
 printf "password = '%s'\n" "$(cat "$share/password")" > RustDesk.toml
@@ -267,20 +151,8 @@ EOF
 sudo install -d -m 700 /root/.config/rustdesk
 sudo install -m 600 RustDesk*.toml /root/.config/rustdesk/
 sudo install -m 600 -o sddm -g sddm RustDesk*.toml "$home/.config/rustdesk/"
-if [[ $scenario == de-logout || $scenario == de-direct ]]; then
-    sudo install -d -m 700 -o plasma -g plasma /home/plasma/.config{,/rustdesk}
-    sudo install -m 600 -o plasma -g plasma RustDesk*.toml /home/plasma/.config/rustdesk/
-fi
+sudo install -d -m 700 -o plasma -g plasma /home/plasma/.config{,/rustdesk}
+sudo install -m 600 -o plasma -g plasma RustDesk*.toml /home/plasma/.config/rustdesk/
 install_packages "$share/rustdesk.deb"
 sudo systemctl restart rustdesk
 systemctl show rustdesk -p InvocationID --value > "$HOME/service-invocation"
-wait_listener sddm > "$HOME/checked-listener"
-echo "PASS: the SDDM account owns the RustDesk listener"
-if [[ $scenario == de-logout || $scenario == de-direct ]]; then
-    sudo tee -a /etc/sddm.conf.d/99-greeter.conf >/dev/null <<EOF
-[Autologin]
-User=plasma
-Session=plasma.desktop
-Relogin=false
-EOF
-fi
