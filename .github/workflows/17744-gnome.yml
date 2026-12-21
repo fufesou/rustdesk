@@ -1,4 +1,4 @@
-name: GDM 46 service stop before logout 17744
+name: GDM 46 view-only logout with seat, power and virtual GPU controls 17744
 on:
   push:
     branches: [e2e/17744-gdm-console]
@@ -19,7 +19,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        remote: [view, control, view-stopped, control-stopped]
+        remote: [view, pause, no-inhibit, std-vga]
     env:
       SOURCE: '9b36a1b653501c882e333a32d384ada8ea4f7fb6'
       BUILD: '50734170149'
@@ -79,6 +79,13 @@ jobs:
           sed -i 's| -display none | -display none -qmp unix:$state/monitor,server=on,wait=off |' "$fixture/boot_guest.sh"
           sed -i "s/^image=noble-/image=$RELEASE-/;s|cloud-images.ubuntu.com/noble/current|cloud-images.ubuntu.com/$RELEASE/current|" "$fixture/boot_guest.sh"
           cp e2e/17744/gnome.sh "$fixture/guest_desktop.sh"
+          if [[ $REMOTE == no-inhibit ]]; then
+            sed -i "/^allow-drm-capture =/a keep-awake-during-incoming-sessions = 'N'" "$fixture/guest_desktop.sh"
+            grep -Fx "keep-awake-during-incoming-sessions = 'N'" "$fixture/guest_desktop.sh"
+          elif [[ $REMOTE == std-vga ]]; then
+            sed -i 's/ -vga virtio / -vga std /' "$fixture/boot_guest.sh"
+            grep -q ' -vga std ' "$fixture/boot_guest.sh"
+          fi
           bash "$fixture/boot_guest.sh" "$RUNNER_TEMP/guest" "$RUNNER_TEMP/host/"*.deb legacy
       - name: Compare the GDM console before reconnecting across logout
         run: |
