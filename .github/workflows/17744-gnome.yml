@@ -24,8 +24,8 @@ jobs:
           - {keyboard: de, login: after-logout, cycles: 3}
           - {keyboard: us, login: layout-sensitive, cycles: 3}
     env:
-      SOURCE: '5f615fb9cbce4c416426fb6af84ac758f0307a00'
-      BUILD: '50769947435'
+      SOURCE: '63a7caa78a616d0abe024b725c3fd103928b101c'
+      BUILD: '50778008395'
       LOGIN: ${{ matrix.login }}
       CYCLES: ${{ matrix.cycles }}
       GDM_LAYOUT: ${{ matrix.keyboard }}
@@ -56,6 +56,12 @@ jobs:
           path: inputs
           sparse-checkout: e2e/pr120
           persist-credentials: false
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          ref: 050eaa057c84756a0737ac446dddc9d8002d35f9
+          path: console
+          sparse-checkout: e2e/pr119
+          persist-credentials: false
       - name: Verify the source and digest of the CI deb
         env:
           GH_TOKEN: ${{ github.token }}
@@ -74,6 +80,7 @@ jobs:
           sudo apt-get install -y -qq acl cloud-image-utils qemu-system-x86 qemu-utils tesseract-ocr tesseract-ocr-eng
           sudo setfacl -m "u:$(id -u):rw" /dev/kvm
           fixture=guest/e2e/pr118
+          sed -i 's| -display none | -display none -qmp unix:$state/monitor,server=on,wait=off |' "$fixture/boot_guest.sh"
           cp e2e/17744/gnome.sh "$fixture/guest_desktop.sh"
           if [[ "$GDM_LAYOUT" == us ]]; then
             sed -i 's/^XKBLAYOUT="de"/XKBLAYOUT="us"/' "$fixture/guest_desktop.sh"
@@ -85,7 +92,7 @@ jobs:
           deps="$RUNNER_TEMP/deps"
           python3 -m pip install --target "$deps" --only-binary=:all: grpcio-tools==1.76.0 imageio-ffmpeg==0.6.0
           PYTHONPATH="$deps" python3 -m grpc_tools.protoc -Ilibs/base/protos "--python_out=$deps" libs/base/protos/message.proto
-          export PYTHONPATH="$deps:$GITHUB_WORKSPACE/controller/e2e/pr116:$GITHUB_WORKSPACE/inputs/e2e/pr120"
+          export PYTHONPATH="$deps:$GITHUB_WORKSPACE/controller/e2e/pr116:$GITHUB_WORKSPACE/inputs/e2e/pr120:$GITHUB_WORKSPACE/console/e2e/pr119"
           python3 -u e2e/17744/gnome.py
       - name: Collect allowlisted session diagnostics
         if: always()

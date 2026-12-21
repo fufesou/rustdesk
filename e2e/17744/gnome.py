@@ -4,9 +4,11 @@ from pathlib import Path
 import secrets
 import socket
 import subprocess
+import tempfile
 import time
 
 from capture import verify_capture
+from wayland_consent import qmp, virtual_console
 from controller import HOST, LEFT_DOWN, LEFT_UP, MOUSE_MOVE, PORT, Session, decode_frame, proto
 
 GUEST = Path(os.environ["RUNNER_TEMP"]) / "guest"
@@ -16,6 +18,8 @@ SSH = [
     "-o", f"UserKnownHostsFile={GUEST / 'known_hosts'}", "e2e@127.0.0.1",
 ]
 TEXT = "-/yz@"
+BLACK_LIMIT = 32
+GREETER_TIMEOUT = 75
 
 
 def guest(phase):
@@ -39,17 +43,80 @@ def type_text(session, text):
         time.sleep(0.14)
 
 
+def center_range(pixels, width, height):
+    left, right = width * 3 // 10, width * 7 // 10
+    center = b"".join(pixels[(y * width + left) * 3:(y * width + right) * 3]
+                      for y in range(height // 4, height * 3 // 4))
+    return min(center), max(center)
+
+
+def local_console():
+    with tempfile.TemporaryDirectory(dir=GUEST) as folder:
+        image = Path(folder) / "greeter.ppm"
+        with virtual_console(GUEST / "monitor") as console:
+            qmp(console, "screendump", filename=str(image))
+        magic, size, depth, pixels = image.read_bytes().split(b"\n", 3)
+        assert magic == b"P6" and depth == b"255"
+        width, height = map(int, size.split())
+        assert len(pixels) == width * height * 3
+        return center_range(pixels, width, height)
+
+
+def display_status():
+    command = """set -eu
+    sid=$(loginctl show-seat seat0 -p ActiveSession --value)
+    vt=$(loginctl show-session "$sid" -p VTNr --value)
+    if [[ $(cat /sys/class/tty/tty0/active) == tty$vt ]]; then echo "GDM active VT matches"; else echo "GDM active VT differs"; fi
+    for output in /sys/class/drm/card*-*/dpms; do
+        [[ -r $output ]] && echo "GDM DPMS: $(cat "$output")"
+    done
+    loginctl show-session "$sid" -p Type -p Class -p State -p Active -p LockedHint
+    """
+    subprocess.run(SSH + [command], check=True, timeout=10)
+
+
+def check_local_greeter():
+    start = time.monotonic()
+    while True:
+        local = local_console()
+        elapsed = round(time.monotonic() - start, 1)
+        print(f"GDM center before connection at {elapsed}s: console={local}")
+        if local[1] >= BLACK_LIMIT:
+            return
+        if elapsed >= GREETER_TIMEOUT:
+            display_status()
+            raise TimeoutError("GDM console stayed black before a RustDesk connection")
+        time.sleep(2)
+
+
 def inspect_prompt(session, display, stage):
     """Allowlisted UI labels only, before the disposable password is entered."""
     labels = ("username", "user name", "password", "sign in", "next", "cancel", "not listed",
               "rdtester", "rustdesk", "connection", "settings", "welcome", "unlock", "remote")
 
+    start = time.monotonic()
+    waiting = False
+
     def inspect(message):
+        nonlocal waiting
         if not message.HasField("video_frame"):
             return False
         for frame in message.video_frame.vp8s.frames:
             if frame.key:
                 pixels = decode_frame(frame.data, display, "scale=1600:1200")
+                remote = center_range(pixels, 1600, 1200)
+                local = local_console()
+                elapsed = round(time.monotonic() - start, 1)
+                print(f"GDM center {stage} at {elapsed}s: remote={remote} console={local}")
+                if remote[1] < BLACK_LIMIT or local[1] < BLACK_LIMIT:
+                    if not waiting:
+                        display_status()
+                        waiting = True
+                    time.sleep(1)
+                    session.send(proto.Message(misc=proto.Misc(refresh_video=True)))
+                    continue
+                if waiting:
+                    print("GDM display became visible without input")
                 image = b"P6\n1600 1200\n255\n" + pixels
                 ocr = subprocess.run(["tesseract", "stdin", "stdout", "--psm", "11"],
                                      input=image, check=True, capture_output=True, timeout=10)
@@ -59,7 +126,7 @@ def inspect_prompt(session, display, stage):
         return False
 
     session.send(proto.Message(misc=proto.Misc(refresh_video=True)))
-    session.wait_for("GDM video sample", inspect)
+    session.wait_for("visible local and remote GDM prompt", inspect)
 
 
 def check_marker(session, display, changed):
@@ -94,6 +161,7 @@ def observe(stage):
 
 def login(password, sample):
     guest("greeter")
+    check_local_greeter()
     with socket.socket() as sock:
         session, display = connect(sock)
         time.sleep(4)
