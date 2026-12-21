@@ -19,14 +19,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - {version: master, layout: de}
-          - {version: previous, layout: de}
+        layout: [de, us]
     env:
-      BUILD_REPO: ${{ matrix.version == 'master' && 'rustdesk/rustdesk' || 'fufesou/rustdesk' }}
-      SOURCE: ${{ matrix.version == 'master' && '0d0ed8b3ebaffb79f996c24dd583f84fc1c8ce37' || '9b36a1b653501c882e333a32d384ada8ea4f7fb6' }}
-      BUILD: ${{ matrix.version == 'master' && '50644754883' || '50734170149' }}
-      MODE: ${{ matrix.version }}
+      SOURCE: '5f615fb9cbce4c416426fb6af84ac758f0307a00'
+      BUILD: '50769947435'
       LAYOUT: ${{ matrix.layout }}
       PR118_BACKEND: installed-wayland
     steps:
@@ -62,7 +58,6 @@ jobs:
           mkdir "$RUNNER_TEMP/evidence"
           PYTHONPATH=inputs/e2e/pr120 python3 - <<'PY'
           import inputs, os
-          inputs.REPO = os.environ['BUILD_REPO']
           inputs.BUILDS['host'] = (int(os.environ['BUILD']), os.environ['SOURCE'], '1.5.5')
           inputs.fetch('host', 'deb', inputs.TEMP / 'host')
           PY
@@ -131,6 +126,6 @@ jobs:
           sudo journalctl -b --no-pager -o cat |
             awk '/pam_unix\(plasmalogin:auth\): authentication failure/ {print "Plasma Login PAM failure for disposable user:", ($0 ~ /user=plasma($| )/) ? "yes" : "no"}
                  match($0, /[Aa]uthentication failure|[Aa]uthentication (error|failed|succeeded)|Failed to start Plasma|Failed to start RustDesk|Failed to create backend|Failed to open GPU|Failed to load component|[Mm]odule [A-Za-z0-9."]+ is not installed/) {print substr($0,RSTART,RLENGTH)}' | sort | uniq -c
-          sudo grep -rhEo 'Uinput layout unavailable|Uinput layout refresh failed \(previous mapping retained: (true|false)\)|Could not find wayland compositor|Cannot determine the active XKB group|Uinput layout-aware keyboard input failed|Uinput layout refresh exceeded' /var/lib/plasmalogin/.local/share/logs /root/.local/share/logs | sort | uniq -c
+          sudo grep -rhEo 'set_clipboard_content: failed to set clipboard|Uinput layout unavailable|Uinput layout refresh failed \(previous mapping retained: (true|false)\)|Could not find wayland compositor|Cannot determine the active XKB group|Uinput layout-aware keyboard input failed|Uinput layout refresh exceeded' /var/lib/plasmalogin/.local/share/logs /root/.local/share/logs | sort | uniq -c
           END
           fi

@@ -88,6 +88,21 @@ check_greeter() {
     state="$(getent passwd plasmalogin | cut -d: -f6)/.local/state/plasma-login-greeterstaterc"
     [[ $(greeter_session kreadconfig6 --file "$state" --group General --key LastLoggedInUser) = plasma ]]
     sudo awk 'BEGIN {RS="\0"; FS="="} /^(WAYLAND_DISPLAY|WAYLAND_SOCKET|DISPLAY|DBUS_SESSION_BUS_ADDRESS)=/ {print "Plasma Login listener:", $1, "present"}' "/proc/$pid/environ"
+    if sudo grep -zq '^DISPLAY=.' "/proc/$pid/environ"; then
+        sudo python3 - "$pid" <<'PY'
+import os, pathlib, subprocess, sys
+fields = pathlib.Path(f"/proc/{sys.argv[1]}/environ").read_bytes().split(b"\0")
+named = [os.fsdecode(v) for v in fields if v.startswith((b"DISPLAY=", b"XAUTHORITY="))]
+probe = """
+import ctypes
+x = ctypes.CDLL("libX11.so.6")
+x.XOpenDisplay.restype = ctypes.c_void_p
+print("Plasma Login X11: XOpenDisplay", "connected" if x.XOpenDisplay(None) else "unavailable")
+"""
+subprocess.run(["sudo", "-u", "plasmalogin", "env", "-i", *named, "/usr/bin/python3", "-c", probe],
+               check=True, timeout=5)
+PY
+    fi
     check_service
     echo "PASS: Plasma Login Manager and the greeter listener are ready"
 }
