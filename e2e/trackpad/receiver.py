@@ -16,8 +16,6 @@ CHECKS = (
     ("idle pan interrupt after mouse drag", "extra-start-break", "none"),
     ("open pan before interrupted mouse drag", "interrupt", "open"),
     ("interrupt mouse drag replacing pan", "extra-mouse-break", "replacement"),
-    ("normal pan", "valid", "pan"),
-    ("orphan end", "extra-end", "none"),
     ("open pan", "interrupt", "open"),
     ("replace interrupted pan", "restart", "pan"),
     ("orphan update", "orphan", "none"),
@@ -29,6 +27,10 @@ CHECKS = (
     ("pan after interrupt", "valid", "pan"),
     ("normal mouse drag", "extra-mouse", "drag"),
     ("mouse drag across interrupt", "extra-mouse-break", "drag"),
+    # On master an orphan end can leave a slow shade animation. Never
+    # follow it with a deliberately unfinished gesture on that screen.
+    ("normal pan", "valid", "pan"),
+    ("orphan end", "extra-end", "none"),
 )
 
 
@@ -41,7 +43,7 @@ def observed_events(command, shade_open, elapsed):
     # Preserve the early shade observation and let that swipe finish before
     # returning to the app or starting a different measurement.
     if elapsed:
-        time.sleep(elapsed)
+        time.sleep(elapsed + SETTLE)
         panel = shade_open() or panel
     result = broadcast("receiver-read")
     if not result.startswith("touches-"):
@@ -77,7 +79,7 @@ def expected_events(kind, events, api):
     if kind == "none" or (kind in ("open", "release") and api < CONTINUING_STROKES_API):
         return not events
     if kind == "open":
-        return DOWN in events and MOVE in events and UP not in events
+        return DOWN in events and MOVE in events and UP not in events and CANCEL not in events
     if kind == "replacement":
         # The previous pan can end or be cancelled before the new mouse DOWN.
         if DOWN not in events:
@@ -105,7 +107,7 @@ def split_receiver_checks(suite, service, shade_open):
         events, panel = observed_events(command, shade_open, now - opened_at)
         ok = not panel and expected_events(kind, events, suite.api)
         outcome = "PASS" if ok else "FAIL"
-        if suite.label == "master" and not ok:
+        if suite.label == "master" and not ok and name not in ("normal pan", "normal mouse drag"):
             outcome = "REPRODUCED"
         suite.record(name, outcome, {"events": events, "shade": panel})
         if panel:

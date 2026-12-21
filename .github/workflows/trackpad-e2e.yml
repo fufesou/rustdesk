@@ -12,7 +12,7 @@ permissions:
   actions: read
 
 concurrency:
-  group: trackpad-calibration-${{ github.ref }}
+  group: trackpad-${{ github.ref }}
   cancel-in-progress: true
 
 defaults:
@@ -28,9 +28,18 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        api: [25, 34, 36]
-        peer: [receiver]
+        api: [29, 34, 36]
+        peer: ['1.5.5', '1.2.3']
         dpi: [240]
+        include:
+          - {api: 33, dpi: 240, peer: '1.5.5'}
+          - {api: 34, dpi: 160, peer: '1.5.5'}
+          - {api: 34, dpi: 320, peer: '1.5.5'}
+          - {api: 34, dpi: 240, peer: android}
+          - {api: 24, dpi: 240, peer: receiver}
+          - {api: 25, dpi: 240, peer: receiver}
+          - {api: 34, dpi: 240, peer: receiver}
+          - {api: 36, dpi: 240, peer: receiver}
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
         with:
@@ -69,7 +78,8 @@ jobs:
           cat "$RUNNER_TEMP/evidence/source.txt" >> "$GITHUB_STEP_SUMMARY"
           echo 'Swipe is a buttonless TWO_FINGER_SWIPE on a declared touchpad. Unclassified is the earlier synthetic primary drag with no device ID. This tests input shapes on emulators.' >> "$GITHUB_STEP_SUMMARY"
           echo 'Buttonless cases use SOURCE_MOUSE with TOOL_TYPE_FINGER, no classification, no buttons and no pad ID. The paired primary cases set BUTTON_PRIMARY. The mouse control uses TOOL_TYPE_MOUSE. No physical vendor device was used.' >> "$GITHUB_STEP_SUMMARY"
-          echo 'REPRODUCED marks a missing behavior on master. GAP marks an unmet probe. The original 493 checks retain their historical expectations, including wheel output from primary drags and a combined Android receiver. Inspect master and candidate events together. The receiver jobs test #17745 separately.' >> "$GITHUB_STEP_SUMMARY"
+          echo 'REPRODUCED marks a missing behavior on master. GAP marks an unmet probe shared by both builds. The original 493 case names are retained. Primary drags in mouse mode must move in the expected direction without clicks or wheel events. Buttonless swipes must scroll. The Android control uses the unchanged master service. The receiver jobs exercise #17745 independently.' >> "$GITHUB_STEP_SUMMARY"
+          echo 'Long presses are calibrated against actual X11 targets. Two profiles also check both image margins and an advertised touchpad. The historical wheel expectations and raw observations are preserved in [the original rerun](https://github.com/fufesou/rustdesk/actions/runs/50730170203).' >> "$GITHUB_STEP_SUMMARY"
       - name: Install the pinned X11 receiver
         if: matrix.peer != 'android' && matrix.peer != 'receiver'
         env:
