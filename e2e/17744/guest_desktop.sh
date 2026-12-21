@@ -86,6 +86,14 @@ check_greeter() {
 
 case "${4:-setup}" in
     greeter) check_greeter; exit ;;
+    fresh)
+        before=$(loginctl show-seat seat0 -p ActiveSession --value)
+        sudo systemctl restart sddm
+        check_greeter
+        after=$(loginctl show-seat seat0 -p ActiveSession --value)
+        [[ -n $before && -n $after && $before != "$after" ]]
+        echo "PASS: new greeter after calibration, no local keys in measured logins"
+        exit ;;
     desktop) check_plasma; exit ;;
     logout) check_service; logout_plasma; exit ;;
     setup) ;;

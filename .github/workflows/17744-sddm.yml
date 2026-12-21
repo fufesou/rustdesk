@@ -1,4 +1,4 @@
-name: SDDM Breeze Wayland login and logout 17744
+name: SDDM Breeze Wayland remote-only logins 17744
 on:
   push:
     branches: [e2e/17744-sddm-login]
@@ -22,9 +22,8 @@ jobs:
         layout: [de, us]
         version: [master, candidate]
         include:
-          - {layout: de, version: connected-local}
-          - {layout: de, version: local-return}
-          - {layout: de, version: remote-return}
+          - {layout: de, version: no-click}
+          - {layout: de, version: move-only}
     env:
       BUILD_REPO: ${{ matrix.version == 'master' && 'rustdesk/rustdesk' || 'fufesou/rustdesk' }}
       SOURCE: ${{ matrix.version == 'master' && '0d0ed8b3ebaffb79f996c24dd583f84fc1c8ce37' || '9b36a1b653501c882e333a32d384ada8ea4f7fb6' }}
@@ -86,7 +85,7 @@ jobs:
           cp e2e/17744/guest_desktop.sh "$fixture/"
           sed -i 's/^image=noble-/image=resolute-/; s|cloud-images.ubuntu.com/noble/current|cloud-images.ubuntu.com/resolute/current|; s/guest_desktop.sh \$mode \$desktop/guest_desktop.sh $mode $desktop $LAYOUT/' "$fixture/boot_guest.sh"
           bash "$fixture/boot_guest.sh" "$RUNNER_TEMP/guest" "$RUNNER_TEMP/host/"*.deb legacy
-      - name: Submit a throwaway login through Breeze and verify Plasma
+      - name: Calibrate on a separate greeter then authenticate through RustDesk alone
         run: |
           deps="$RUNNER_TEMP/deps"
           python3 -m pip install --target "$deps" --only-binary=:all: grpcio-tools==1.76.0 imageio-ffmpeg==0.6.0
