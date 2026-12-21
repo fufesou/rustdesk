@@ -1,0 +1,153 @@
+"""Probe local and Android peer behavior on true pointer cancellation."""
+
+from contextlib import ExitStack
+import json
+import os
+import re
+import sys
+import time
+
+import ime
+import peer_device as peer
+import run
+from cases import CANCEL, CENTER, DOWN, UP, Comparison, broadcast, frame, stroke
+from compare_peers import SETTLE_SECONDS, calibration, connect
+
+CURRENT = "1.5.5"
+CONTROLLER_API = int(os.environ["CONTROLLER_API"])
+MODE = os.environ["TOUCH_MODE"]
+PAGES = ("Connection", "Share Screen", "Start Service")
+MIN_SCROLL_PX = 10
+
+
+def record(suite, case, observation, valid):
+    result = "PASS" if valid else "FAIL"
+    row = dict(case=case, build=suite.label, result=result, events=observation, mode=MODE)
+    print(json.dumps(row), flush=True)
+    with (ime.TEMP / "evidence/cancel.jsonl").open("a") as stream:
+        print(json.dumps(row), file=stream)
+    if not valid:
+        suite.failures.append(f"{suite.label} {case}")
+
+
+def dispatch(sequence):
+    if broadcast("/".join(sequence)) != "dispatched":
+        raise AssertionError("Input did not reach the activity")
+    time.sleep(SETTLE_SECONDS)
+
+
+def local_pages():
+    pages = {}
+    for node in ime.screen().iter("node"):
+        if node.get("package") != ime.APP:
+            continue
+        labels = (node.get("text", "") + "\n" + node.get("content-desc", "")).lower().splitlines()
+        for page in PAGES:
+            if page.lower() not in labels:
+                continue
+            x, y, right, bottom = map(int, re.findall(r"-?\d+", node.get("bounds")))
+            if x < right and y < bottom:
+                pages[page] = ((x + right) // 2, (y + bottom) // 2)
+    if not set(PAGES[:2]).issubset(pages):
+        raise AssertionError("The expected controller tabs are missing")
+    return pages
+
+
+def resting_finger(point):
+    x, y = point
+    return f"pad,{DOWN},0,{x},{y}"
+
+
+def local_checks(suite):
+    pages = local_pages()
+    if "Start Service" in pages:
+        raise AssertionError("Wrong initial screen")
+    point = pages["Share Screen"]
+    press = frame("pad", DOWN, point)
+    cancel = frame("pad", CANCEL, point)
+    for name, sequence, expected in (
+            ("local primary cancel", [press, cancel], False),
+            ("local resting cancel", [resting_finger(point), cancel], False),
+            ("local primary tap", [press, frame("pad", UP, point)], True)):
+        dispatch(sequence)
+        after = local_pages()
+        opened = "Start Service" in after
+        record(suite, name, ["Share Screen" if opened else "Connection"], opened == expected)
+        if opened:
+            ime.tap(*after["Connection"])
+            time.sleep(SETTLE_SECONDS)
+            if "Start Service" in local_pages():
+                raise AssertionError("Could not return to the Connection tab")
+
+
+def gestures():
+    tap = [frame("touch", DOWN), frame("touch", UP)]
+    stop = [frame("swipe", DOWN) + ",immediate", frame("swipe", CANCEL)]
+    yield "touch tap", tap, "tap"
+    yield "resting finger cancel", [resting_finger(CENTER), frame("pad", CANCEL)], "quiet"
+    yield "stationary classified cancel", stop, "quiet"
+    yield "classified scroll", stroke("swipe", "up", ime.DENSITY), "scroll"
+    yield "stationary classified cancel after scroll", stop, "quiet"
+    yield "primary cancel release", [frame("pad", DOWN), frame("pad", CANCEL)], "release"
+    yield "cancel during pad drag", stroke("pad", "left", ime.DENSITY, cancel=True), "drag"
+    yield "mouse after cancel", [frame("mouse", DOWN), frame("mouse", UP)], "tap"
+
+
+def matches(expected, events):
+    actions = [v.split()[0] for v in events]
+    if expected == "quiet":
+        return not events
+    if expected == "tap":
+        return actions == ["DOWN", "UP", "CLICK"]
+    if actions not in (["DOWN", "UP"], ["DOWN", "UP", "CLICK"]):
+        return False
+    if expected == "release":
+        return True
+    x, y = (map(int, item.split()[1:]) for item in events[:2])
+    dx, dy = (abs(a - b) for a, b in zip(x, y, strict=True))
+    if expected == "scroll":
+        return dy > max(MIN_SCROLL_PX, dx)
+    if expected == "drag":
+        return dx > max(MIN_SCROLL_PX, dy)
+    raise ValueError(expected)
+
+
+def observe(suite):
+    for name, sequence, expected in gestures():
+        if not peer.target_focused():
+            raise AssertionError("Target lost focus before " + name)
+        before = peer.events()
+        dispatch(sequence)
+        after = peer.events()
+        if after[:len(before)] != before or not peer.target_focused():
+            raise AssertionError("Target focus or events lost during " + name)
+        observed = after[len(before):]
+        record(suite, name, observed, matches(expected, observed))
+
+
+def compare(resources, version):
+    peer.prepare_receiver(version)
+    calibration()
+    peer.shell("am", "start", "-W", "-n", ime.APP + "/.MainActivity")
+    port = peer.share(version)
+    suite = Comparison("17431", CONTROLLER_API, ime.DENSITY)
+    device = run.setup_device(resources, suite)
+    for label in run.BUILDS:
+        suite.label = label
+        with ExitStack() as session:
+            run.start_app(session, suite, MODE)
+            local_checks(suite)
+            connect(port)
+            observe(suite)
+            if device.poll() is not None:
+                raise AssertionError("Virtual pad stopped")
+    if suite.failures:
+        raise AssertionError(", ".join(suite.failures))
+
+
+if __name__ == "__main__":
+    print(f"::add-mask::{ime.PASSWORD}", flush=True)
+    with ExitStack() as stack:
+        peer.boot(stack)
+        target = sys.argv[1]
+        compare(stack, CURRENT if target in ("master", "receiver") else target)

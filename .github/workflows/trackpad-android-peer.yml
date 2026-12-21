@@ -1,0 +1,165 @@
+name: Android trackpad peer compatibility
+
+on:
+  push:
+    branches: [e2e/pr17431-android-touchpad]
+    paths:
+      - .github/workflows/trackpad-android-peer.yml
+      - e2e/android-peer/*.py
+      - e2e/android-peer/*.java
+
+permissions:
+  actions: read
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  compare:
+    if: github.repository == 'fufesou/rustdesk'
+    runs-on: ubuntu-24.04
+    name: Android API ${{ matrix.api }} to ${{ matrix.version }}
+    timeout-minutes: 32
+    env:
+      CONTROLLER_API: ${{ matrix.api }}
+      TOUCH_MODE: ${{ matrix.mode }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - version: '1.2.3'
+            api: 34
+            mode: 'Y'
+            cpu: aarch64
+            sha: 3c95170ba70883ab7fda14f165729de4b11557983a657009e2ea99363248d381
+          - version: '1.3.7'
+            api: 34
+            mode: 'Y'
+            cpu: x86_64
+            sha: f6a12aa110a6e5425fed1ff366ed9bec2776646eac562fb9f81f539bee17edb4
+          - version: '1.3.8'
+            api: 34
+            mode: 'Y'
+            cpu: x86_64
+            sha: b41fd4cffb482afca07a48bd04a4d7fa80fc3067da49a34f534f742b7897c47a
+          - version: master
+            api: 34
+            mode: 'Y'
+            sha: 71808b8fecabe8ca3f256e08f2e5201cf19e5f89b911ef004b27502fbba46f3d
+          - version: receiver
+            api: 34
+            mode: 'Y'
+            sha: 2e4c84c1680f14ab13a042c84da6fad9bd8288f6a03a24ee83c177aed2f03add
+          - version: master
+            api: 36
+            mode: 'N'
+            sha: 71808b8fecabe8ca3f256e08f2e5201cf19e5f89b911ef004b27502fbba46f3d
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            e2e/android-peer
+            e2e/trackpad
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          ref: b45cc38b2be82767262ad5f2ce0deb6c17227270
+          path: reference
+          persist-credentials: false
+          sparse-checkout: e2e/pr17002
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          ref: 9484a605301f51e743c99f369695890a49e19a71
+          path: helpers
+          persist-credentials: false
+          sparse-checkout: e2e/android-peer
+      - name: Compile the independent foreground touch target
+        run: |
+          set -euo pipefail
+          build="$ANDROID_HOME/build-tools/35.0.0"
+          jar="$ANDROID_HOME/platforms/android-34/android.jar"
+          root="$RUNNER_TEMP/target"
+          mkdir -p "$root/classes"
+          javac -source 8 -target 8 -classpath "$jar" -d "$root/classes" helpers/e2e/android-peer/TouchTarget.java
+          cd "$root"
+          cat > AndroidManifest.xml <<'XML'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="org.rustdesk.test">
+            <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="31"/>
+            <application android:theme="@android:style/Theme.Material.Light.NoActionBar">
+              <activity android:name=".TouchTarget" android:exported="true" />
+            </application>
+          </manifest>
+          XML
+          "$build/aapt2" link -I "$jar" --manifest AndroidManifest.xml -o target-base.apk
+          "$build/d8" --min-api 24 --lib "$jar" --output . classes/org/rustdesk/test/*.class
+          zip -q target-base.apk classes.dex
+          "$build/zipalign" 4 target-base.apk aligned.apk
+          export SIGN_PASS="$(openssl rand -hex 18)"
+          keytool -genkeypair -alias runner -keystore runner.p12 -storepass:env SIGN_PASS \
+            -keyalg RSA -keysize 2048 -validity 2 -dname 'CN=Temporary test'
+          "$build/apksigner" sign --ks runner.p12 --ks-pass env:SIGN_PASS --out target.apk aligned.apk
+          "$build/apksigner" verify target.apk
+      - name: Pin the peer and verified controller pair
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PEER: ${{ matrix.version }}
+          CPU: ${{ matrix.cpu }}
+          SHA: ${{ matrix.sha }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/evidence"
+          cd "$RUNNER_TEMP"
+          run=50814960161
+          gh run download "$run" -R "$GITHUB_REPOSITORY" -n trackpad-pair -D pair
+          (cd pair && sha256sum -c SHA256SUMS)
+          grep -Fx 'master=51e32937abebe71d2c797188e14c411c8791a03b' pair/source.txt
+          grep -Fx 'pr=9d6f4acb40c067e7358c7d7ed5e92c7a4b376bd4' pair/source.txt
+          grep -Fx 'build=5e3144d387c4cdb4dac1ebce6c79690952dde7bf' pair/source.txt
+          grep -Fx 'flutter_tree=2f8e350e28dae22846e1e32387840ad9fb31c340' pair/source.txt
+          cp pair/SHA256SUMS pair/source.txt evidence/
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'system-images;android-31;google_apis;x86_64'
+          case "$PEER" in
+            master|receiver)
+              gh run download 50808823464 -R "$GITHUB_REPOSITORY" -n trackpad-pair -D hosts
+              (cd hosts && sha256sum -c SHA256SUMS)
+              grep -Fx 'master=51e32937abebe71d2c797188e14c411c8791a03b' hosts/source.txt
+              grep -Fx 'receiver_pr=658e18726a229616577fec0dfd62b9f0e2edb2b2' hosts/source.txt
+              cp "hosts/$PEER.apk" receiver.apk
+              printf '%s  peer-%s.apk\n' "$SHA" "$PEER" >> evidence/SHA256SUMS
+              echo 'The receiver runs master or master with only #17745. The script declines the optional log folder and skips file sharing.' >> "$GITHUB_STEP_SUMMARY" ;;
+            1.2.3|1.3.7|1.3.8)
+              apk="rustdesk-$PEER-$CPU-signed.apk"
+              gh release download "$PEER" -R rustdesk/rustdesk -p "$apk" -O receiver.apk
+              printf '%s  %s\n' "$SHA" "$apk" >> evidence/SHA256SUMS
+              echo 'Both controllers connect to the same signed Android release.' >> "$GITHUB_STEP_SUMMARY" ;;
+            *) exit 1 ;;
+          esac
+          echo "$SHA  receiver.apk" | sha256sum -c -
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify receiver.apk
+          printf 'Job %s on %s %s\n' "$GITHUB_SHA" "$ImageOS" "$ImageVersion" >> evidence/source.txt
+          echo 'Two disposable emulators connect through ADB loopback forwarding. The script enables input in the receiver and accepts the Android screen-sharing prompt. TouchTarget observes the foreground events.' >> "$GITHUB_STEP_SUMMARY"
+          echo 'The tab check only opens the controller Share Screen page. A physical button release may complete a remote click. Quiet cancellation probes require no receiver events. The pad is virtual.' >> "$GITHUB_STEP_SUMMARY"
+          cat evidence/source.txt >> "$GITHUB_STEP_SUMMARY"
+      - name: Enable KVM on this hosted runner
+        run: |
+          sudo chmod a+rw /dev/kvm
+          [[ -c /dev/kvm && -r /dev/kvm && -w /dev/kvm ]]
+      - uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
+        with:
+          api-level: ${{ matrix.api }}
+          target: google_apis
+          arch: x86_64
+          profile: pixel_4
+          ram-size: 2304M
+          disk-size: 4096M
+          emulator-options: -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -camera-back none -cores 2
+          script: ANDROID_SERIAL=emulator-5554 RECEIVER_SERIAL=emulator-5556 PYTHONPATH="$PWD:$PWD/helpers/e2e/android-peer:$PWD/e2e/trackpad:$PWD/reference/e2e/pr17002" XDG_CONFIG_HOME="$RUNNER_TEMP/config" /usr/bin/python3 -u e2e/android-peer/cancel.py ${{ matrix.version }}
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always()
+        with:
+          name: android-to-${{ matrix.version }}-${{ matrix.api }}
+          path: ${{ runner.temp }}/evidence
+          if-no-files-found: error
+          retention-days: 7
+          overwrite: true
