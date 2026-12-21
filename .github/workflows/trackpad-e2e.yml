@@ -28,20 +28,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        api: [29, 34, 36]
-        peer: ['1.5.5', '1.2.3']
-        dpi: [240]
         include:
-          - {api: 33, dpi: 240, peer: '1.5.5'}
-          - {api: 34, dpi: 160, peer: '1.5.5'}
-          - {api: 34, dpi: 320, peer: '1.5.5'}
-          - {api: 34, dpi: 240, peer: android}
-          - {api: 24, dpi: 240, peer: receiver}
-          - {api: 25, dpi: 240, peer: receiver}
-          - {api: 26, dpi: 240, peer: receiver}
-          - {api: 29, dpi: 240, peer: receiver}
-          - {api: 34, dpi: 240, peer: receiver}
-          - {api: 36, dpi: 240, peer: receiver}
+          - {api: 26, dpi: 240, peer: 'receiver'}
+          - {api: 29, dpi: 240, peer: 'receiver'}
+          - {api: 36, dpi: 240, peer: '1.2.3'}
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
         with:

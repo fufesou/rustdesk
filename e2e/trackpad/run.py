@@ -14,7 +14,7 @@ from bounds import boundaries
 from cases import Comparison, EVENTS, broadcast, stroke, measure, matches
 from followup import controller_checks
 from ime import APP, TEMP, adb, shell, wait_for
-from receiver import split_receiver_checks
+from receiver import has_shade, split_receiver_checks
 
 PAIR = TEMP / "pair"
 DEVICE = "/data/local/tmp/rd-pad"
@@ -175,7 +175,7 @@ def shade_open():
     focused = [line for line in window.splitlines() if "mCurrentFocus=" in line]
     if not focused:
         raise RuntimeError("Android window focus was unavailable")
-    return any("NotificationShade" in line for line in focused)
+    return has_shade(focused)
 
 
 def receiver_checks(suite):

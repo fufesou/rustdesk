@@ -62,11 +62,16 @@ def observed_events(command, shade_open, elapsed):
     return (values.split(",") if values else []), panel
 
 
+def has_shade(focus):
+    # On Android 10 the expanded notification panel owns the StatusBar window.
+    return any("NotificationShade" in line or " StatusBar}" in line for line in focus)
+
+
 def restore_focus():
     def app_focused():
         focus = [line for line in shell("dumpsys", "window").splitlines()
                  if "mCurrentFocus=" in line]
-        if any("NotificationShade" in line for line in focus):
+        if has_shade(focus):
             shell("cmd", "statusbar", "collapse")
         return any(APP in line for line in focus)
 
