@@ -103,6 +103,14 @@ jobs:
             ssh -i "$state/key" -p 2222 -o BatchMode=yes -o ConnectTimeout=5 -o StrictHostKeyChecking=yes \
               -o "UserKnownHostsFile=$state/known_hosts" e2e@127.0.0.1 'bash -s' <<'END'
           systemctl show plasmalogin rustdesk -p ActiveState -p Result
+          grep -hE '^connected|^disconnected' /sys/class/drm/card*-*/status
+          sudo journalctl -b --no-pager -o cat _COMM=kwin_wayland |
+            grep -Ei 'kwin_|EGL|QPA|xkb|Wayland display|libinput|graphics|could not|failed to|fatal|assert|cannot|aborted|render|segfault|plug-in|error|missing |permission|timeout|initializ|No such' |
+            grep -Eiv 'token|credential|account|address|password|http|keymap data|secret|authenticat|User=|@' |
+            sed -E 's/(0x)?[0-9a-fA-F]{5,}/[number]/g; s/[0-9]+/[n]/g; s|/run/user/[^ ]+|[runtime]|g' |
+            sort | uniq -c | cut -c 1-180 | head -34
+          sudo journalctl -b -o cat --no-pager -t systemd-coredump |
+            grep -Eo 'lib(KWin|kwin|Qt6[a-zA-Z]*|drm|wayland|LLVM|gbm|EGL|input|xkbcommon|c)\.so|kwin_wayland|plasma-login-greeter|[a-zA-Z]+::[a-zA-Z]+::[a-zA-Z]+' | sort | uniq -c | head -18
           sudo journalctl -b --no-pager -o cat _UID="$(id -u plasmalogin)" |
             grep -Eio '([A-Za-z0-9_-]+\.qml:[0-9]+:[0-9]+)|[Mm]odule [a-z0-9_."]+ is not installed|[Tt]ype [a-z0-9_.]+ unavailable|[Ss]tart(ed|ing) (Plasma Login|KDE Window Manager)|[Ff]ailed (to |with result )[A-Za-z :._/-]{0,55}|[Cc]ould not [a-z ._:/-]{1,53}|[Uu]nable to [a-z ._/-]{1,52}|[Pp]ermission denied|Cannot load [a-zA-Z. /_-]{1,46}|No such file or directory|Segmentation fault|core dumped|qml: [a-z .]{1,40}|QQmlApplicationEngine|No user(s)? (found|available)|Process exited|status=[a-z0-9/]{1,18}' | sort | uniq -c | head -32
           sudo journalctl -b --no-pager -o cat |

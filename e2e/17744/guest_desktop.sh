@@ -101,10 +101,11 @@ case "${2:?}" in
 esac
 
 cat /etc/fedora-release
-sudo dnf -q -y --setopt=install_weak_deps=False install \
+sudo dnf -q -y install \
     plasma-login-manager plasma-workspace plasma-desktop plasma-keyboard kwin kf6-kconfig \
     accountsservice plasma-breeze plasma-integration plasma-workspace-wallpapers kde-settings-plasma \
     kf6-kirigami kf6-kirigami-addons kf6-qqc2-desktop-style qt6-qt5compat qt6-qtdeclarative \
+    mesa-libEGL mesa-libgbm mesa-vulkan-drivers libglvnd-glx \
     mesa-dri-drivers qt6-qttools qt6-qtwayland google-noto-sans-fonts pipewire wireplumber \
     xorg-x11-server-Xwayland xdg-desktop-portal-kde xkeyboard-config xz binutils iproute psmisc \
     libxdo alsa-lib gtk3 libXfixes libXtst libva gstreamer1-plugins-base libayatana-appindicator-gtk3 \
@@ -147,7 +148,8 @@ for f in /usr/share/rustdesk/{rustdesk,lib/librustdesk.so} /usr/lib/rustdesk/lib
     if LD_LIBRARY_PATH=/usr/share/rustdesk/lib ldd "$f" | grep 'not found'; then exit 1; fi
 done
 sudo systemctl daemon-reload
-sudo systemctl start plasmalogin
+sudo systemctl enable plasmalogin
+sudo systemctl start graphical.target
 wait_session plasmalogin greeter
 sudo systemctl start rustdesk
 systemctl show rustdesk -p InvocationID --value > "$HOME/service-invocation"
