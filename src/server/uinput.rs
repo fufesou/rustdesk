@@ -32,8 +32,8 @@ pub(super) fn greeter_maps_character(chr: char) -> bool {
         && matches!(crate::username().as_str(), "gdm" | "sddm" | "plasmalogin")
         && layout::resolve(chr, (false, false), None)
             .is_ok_and(|mapping| matches!(mapping.key, Key::Raw(_)))
-        // After logout DISPLAY can still name an X server that has exited.
-        && crate::platform::linux::x11_display_unavailable()
+        // After logout DISPLAY can name a dead server. Drop the probe connection immediately.
+        && x11rb_randr::connect(None).is_err()
 }
 
 static IPC_CONN_TIMEOUT: u64 = 1000;
