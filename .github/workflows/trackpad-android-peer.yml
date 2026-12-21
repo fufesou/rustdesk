@@ -28,6 +28,31 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          - version: '1.2.3'
+            api: 31
+            script: compare_peers
+            cpu: aarch64
+            sha: 3c95170ba70883ab7fda14f165729de4b11557983a657009e2ea99363248d381
+          - version: '1.3.7'
+            api: 31
+            script: compare_peers
+            cpu: x86_64
+            sha: f6a12aa110a6e5425fed1ff366ed9bec2776646eac562fb9f81f539bee17edb4
+          - version: '1.3.8'
+            api: 31
+            script: compare_peers
+            cpu: x86_64
+            sha: b41fd4cffb482afca07a48bd04a4d7fa80fc3067da49a34f534f742b7897c47a
+          - version: master
+            api: 34
+            script: handoff
+            direction: forward
+            sha: 71808b8fecabe8ca3f256e08f2e5201cf19e5f89b911ef004b27502fbba46f3d
+          - version: receiver
+            api: 34
+            script: handoff
+            direction: forward
+            sha: 2e4c84c1680f14ab13a042c84da6fad9bd8288f6a03a24ee83c177aed2f03add
           - version: master
             api: 34
             script: handoff
