@@ -80,8 +80,22 @@ jobs:
             -e 's|^image_url=.*|image_url=https://download.fedoraproject.org/pub/fedora/linux/releases/44/Cloud/x86_64/images|' \
             -e '/^    curl .*SHA256SUMS/c\    echo "28680fe5b371a5a82ebf43a31926e086a168e59949d03969c5093e7071f90b7f  $image" > "$state/SHA256SUMS"' \
             -e 's/groups: .*/groups: [wheel]/' -e '/^        -virtfs /d' \
-            -e '/^guest .*sudo mkdir -p .*mnt/,$d' "$boot"
+            -e '/^guest .*sudo cloud-init status --wait/,$d' "$boot"
           cat >> "$boot" <<'FEDORA'
+          # Fedora cloud-init can report recoverable warnings after a complete boot.
+          rc=0
+          guest 'sudo cloud-init status --wait' || rc=$?
+          if (( rc == 2 )); then
+            guest 'sudo cloud-init status --format json || test $? -eq 2' | python3 -c '
+          import json, sys
+          state = json.load(sys.stdin)
+          print("cloud-init warnings:", {k: len(v) for k,v in state.get("recoverable_errors", {}).items()})
+          assert state["status"] == "done" and not state["errors"]
+          '
+          elif (( rc != 0 )); then
+            exit "$rc"
+          fi
+          guest 'sudo -n true && test -d "$HOME" && test -w "$HOME"'
           tar -C "$share" -cf - rustdesk.deb password guest_desktop.sh |
             guest 'umask 077; mkdir -m 700 "$HOME/fixture" && tar -C "$HOME/fixture" -xf -'
           guest "bash fixture/guest_desktop.sh $LAYOUT setup"
