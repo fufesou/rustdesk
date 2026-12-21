@@ -96,3 +96,128 @@ jobs:
           path: ${{ runner.temp }}/RustDesk.zip
           if-no-files-found: error
           retention-days: 7
+
+  scroll:
+    if: github.repository == 'fufesou/rustdesk' && !contains(github.event.head_commit.message, '[build]')
+    runs-on: macos-26
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { case: release, source: '1.5.5', run: '' }
+    env:
+      CASE: ${{ matrix.case }}
+      HOST_VERSION: '1.5.5'
+      RESULTS: ${{ runner.temp }}/results.txt
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          sparse-checkout: e2e/17756
+          persist-credentials: false
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          ref: ${{ env.BRIDGE_SOURCE }}
+          path: app
+          persist-credentials: false
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          ref: 8b38a38b528dd907af1fd671d748a4542ddea3a2
+          path: fixture
+          sparse-checkout: e2e
+          persist-credentials: false
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ env.BRIDGE_RUN }}
+          name: bridge-artifact-flutter-3.44
+          path: app
+      - name: Prepare controller from the official 1.5.5 arm64 bundle
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "$(git -C app rev-parse HEAD)" = "$BRIDGE_SOURCE"
+          test "$(uname -m)" = arm64
+          echo "Host ${{ matrix.source }} on $ImageOS $ImageVersion $RUNNER_ARCH, controller $BRIDGE_SOURCE" | tee "$RESULTS"
+          dmg=rustdesk-1.5.5-aarch64.dmg
+          gh release download 1.5.5 -R rustdesk/rustdesk -p "$dmg"
+          echo "9ba7e31579d205f8e45aa2701f476f0bd42800f816a98167adec51202c98eb0a  $dmg" | shasum -a 256 -c -
+          hdiutil attach "$dmg" -nobrowse -mountpoint "$RUNNER_TEMP/disk"
+          bundle="$RUNNER_TEMP/disk/RustDesk.app/Contents"
+          lib=$(find "$bundle" -name liblibrustdesk.dylib | head -1)
+          test -f "$lib"
+          echo "LIBRARY=$lib" >> "$GITHUB_ENV"
+          if [[ "$CASE" == release ]]; then echo "HOST=$bundle/MacOS/RustDesk" >> "$GITHUB_ENV"; fi
+          xcrun swiftc e2e/17756/target.swift -o "$RUNNER_TEMP/target"
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        if: matrix.run != ''
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ matrix.run }}
+          name: wheel-app-${{ matrix.source }}
+          path: ${{ runner.temp }}
+      - name: Check the receiver bundle
+        if: matrix.run != ''
+        run: |
+          cd "$RUNNER_TEMP"
+          shasum -a 256 RustDesk.zip | tee -a "$RESULTS"
+          ditto -x -k RustDesk.zip .
+          echo "HOST=$PWD/RustDesk.app/Contents/MacOS/RustDesk" >> "$GITHUB_ENV"
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2
+        with:
+          channel: stable
+          flutter-version: '3.44.9'
+      - name: Prepare the production Flutter controller and direct-session fixture
+        run: |
+          cp fixture/e2e/mouse_test.dart app/flutter/test/runner_mouse_test.dart
+          cp fixture/e2e/cadence.dart e2e/17756/wheel_test.dart app/flutter/test/
+          if ! command -v gsed; then brew install gnu-sed; fi
+          cd app
+          PATH="$(brew --prefix gnu-sed)/libexec/gnubin:$PATH" bash .github/patches/apply_flutter_3.44_source_patches.sh
+          cd flutter
+          flutter pub get --enforce-lockfile
+      - name: Measure NSScrollView displacement over a direct RustDesk session
+        timeout-minutes: 4
+        working-directory: app/flutter
+        run: |
+          export PYTHONPATH="$GITHUB_WORKSPACE/fixture/e2e"
+          python3 -u - <<'PY'
+          from desktop import ROOT, TRACE, host
+          import os, subprocess, time
+          from pathlib import Path
+          env = dict(os.environ, TRACE_DIR=str(TRACE))
+          command = ['flutter', '--no-version-check', 'test', '--no-pub', '-r', 'expanded', 'test/wheel_test.dart']
+          with host(), (ROOT / 'controller.log').open('wb') as log:
+              with subprocess.Popen(command, env=env, stdout=log, stderr=subprocess.STDOUT) as client:
+                  deadline = time.monotonic() + 120
+                  while not (TRACE / 'connected').exists() and client.poll() is None:
+                      if time.monotonic() >= deadline:
+                          client.kill()
+                          raise TimeoutError('Flutter failed to start a direct session')
+                      time.sleep(0.1)
+                  if client.poll() is None:
+                      with (TRACE / 'target.txt').open('w') as out, subprocess.Popen([ROOT / 'target'], stdout=out) as target:
+                          try:
+                              client.wait(timeout=90)
+                              if target.poll() is not None:
+                                  raise RuntimeError('AppKit target exited early')
+                          finally:
+                              target.terminate()
+                  if client.returncode:
+                      for line in (ROOT / 'controller.log').read_text(errors='replace').splitlines():
+                          if any(key in line for key in ('Error:', 'Expected:', 'Actual:', 'Exception:', 'Bad state:', 'MissingPlugin', 'Failed to load', 'Timeout', 'wheel_test.dart:', 'MOUSE direct')):
+                              print(line[:300])
+                      raise SystemExit(client.returncode)
+          PY
+      - name: Publish only the input and AppKit measurements
+        if: always()
+        run: |
+          cat "$RESULTS"
+          cat "$RESULTS" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always()
+        with:
+          name: shift-wheel-${{ matrix.case }}-${{ github.run_attempt }}
+          path: ${{ env.RESULTS }}
+          retention-days: 7
+          if-no-files-found: error

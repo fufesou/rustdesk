@@ -1,0 +1,134 @@
+import 'dart:ffi';
+import 'dart:io';
+
+import 'package:flutter/gestures.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flutter_hbb/common.dart';
+import 'package:flutter_hbb/common/widgets/remote_input.dart';
+import 'package:flutter_hbb/consts.dart';
+import 'package:flutter_hbb/generated_bridge.dart';
+import 'package:flutter_hbb/models/model.dart';
+import 'package:flutter_hbb/models/platform_model.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import 'runner_mouse_test.dart' show DirectSession, directory, waitUntil;
+
+const settle = Duration(milliseconds: 700);
+const notch = 40.0;
+const horizontal = Offset(notch, 0);
+const vertical = Offset(0, notch);
+final trace = File('$directory/target.txt');
+final results = File(Platform.environment['RESULTS']!);
+
+void record(String message) {
+  results.writeAsStringSync('$message\n', mode: FileMode.append, flush: true);
+}
+
+Offset position() {
+  final line =
+      trace.readAsLinesSync().lastWhere((s) => s.startsWith('offset '));
+  final fields = line.split(' ');
+  return Offset(double.parse(fields[1]), double.parse(fields[2]));
+}
+
+Future<void> shift(bool down) async {
+  await bind.sessionHandleFlutterKeyEvent(
+    sessionId: gFFI.sessionId,
+    character: '',
+    usbHid: PhysicalKeyboardKey.shiftLeft.usbHidUsage & 0xffff,
+    lockModes: 0,
+    downOrUp: down,
+  );
+  await Future<void>.delayed(settle);
+}
+
+Future<Offset> wheel(Listener input, Offset delta, String label) async {
+  final start = position();
+  final lines = trace.readAsLinesSync().length;
+  input.onPointerSignal!(PointerScrollEvent(scrollDelta: delta));
+  await Future<void>.delayed(settle);
+  final events =
+      trace.readAsLinesSync().skip(lines).where((s) => s.startsWith('wheel '));
+  final movement = position() - start;
+  record('$label input=$delta app=${events.toList()} moved=$movement');
+  return movement;
+}
+
+void expectAxis(Offset moved, Axis axis) {
+  final x = axis == Axis.horizontal;
+  expect(x ? moved.dx : moved.dy, isNot(0));
+  expect(x ? moved.dy : moved.dx, 0);
+}
+
+Future<bool> exercise(Listener input, String mode) async {
+  final id = gFFI.sessionId;
+  await bind.sessionSetKeyboardMode(sessionId: id, value: mode);
+  expect(await bind.sessionGetKeyboardMode(sessionId: id), mode);
+  final normal = await wheel(input, horizontal, '$mode plain-x');
+  expectAxis(normal, Axis.horizontal);
+  await shift(true);
+  late final Offset forward;
+  late final Offset backward;
+  try {
+    final converted = await wheel(input, vertical, '$mode shift-y');
+    expectAxis(converted, Axis.horizontal);
+    forward = await wheel(input, horizontal, '$mode shift-x');
+    backward = await wheel(input, -horizontal, '$mode shift-minus-x');
+  } finally {
+    await shift(false);
+  }
+  final released = await wheel(input, vertical, '$mode released-y');
+  expectAxis(released, Axis.vertical);
+  if (forward == Offset.zero && backward == Offset.zero) return false;
+  expectAxis(forward, Axis.horizontal);
+  expectAxis(backward, Axis.horizontal);
+  expect(forward.dx.sign, normal.dx.sign);
+  expect(backward.dx.sign, -normal.dx.sign);
+  return true;
+}
+
+Future<void> verify(Listener input) async {
+  await bind.mainInit(
+      appDir: Platform.environment['RUNNER_TEMP']!, customClientConfig: '');
+  final session = DirectSession();
+  await session.connect();
+  try {
+    record('Direct macOS session established');
+    File('$directory/connected').createSync();
+    await waitUntil(
+        () => trace.existsSync() && trace.lengthSync() > 0, 'AppKit target');
+    await Future<void>.delayed(settle);
+    final lost = <String>[];
+    for (final mode in [kKeyLegacyMode, kKeyMapMode, kKeyTranslateMode]) {
+      if (!await exercise(input, mode)) lost.add(mode);
+    }
+    record('Modes losing Shift + horizontal wheel: $lost');
+    expect(lost, isEmpty);
+  } finally {
+    await session.close();
+  }
+}
+
+void main() {
+  testWidgets('macOS Shift + wheel moves the remote AppKit document',
+      (tester) async {
+    isTest = true;
+    final library = DynamicLibrary.open(Platform.environment['LIBRARY']!);
+    platformFFI
+        .setBindingForTesting(RustdeskImpl.raw(RustdeskPlatform(library)));
+    await initGlobalFFI();
+    await tester.pumpWidget(RawPointerMouseRegion(
+        inputModel: gFFI.inputModel, child: const SizedBox.expand()));
+    final input = tester.widget<Listener>(find
+        .descendant(
+            of: find.byType(RawPointerMouseRegion),
+            matching: find.byType(Listener))
+        .first);
+    final passed = await tester.runAsync(() async {
+      await verify(input);
+      return true;
+    });
+    expect(passed, isTrue);
+  }, timeout: const Timeout(Duration(seconds: 100)));
+}
