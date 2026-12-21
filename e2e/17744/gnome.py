@@ -156,6 +156,8 @@ def check_desktop():
 
 def set_password(sensitive):
     password = secrets.token_hex(10) + (SUFFIX if sensitive else "")
+    if os.environ["LOGIN"] == "mixed":
+        password = "ÄÖÜäöüß-/yz@" + password
     subprocess.run(SSH + ["sudo chpasswd"], input=f"rdtester:{password}\n",
                    text=True, check=True, timeout=15)
     return password
