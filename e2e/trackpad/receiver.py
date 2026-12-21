@@ -22,6 +22,11 @@ CHECKS = (
     ("pan after interrupt", "valid", "pan"),
     ("normal mouse drag", "extra-mouse", "drag"),
     ("mouse drag across interrupt", "extra-mouse-break", "drag"),
+    ("open pan before mouse drag", "interrupt", "open"),
+    ("mouse drag replacing pan", "extra-mouse", "replacement"),
+    ("idle pan interrupt after mouse drag", "extra-start-break", "none"),
+    ("open pan before interrupted mouse drag", "interrupt", "open"),
+    ("interrupt mouse drag replacing pan", "extra-mouse-break", "replacement"),
 )
 
 
@@ -41,6 +46,11 @@ def expected_events(kind, events, api):
         return not events
     if kind == "open":
         return DOWN in events and MOVE in events and UP not in events
+    if kind == "replacement":
+        # The previous pan can end or be cancelled before the new mouse DOWN.
+        if DOWN not in events:
+            return False
+        return expected_events("drag", events[events.index(DOWN):], api)
     completed = DOWN in events and MOVE in events and events[-1] == UP
     if kind == "drag":
         return completed and events.count(DOWN) == 1 and CANCEL not in events
