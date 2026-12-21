@@ -19,6 +19,7 @@ PROFILE = (
     ("buttonless tap", "finger", LEFT_POINT, "CLICK"),
     ("buttonless hold", "finger", RIGHT_POINT, "LONG_PRESS"),
     ("buttonless hold repeated", "finger", LEFT_POINT, "LONG_PRESS"),
+    ("primary finger hold", "unclassified", RIGHT_POINT, "LONG_PRESS"),
 )
 
 
@@ -82,7 +83,7 @@ def compare(resources, version):
     peer.prepare_receiver(version)
     calibration()
     peer.shell("am", "start", "-W", "-n", ime.APP + "/.MainActivity")
-    port = peer.share()
+    port = peer.share(version)
     suite = Comparison("15650", API, ime.DENSITY)
     pad = run.setup_device(resources, suite)
     for label in run.BUILDS:

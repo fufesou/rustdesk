@@ -14,7 +14,7 @@ TARGET = "org.rustdesk.test/.TouchTarget"
 SCREEN = "/data/local/tmp/trackpad-ui.xml"
 BOOT_SECONDS = 300
 UI_SECONDS = 60
-ALLOWED = ("Share Screen", "Start Service", "OK", "Start now", "Cancel", "Warning",
+ALLOWED = ("Share Screen", "Start Service", "Enable service", "OK", "Start now", "Cancel", "Warning",
            "Stop Service", "Input Control", "Allow", "Connection", "Permissions")
 
 
@@ -120,14 +120,14 @@ def listening():
                for row in map(str.split, tables.splitlines()) if len(row) > 3)
 
 
-def share():
+def share(version):
     tap_label("Share Screen")
     service = APP + "/.InputService"
     shell("settings", "put", "secure", "enabled_accessibility_services", service)
     shell("settings", "put", "secure", "accessibility_enabled", "1")
     wait_for("Input service did not bind",
              lambda: "InputService" in shell("dumpsys", "accessibility"), UI_SECONDS)
-    tap_label("Start Service")
+    tap_label("Enable service" if version == "1.2.3" else "Start Service")
     tap_label("OK")
     tap_label("Start now")
     wait_for("Receiver did not start listening", listening, UI_SECONDS)
