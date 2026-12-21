@@ -10,7 +10,7 @@ permissions:
 
 env:
   # Build the matching Full Flutter CI artifacts when advancing this SHA.
-  PR17002_SOURCE: '5beae71cd6fd7748ca542a3676e16f99b7c0cb25'
+  PR17002_SOURCE: '203d34509f7a4388291b5b4fd37cbf489943dd2f'
 
 concurrency:
   group: pr17002-mobile-ime-e2e
