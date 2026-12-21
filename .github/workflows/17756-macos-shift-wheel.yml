@@ -105,7 +105,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          - { case: release, source: '1.5.5', run: '' }
           - { case: master, source: '0d0ed8b3ebaffb79f996c24dd583f84fc1c8ce37', run: '50745866907' }
+          - { case: fix, source: 'ce95f6ed4ad1f9b92d7c01e04f5a8498de4fab9b', run: '50748014625' }
     env:
       CASE: ${{ matrix.case }}
       HOST_VERSION: '1.5.5'
