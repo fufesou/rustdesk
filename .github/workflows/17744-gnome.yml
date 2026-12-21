@@ -1,4 +1,4 @@
-name: GDM 46 view-only logout with seat, power and virtual GPU controls 17744
+name: GDM 46 view-only logout with seat, inhibitor and display wake controls 17744
 on:
   push:
     branches: [e2e/17744-gdm-console]
@@ -19,10 +19,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        remote: [view, pause, no-inhibit, std-vga]
+        remote: [view, pause, no-inhibit, no-wake]
     env:
-      SOURCE: '9b36a1b653501c882e333a32d384ada8ea4f7fb6'
-      BUILD: '50734170149'
+      SOURCE: '5f615fb9cbce4c416426fb6af84ac758f0307a00'
+      BUILD: '50769947435'
       REMOTE: ${{ matrix.remote }}
       CYCLES: 20
       RELEASE: noble
@@ -82,9 +82,9 @@ jobs:
           if [[ $REMOTE == no-inhibit ]]; then
             sed -i "/^allow-drm-capture =/a keep-awake-during-incoming-sessions = 'N'" "$fixture/guest_desktop.sh"
             grep -Fx "keep-awake-during-incoming-sessions = 'N'" "$fixture/guest_desktop.sh"
-          elif [[ $REMOTE == std-vga ]]; then
-            sed -i 's/ -vga virtio / -vga std /' "$fixture/boot_guest.sh"
-            grep -q ' -vga std ' "$fixture/boot_guest.sh"
+          elif [[ $REMOTE == no-wake ]]; then
+            sed -i "/^allow-drm-capture =/a enable-drm-display-wake = 'N'" "$fixture/guest_desktop.sh"
+            grep -Fx "enable-drm-display-wake = 'N'" "$fixture/guest_desktop.sh"
           fi
           bash "$fixture/boot_guest.sh" "$RUNNER_TEMP/guest" "$RUNNER_TEMP/host/"*.deb legacy
       - name: Compare the GDM console before reconnecting across logout
@@ -102,4 +102,8 @@ jobs:
             ssh -i "$state/key" -p 2222 -o BatchMode=yes -o ConnectTimeout=5 -o StrictHostKeyChecking=yes \
               -o "UserKnownHostsFile=$state/known_hosts" e2e@127.0.0.1 \
               "bash /mnt/pr118/guest_desktop.sh diagnostics"
+            ssh -i "$state/key" -p 2222 -o BatchMode=yes -o ConnectTimeout=5 -o StrictHostKeyChecking=yes \
+              -o "UserKnownHostsFile=$state/known_hosts" e2e@127.0.0.1 'bash -s' <<'PROBE'
+          sudo grep -rhoE 'drm: (no display was scanning out|not waking displays|cannot wake displays|display wake)|disabled by configuration .enable-drm-display-wake|drop wakelock|wakelock: keepawake could not take the inhibit' /root/.local/share/logs /home/rdtester/.local/share/logs | sort | uniq -c
+          PROBE
           fi

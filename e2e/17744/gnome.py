@@ -200,6 +200,10 @@ def verify_guest(mode):
         command += """sudo grep -Fxq "keep-awake-during-incoming-sessions = 'N'" /home/rdtester/.config/rustdesk/RustDesk2.toml
         echo "GDM display probe: desktop wake lock disabled by configuration"
         """
+    if mode == "no-wake":
+        command += """sudo grep -Fxq "enable-drm-display-wake = 'N'" /root/.config/rustdesk/RustDesk2.toml
+        echo "GDM display probe: DRM wake disabled by configuration"
+        """
     subprocess.run(SSH + [command], check=True, timeout=10)
 
 
@@ -255,7 +259,7 @@ def check_desktop(mode, last):
 
 def main():
     mode = os.environ["REMOTE"]
-    assert mode in ("view", "pause", "no-inhibit", "std-vga")
+    assert mode in ("view", "pause", "no-inhibit", "no-wake")
     os.environ["RD_E2E_PASSWORD"] = (GUEST / "share/password").read_text().strip()
     print(f"GDM scenario: {mode}, QEMU keyboard login, RustDesk desktop")
     password = secrets.token_hex(10)
