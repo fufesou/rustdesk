@@ -1,7 +1,7 @@
 name: Issue 534 audio latency
 
-# A normal push runs the full comparison. Use [playback], [android] or [peers]
-# to isolate a group, and [baseline] to exercise the original Linux packages.
+# A normal push runs the full comparison. Use [playback], [android], [android]
+# with [voice], or [peers] to isolate a group. [baseline] selects the old Linux package.
 on:
   push:
     branches: [e2e/issue534-audio-latency]
@@ -11,7 +11,11 @@ permissions:
   actions: read
 
 concurrency:
-  group: issue534-audio-latency-${{ contains(github.event.head_commit.message, '[peers]') && 'peers' || contains(github.event.head_commit.message, '[android]') && 'android' || contains(github.event.head_commit.message, '[playback]') && 'playback' || 'full' }}
+  group: >-
+    issue534-audio-latency-${{ contains(github.event.head_commit.message, '[peers]') && 'peers'
+      || contains(github.event.head_commit.message, '[voice]') && 'voice'
+      || contains(github.event.head_commit.message, '[android]') && 'android'
+      || contains(github.event.head_commit.message, '[playback]') && 'playback' || 'full' }}
   cancel-in-progress: true
 
 env:
@@ -170,9 +174,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - receiver: master
-          - receiver: candidate
+        receiver: >-
+          ${{ fromJSON(contains(github.event.head_commit.message, '[voice]') && '["voice"]'
+            || contains(github.event.head_commit.message, '[android]') && '["master","candidate"]'
+            || '["master","candidate","voice"]') }}
     env:
       RECEIVER: ${{ matrix.receiver }}
       HOST_VERSION: source
@@ -237,7 +242,7 @@ jobs:
           [[ -c /dev/kvm && -r /dev/kvm && -w /dev/kvm ]]
           sudo useradd --create-home --shell /bin/bash rdhost
           sudo install -d -o rdhost -m 0700 /home/rdhost/.rd534-runtime
-          install -m 0644 e2e/issue534/{peers,android,markers}.py "$BUNDLE/"
+          install -m 0644 e2e/issue534/{peers,android,markers,voice}.py "$BUNDLE/"
           export XDG_RUNTIME_DIR="$HOME/.rd534-runtime"
           install -d -m 0700 "$XDG_RUNTIME_DIR"
           cd "$BUNDLE"
@@ -255,4 +260,4 @@ jobs:
           ram-size: 3072M
           disk-size: 4096M
           emulator-options: -no-window -no-boot-anim -no-snapshot -gpu swiftshader_indirect -camera-back none
-          script: /usr/bin/python3 -u "$BUNDLE/android.py"
+          script: /usr/bin/python3 -u "$BUNDLE/${{ matrix.receiver == 'voice' && 'voice' || 'android' }}.py"
