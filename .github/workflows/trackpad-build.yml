@@ -49,8 +49,8 @@ jobs:
               pr=b4c99e0e50ca59c7fa9d88e863bbb0bb4668f0a6
               tree=dfec9124ca54c43039e3f4e0e7d5c2e69c8d94f8 ;;
             e2e/pr17431-android-touchpad)
-              pr=9d6f4acb40c067e7358c7d7ed5e92c7a4b376bd4
-              tree=2f8e350e28dae22846e1e32387840ad9fb31c340 ;;
+              pr=3c5f7cdbbc62cea275423e05f477b5fc655c270f
+              tree=dbce2cd909b158515539efe44fbf53abd730ea42 ;;
             *) exit 1 ;;
           esac
           [[ "$(git rev-parse HEAD:flutter)" == "$tree" ]]
