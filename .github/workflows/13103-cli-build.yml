@@ -22,7 +22,7 @@ defaults:
 
 jobs:
   build:
-    if: github.repository == 'fufesou/rustdesk'
+    if: github.repository == 'fufesou/rustdesk' && !contains(github.event.head_commit.message, '[intel]')
     name: ${{ matrix.image }} / ${{ matrix.revision }}
     runs-on: ${{ matrix.image }}
     timeout-minutes: 120
@@ -48,7 +48,7 @@ jobs:
             triplet: arm64-osx
     env:
       VCPKG_DEFAULT_HOST_TRIPLET: ${{ matrix.triplet }}
-    steps:
+    steps: &build-steps
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
         with:
           ref: ${{ matrix.revision == 'master' && env.BASE || env.FIX }}
@@ -75,7 +75,7 @@ jobs:
         with:
           github-token: ${{ github.token }}
           run-id: ${{ env.BRIDGE_RUN }}
-          name: ${{ runner.os == 'macOS' && 'bridge-artifact-flutter-3.44' || 'bridge-artifact' }}
+          name: ${{ matrix.triplet == 'arm64-osx' && 'bridge-artifact-flutter-3.44' || 'bridge-artifact' }}
 
       - name: Install Linux build dependencies
         if: runner.os == 'Linux'
@@ -89,7 +89,7 @@ jobs:
         if: runner.os == 'macOS'
         run: |
           if ! command -v pkg-config; then brew install pkg-config; fi
-          if ! command -v gsed; then brew install gnu-sed; fi
+          if [[ "$RUNNER_ARCH" == ARM64 ]] && ! command -v gsed; then brew install gnu-sed; fi
           cd "$RUNNER_TEMP"
           curl -fsSL --retry 2 https://www.nasm.us/pub/nasm/releasebuilds/2.16.03/macosx/nasm-2.16.03-macosx.zip -o nasm.zip
           echo '0d29bcd8a5fc617333f4549c7c1f93d1866a4a0915c40359e0a8585bb1a5aa75  nasm.zip' | shasum -a 256 -c -
@@ -109,7 +109,7 @@ jobs:
       - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2
         with:
           channel: stable
-          flutter-version: ${{ runner.os == 'macOS' && '3.44.9' || '3.24.5' }}
+          flutter-version: ${{ matrix.triplet == 'arm64-osx' && '3.44.9' || '3.24.5' }}
       - name: Use the pinned Windows release engine
         if: runner.os == 'Windows'
         shell: pwsh
@@ -130,7 +130,7 @@ jobs:
           }
       - name: Match the Flutter CI SDK patches
         run: |
-          if [[ "$RUNNER_OS" == macOS ]]; then
+          if [[ "$VCPKG_DEFAULT_HOST_TRIPLET" == arm64-osx ]]; then
             flutter config --no-enable-swift-package-manager
             PATH="$(brew --prefix gnu-sed)/libexec/gnubin:$PATH" bash .github/patches/apply_flutter_3.44_source_patches.sh
             sed -i '' -E 's/MACOSX_DEPLOYMENT_TARGET=[0-9.]+/MACOSX_DEPLOYMENT_TARGET=12.3/' build.py
@@ -139,6 +139,10 @@ jobs:
             sed -i '' -E 's/MACOSX_DEPLOYMENT_TARGET = [0-9.]+;/MACOSX_DEPLOYMENT_TARGET = 12.3;/' flutter/macos/Runner.xcodeproj/project.pbxproj
           else
             git -C "$(dirname "$(dirname "$(command -v flutter)")")" apply "$PWD/.github/patches/flutter_3.24.4_dropdown_menu_enableFilter.diff"
+          fi
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            binding="$(dirname "$(dirname "$(command -v flutter)")")/packages/flutter/lib/src/scheduler/binding.dart"
+            sed -i '' 's|_setFramesEnabledState(false);|//_setFramesEnabledState(false);|g' "$binding"
           fi
           cd flutter
           flutter pub get --enforce-lockfile
@@ -171,7 +175,11 @@ jobs:
               test -f "$dir/librustdesk.dll"
               ;;
             macOS)
-              MACOSX_DEPLOYMENT_TARGET=12.3 ./build.py --flutter --hwcodec --unix-file-copy-paste --screencapturekit
+              if [[ "$RUNNER_ARCH" == ARM64 ]]; then
+                MACOSX_DEPLOYMENT_TARGET=12.3 ./build.py --flutter --hwcodec --unix-file-copy-paste --screencapturekit
+              else
+                ./build.py --flutter --hwcodec --unix-file-copy-paste
+              fi
               dir=flutter/build/macos/Build/Products/Release/RustDesk.app
               test -f "$dir/Contents/MacOS/RustDesk"
               ;;
@@ -198,3 +206,19 @@ jobs:
           path: package
           if-no-files-found: error
           retention-days: 7
+
+  intel:
+    if: github.repository == 'fufesou/rustdesk' && contains(github.event.head_commit.message, '[intel]')
+    name: macos-26-intel / fix
+    runs-on: macos-26-intel
+    timeout-minutes: 120
+    strategy:
+      matrix:
+        include:
+          - image: macos-26-intel
+            revision: fix
+            target: x86_64-apple-darwin
+            triplet: x64-osx
+    env:
+      VCPKG_DEFAULT_HOST_TRIPLET: ${{ matrix.triplet }}
+    steps: *build-steps
