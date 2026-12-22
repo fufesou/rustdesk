@@ -144,3 +144,21 @@ jobs:
       MSI_UI: wizard
       MSI_SOURCE: ${{ matrix.case.source }}
     steps: *build-test
+
+  narrow:
+    name: ${{ matrix.variant }} / ${{ matrix.host.arch }} / active / wizard
+    if: github.repository == 'fufesou/rustdesk' && contains(github.event.head_commit.message, '[close]')
+    runs-on: ${{ matrix.host.image }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        host: *hosts
+        variant: [close-only, service-table, close-legacy, close-no-shutdown]
+    env:
+      VARIANT: ${{ matrix.variant }}
+      ARCH: ${{ matrix.host.arch }}
+      SCENARIO: active
+      MSI_UI: wizard
+      MSI_SOURCE: e95041d1da82b7e4a1432653326de1b8d2896096
+    steps: *build-test
