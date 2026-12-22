@@ -207,6 +207,7 @@ function Test-WizardEvidence($Package) {
         Test-Upgrade $Package
     }
     $image = @{ before = 'warning'; after = 'finish'; space = 'disk' }[$env:CAPTURE_MSI]
+    if ($image -eq 'finish' -and !(Test-Path "$evidence/classic.png")) { throw 'Missing classic prompt before Retry' }
     if (!(Test-Path -LiteralPath "$evidence/$image.png" -PathType Leaf)) {
         throw "Missing $image screenshot"
     }
