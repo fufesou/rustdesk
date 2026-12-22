@@ -42,7 +42,7 @@ final class Target: NSScrollView {
 }
 
 let application = NSApplication.shared
-application.setActivationPolicy(.regular)
+application.setActivationPolicy(.accessory)
 let wheelMonitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { event in
     print("received \(event.scrollingDeltaX) \(event.scrollingDeltaY) precise=\(event.hasPreciseScrollingDeltas)")
     fflush(stdout)
@@ -75,6 +75,14 @@ let observation = NotificationCenter.default.addObserver(
 ) { _ in
     view.showPosition()
 }
-print("window \(window.windowNumber)")
-view.showPosition()
+let launched = NotificationCenter.default.addObserver(
+    forName: NSApplication.didFinishLaunchingNotification, object: application, queue: .main
+) { _ in
+    DispatchQueue.main.async {
+        print("window \(window.windowNumber)")
+        view.showPosition()
+        print("ready")
+        fflush(stdout)
+    }
+}
 application.run()

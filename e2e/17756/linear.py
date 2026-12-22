@@ -1,6 +1,5 @@
 import json
 import os
-import re
 import subprocess
 import sys
 import time
@@ -20,7 +19,8 @@ SCROLLING = {
 }
 STARTUP = 4
 SETTLE = 1
-FIRST_DELIVERY = 4
+READY_SECONDS = 75
+PIXELS = float(SCROLLING['distance'].removesuffix('px'))
 DEADLINE = 15
 
 
@@ -52,7 +52,7 @@ def linear():
             time.sleep(STARTUP)
             if proc.poll() is not None:
                 raise RuntimeError(f'LinearMouse failed to start ({proc.returncode})')
-            first_delivery()
+            wait_for_linear()
             yield proc
     for prefix in prefixes:
         count = sum(prefix in line for line in trace.read_text().splitlines()
@@ -70,20 +70,28 @@ def linear():
 
 def start_target(log):
     deadline = time.monotonic() + DEADLINE
-    while 'offset ' not in log.read_text():
+    while 'ready' not in log.read_text().splitlines():
         if time.monotonic() >= deadline:
             raise TimeoutError('AppKit window did not become ready')
         time.sleep(0.1)
     time.sleep(SETTLE)
 
 
-def first_delivery():
+def wait_for_linear():
     log = ROOT / 'first-delivery.log'
     with running([ROOT / 'target'], log):
         start_target(log)
-        subprocess.run([ROOT / 'notch', '--first'], check=True, timeout=DEADLINE)
-        time.sleep(FIRST_DELIVERY)
-    print('First delivery:', [row for row in log.read_text().splitlines() if row.startswith('received ')])
+        deadline = time.monotonic() + READY_SECONDS
+        seen = 0
+        while time.monotonic() < deadline:
+            subprocess.run([ROOT / 'notch', '--first'], check=True, timeout=DEADLINE)
+            time.sleep(SETTLE)
+            events = [row for row in log.read_text().splitlines() if row.startswith('received ')]
+            print('Startup control:', events[seen:])
+            if f'received 0.0 {PIXELS} precise=true' in events:
+                return
+            seen = len(events)
+        raise TimeoutError('No native pixel scrolling from LinearMouse')
 
 
 def native(label):
@@ -102,24 +110,6 @@ def native(label):
     return events
 
 
-def diagnose_delivery(process):
-    snapshot = ROOT / 'lm.sample'
-    result = subprocess.run(['/usr/bin/sample', str(process.pid), '1', '20', '-file', snapshot],
-                            capture_output=True, timeout=DEADLINE)
-    print('LinearMouse sample status:', result.returncode)
-    if result.returncode:
-        return
-    # Restrict output to symbols, excluding addresses, paths and process details.
-    symbols = set()
-    for line in snapshot.read_text(errors='replace').splitlines():
-        if 'Binary Images:' in line:
-            break
-        match = re.search(r'\d+ ([\w.:_$-]+).*? \(in ([\w.-]+)\)', line)
-        if match and match.groups() not in symbols:
-            print('frame', *match.groups())
-            symbols.add(match.groups())
-
-
 def verify_native():
     if os.environ.get('RUNNER_ENVIRONMENT') != 'github-hosted':
         raise RuntimeError('Use a disposable GitHub runner')
@@ -127,10 +117,8 @@ def verify_native():
     with CONFIG.open('x') as config:
         json.dump({'schemes': [{'scrolling': SCROLLING}]}, config)
     baseline = native('off')
-    with linear() as process:
+    with linear():
         transformed = native('on')
-        if not any(abs(x) == 36 for x, _, _ in transformed):
-            diagnose_delivery(process)
     if len(baseline) != 4 or len(transformed) != 4:
         raise RuntimeError('Expected four native wheel events per profile')
     if not all(event[2] for event in baseline[1:3]):

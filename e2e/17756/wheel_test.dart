@@ -143,7 +143,10 @@ Future<void> verifyLinear(Listener input) async {
     if (host == 'on') {
       File('$directory/enable-linear').createSync();
       final ready = File('$directory/linear-active');
-      await waitUntil(ready.existsSync, 'LinearMouse on receiver');
+      await ready.parent
+          .watch()
+          .firstWhere((_) => ready.existsSync())
+          .timeout(const Duration(seconds: 95));
     }
     for (final controller in ['off', 'on']) {
       final label = 'controller=$controller receiver=$host';
@@ -181,7 +184,8 @@ Future<void> verify(Listener input) async {
     record('Direct macOS session established');
     File('$directory/connected').createSync();
     await waitUntil(
-        () => trace.existsSync() && trace.lengthSync() > 0, 'AppKit target');
+        () => trace.existsSync() && trace.readAsLinesSync().contains('ready'),
+        'AppKit target');
     await Future<void>.delayed(settle);
     if (Platform.environment['REPLAY'] == 'true') {
       await verifyLinear(input);
@@ -221,5 +225,5 @@ void main() {
       return true;
     });
     expect(passed, isTrue);
-  }, timeout: const Timeout(Duration(seconds: 100)));
+  }, timeout: const Timeout(Duration(seconds: 150)));
 }
