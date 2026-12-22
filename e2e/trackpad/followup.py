@@ -2,11 +2,12 @@
 
 import re
 
-from cases import (CANCEL, CENTER, DOWN, EVENTS, HOVER, MICRO_MOVE, MOVE, RIGHT, UP,
+from cases import (CANCEL, CENTER, DOWN, EVENTS, HOVER, LEFT, MICRO_MOVE, MOVE, RIGHT, UP,
                    frame, matches, measure, stroke)
 
 LEFT_POINT, RIGHT_POINT = (240, 590), (480, 590)
 POSITION_TOLERANCE_PX = 2
+ANDROID_PRIMARY, ANDROID_SECONDARY = 1, 2
 
 
 def measured_press(sequence):
@@ -74,6 +75,21 @@ def button_transition(suite, mode):
         suite.check(f"{mode} primary {timing}", sequence, expected, probe=True)
 
 
+def button_releases(suite, mode):
+    def move(buttons):
+        return f"pad,{MOVE},{buttons},{CENTER[0]},{CENTER[1]}"
+
+    both = move(ANDROID_PRIMARY | ANDROID_SECONDARY)
+    start = [frame("pad", DOWN), both]
+    cancel = frame("pad", CANCEL)
+    for label, extra in (("both held", []), ("primary released", [move(ANDROID_SECONDARY)])):
+        name = f"{mode} cancel chord {label}"
+        event = measure([*start, *extra, cancel])
+        balanced = sorted(event["down"]) == sorted(event["up"]) == [LEFT, RIGHT]
+        failure = "GAP" if suite.label == "master" else "FAIL"
+        suite.record(name, "PASS" if balanced else failure, event)
+
+
 def cancel_checks(suite, mode):
     if suite.api < 34:
         return
@@ -85,11 +101,14 @@ def cancel_checks(suite, mode):
     probe("resting finger", [resting, frame("pad", CANCEL)], "no click")
     stop = [frame("swipe", DOWN) + ",immediate", frame("swipe", CANCEL)]
     probe("stationary classified swipe", stop, "no click")
+    held = frame("pad", DOWN) + ",hold"
+    probe("held primary", [held, frame("pad", CANCEL)], "click")
     for device in ("pad", "mouse"):
         drag = stroke(device, "left", suite.density, cancel=True)
         probe(f"{device} drag", drag, "drag")
         hover = [frame(device, HOVER, point) for point in (LEFT_POINT, RIGHT_POINT)]
         probe(f"{device} hover after drag", hover, "move")
+    button_releases(suite, mode)
 
 
 def controller_checks(suite, mode):

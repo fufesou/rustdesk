@@ -10,7 +10,7 @@ import time
 import ime
 import peer_device as peer
 import run
-from cases import CANCEL, CENTER, DOWN, UP, Comparison, broadcast, frame, stroke
+from cases import CANCEL, CENTER, DOWN, HOVER, UP, Comparison, broadcast, frame, stroke
 from compare_peers import SETTLE_SECONDS, calibration, connect
 
 CURRENT = "1.5.5"
@@ -84,12 +84,17 @@ def local_checks(suite):
 def gestures():
     tap = [frame("touch", DOWN), frame("touch", UP)]
     stop = [frame("swipe", DOWN) + ",immediate", frame("swipe", CANCEL)]
+    click = [frame("mouse", HOVER), frame("mouse", DOWN) + ",gap", frame("mouse", UP)]
+    yield "mouse control", click, "tap"
     yield "touch tap", tap, "tap"
     yield "resting finger cancel", [resting_finger(CENTER), frame("pad", CANCEL)], "quiet"
     yield "stationary classified cancel", stop, "quiet"
     yield "classified scroll", stroke("swipe", "up", ime.DENSITY), "scroll"
     yield "stationary classified cancel after scroll", stop, "quiet"
     yield "primary cancel release", [frame("pad", DOWN), frame("pad", CANCEL)], "release"
+    held = frame("pad", DOWN) + ",hold"
+    yield "held primary release", [held, frame("pad", UP)], "held"
+    yield "held primary cancel", [held, frame("pad", CANCEL)], "held"
     yield "cancel during pad drag", stroke("pad", "left", ime.DENSITY, cancel=True), "drag"
     yield "mouse after cancel", [frame("mouse", DOWN), frame("mouse", UP)], "tap"
 
@@ -100,6 +105,9 @@ def matches(expected, events):
         return not events
     if expected == "tap":
         return actions == ["DOWN", "UP", "CLICK"]
+    if expected == "held":
+        # Check the release. The target independently reports click vs. long press.
+        return actions in (["DOWN", "LONG_PRESS", "UP"], ["DOWN", "UP", "CLICK"], ["DOWN", "UP"])
     if actions not in (["DOWN", "UP"], ["DOWN", "UP", "CLICK"]):
         return False
     if expected == "release":
@@ -140,17 +148,20 @@ def restart_input():
 
 
 GROUPS = (
+    ("touch tap",),
     ("classified scroll", "stationary classified cancel after scroll"),
     ("stationary classified cancel",),
     ("primary cancel release",),
     ("cancel during pad drag", "mouse after cancel"),
     ("resting finger cancel",),
+    ("held primary release",),
+    ("held primary cancel",),
 )
 
 
 def observe(suite, group):
     probes = {name: (sequence, expected) for name, sequence, expected in gestures()}
-    for name in ("touch tap", *group):
+    for name in ("mouse control", *group):
         if not peer.target_focused():
             raise AssertionError("Target lost focus before " + name)
         before = peer.events()
@@ -161,10 +172,10 @@ def observe(suite, group):
             raise AssertionError("Target focus or events lost during " + name)
         observed = after[len(before):]
         valid = matches(expected, observed)
-        if name == "touch tap":
-            print("Remote tap before", group[0], observed, flush=True)
+        if name == "mouse control":
+            print("Mouse control before", group[0], observed, flush=True)
             if not valid:
-                raise AssertionError("Failed remote tap control before " + group[0])
+                raise AssertionError("Failed remote mouse control before " + group[0])
             if group != GROUPS[0]:
                 continue
         record(suite, name, observed, valid)
