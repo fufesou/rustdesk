@@ -6,11 +6,6 @@ chmod 0755 "$bundle"
 echo "BUNDLE=$bundle" >> "$GITHUB_ENV"
 cd "$bundle"
 
-build="repos/$GITHUB_REPOSITORY/actions/runs/$LINUX_BUILD"
-gh api "$build" | jq -e --arg sha "$SOURCE" \
-  '.head_sha == $sha and .path == ".github/workflows/flutter-ci.yml"'
-gh api "$build/jobs?per_page=100" | jq -e \
-  'any(.jobs[]; (.name | endswith("build rustdesk linux x86_64-unknown-linux-gnu")) and .conclusion == "success")'
 gh run download "$LINUX_BUILD" -R "$GITHUB_REPOSITORY" -p 'rustdesk-*-x86_64.deb' -D packages
 mapfile -t files < <(find packages -name '*.deb' -type f)
 [[ ${#files[@]} == 1 ]]

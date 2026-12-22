@@ -1,5 +1,7 @@
 name: Issue 534 audio latency
 
+# A normal push runs the full comparison. Use [playback] or [peers] to
+# isolate one job, and [baseline] to exercise the original Linux packages.
 on:
   push:
     branches: [e2e/issue534-audio-latency]
@@ -38,10 +40,10 @@ jobs:
             target: x86_64-pc-windows-msvc
             triplet: x64-windows-static
             vcpkg: 'C:\vcpkg'
-          - os: macos-latest
+          - os: macos-26-intel
             rust: '1.81'
-            target: aarch64-apple-darwin
-            triplet: arm64-osx
+            target: x86_64-apple-darwin
+            triplet: x64-osx
             vcpkg: '${{ github.workspace }}/vcpkg'
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
@@ -59,6 +61,14 @@ jobs:
         with:
           toolchain: ${{ matrix.rust }}
           targets: ${{ matrix.target }}
+      - name: Use the NASM 2 release required by the Intel media libraries
+        if: runner.os == 'macOS'
+        working-directory: ${{ runner.temp }}
+        run: |
+          wget -q https://www.nasm.us/pub/nasm/releasebuilds/2.16.03/macosx/nasm-2.16.03-macosx.zip
+          echo "0d29bcd8a5fc617333f4549c7c1f93d1866a4a0915c40359e0a8585bb1a5aa75  nasm-2.16.03-macosx.zip" | shasum -a 256 -c -
+          unzip -q nasm-2.16.03-macosx.zip
+          echo "$RUNNER_TEMP/nasm-2.16.03" >> "$GITHUB_PATH"
       - uses: lukka/run-vcpkg@b1a0dd252f06b9e25b3c022a9a03bd7a427fb6a2
         with:
           vcpkgDirectory: ${{ matrix.vcpkg }}
@@ -79,9 +89,42 @@ jobs:
         working-directory: app
         run: python3 ../harness/e2e/issue534/run.py
 
+  linux-build:
+    name: Check the pinned Linux package build
+    if: github.repository == 'fufesou/rustdesk' && !contains(github.event.head_commit.message, '[playback]')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    outputs:
+      source: ${{ steps.verify.outputs.source }}
+      run: ${{ steps.verify.outputs.run }}
+    steps:
+      - id: verify
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE: ${{ contains(github.event.head_commit.message, '[baseline]') && env.BASELINE || env.SOURCE }}
+          LINUX_BUILD: ${{ contains(github.event.head_commit.message, '[baseline]') && '50963719151' || env.LINUX_BUILD }}
+        run: |
+          build="repos/$GITHUB_REPOSITORY/actions/runs/$LINUX_BUILD"
+          poll_seconds=30
+          while true; do
+            status=$(gh api "$build" | jq -er --arg sha "$SOURCE" \
+              'select(.head_sha == $sha and .path == ".github/workflows/flutter-ci.yml") | .status')
+            result=$(gh api "$build/jobs?per_page=100" | jq -r \
+              '.jobs[] | select(.name | endswith("build rustdesk linux x86_64-unknown-linux-gnu")) | .conclusion // "waiting"')
+            if [[ $result == success ]]; then break; fi
+            if [[ $status == completed || (-n $result && $result != waiting) ]]; then
+              echo "Missing or unsuccessful x86_64 Linux build in $LINUX_BUILD ($result)" >&2
+              exit 1
+            fi
+            echo "Waiting for the Linux package from $SOURCE"
+            sleep "$poll_seconds"
+          done
+          echo "run=$LINUX_BUILD" >> "$GITHUB_OUTPUT"
+          echo "source=$SOURCE" >> "$GITHUB_OUTPUT"
+
   peers:
     name: Audio from ${{ matrix.host }} to ${{ matrix.controller }}
-    if: github.repository == 'fufesou/rustdesk' && !contains(github.event.head_commit.message, '[playback]')
+    needs: linux-build
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     strategy:
@@ -98,16 +141,16 @@ jobs:
     env:
       HOST_VERSION: ${{ matrix.host }}
       VIEWER_VERSION: ${{ matrix.controller }}
+      SOURCE: ${{ needs.linux-build.outputs.source }}
+      LINUX_BUILD: ${{ needs.linux-build.outputs.run }}
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
         with:
           persist-credentials: false
           sparse-checkout: e2e/issue534
-      - name: Verify the Linux build and pinned releases
+      - name: Download the verified build and check release hashes
         env:
           GH_TOKEN: ${{ github.token }}
-          SOURCE: ${{ contains(github.event.head_commit.message, '[baseline]') && env.BASELINE || env.SOURCE }}
-          LINUX_BUILD: ${{ contains(github.event.head_commit.message, '[baseline]') && '50963719151' || env.LINUX_BUILD }}
         run: bash e2e/issue534/packages.sh
       - name: Measure native audio over authenticated local sessions
         run: |
