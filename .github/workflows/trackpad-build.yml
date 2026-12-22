@@ -7,6 +7,7 @@ on:
       - .github/workflows/trackpad-build.yml
       - e2e/trackpad/Replay.java
       - e2e/trackpad/device.c
+      - e2e/trackpad/relative/**
       - flutter/**
 
 permissions:
@@ -33,6 +34,7 @@ jobs:
           sparse-checkout: |
             e2e/trackpad
             flutter/lib
+            flutter/test
             flutter/android/app/src/main/kotlin
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
         with:
@@ -121,10 +123,19 @@ jobs:
           sed -i '/<application$/a\        android:testOnly="true"' "$main/AndroidManifest.xml"
           sed -i '/<\/manifest>/i\    <instrumentation android:name=".Replay" android:targetPackage="com.carriez.flutter_hbb" />' "$main/AndroidManifest.xml"
           grep -q 'android:name=".Replay"' "$main/AndroidManifest.xml"
+          if [[ "$GITHUB_REF_NAME" == e2e/pr17431-android-touchpad ]]; then
+            bash ../../e2e/trackpad/relative/prepare.sh ../../flutter/test/android_mouse_cancel_test.dart
+          fi
           build_controller() {
             flutter build apk --no-pub --release --target-platform android-x64 --split-per-abi
             cp build/app/outputs/flutter-apk/app-x86_64-release.apk "$pair/$1.apk"
             unzip -p "$pair/$1.apk" lib/x86_64/librustdesk.so | sha256sum > "$pair/$1.native"
+            if [[ "$GITHUB_REF_NAME" == e2e/pr17431-android-touchpad ]]; then
+              flutter build apk --no-pub --release --target-platform android-x64 --split-per-abi \
+                --target=test/relative_buttons_test.dart
+              cp build/app/outputs/flutter-apk/app-x86_64-release.apk "$RUNNER_TEMP/probe-$1.apk"
+              unzip -p "$RUNNER_TEMP/probe-$1.apk" lib/x86_64/librustdesk.so | sha256sum | cmp - "$pair/$1.native"
+            fi
           }
           build_controller master
           git -C ../.. archive HEAD:flutter lib android/app/src/main/kotlin | tar -xf -
@@ -140,5 +151,34 @@ jobs:
         with:
           name: trackpad-pair
           path: ${{ runner.temp }}/pair
+          if-no-files-found: error
+          retention-days: 7
+      - name: Prepare the Android sender test
+        if: github.ref_name == 'e2e/pr17431-android-touchpad'
+        run: |
+          sudo chmod a+rw /dev/kvm
+          [[ -c /dev/kvm && -r /dev/kvm && -w /dev/kvm ]]
+          echo 'API 34 sender test using Flutter mouse events and the PR capture binding. Windows 1.5.5 peer metadata enables relative mode. No Windows host is connected.' >> "$GITHUB_STEP_SUMMARY"
+      - uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
+        if: github.ref_name == 'e2e/pr17431-android-touchpad'
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          profile: pixel_4
+          ram-size: 2304M
+          emulator-options: -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -camera-back none -cores 2
+          script: python3 -B e2e/trackpad/relative/check.py
+      - name: Pin sender observations
+        if: always() && github.ref_name == 'e2e/pr17431-android-touchpad'
+        run: |
+          mkdir -p "$RUNNER_TEMP/relative"
+          cp "$RUNNER_TEMP/pair/source.txt" "$RUNNER_TEMP/relative/source.txt"
+          printf 'Job %s on %s %s\n' "$GITHUB_SHA" "$ImageOS" "$ImageVersion" >> "$RUNNER_TEMP/relative/source.txt"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always() && github.ref_name == 'e2e/pr17431-android-touchpad'
+        with:
+          name: android-relative-buttons
+          path: ${{ runner.temp }}/relative
           if-no-files-found: error
           retention-days: 7
