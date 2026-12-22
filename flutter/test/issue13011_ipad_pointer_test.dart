@@ -120,6 +120,7 @@ Future<void> _modeTap(WidgetTester tester, _Sender sender) async {
   await tester.runAsync(() async {
     await tester.tapAt(_finger.point);
     await tap.check('One-finger tap', expected, held: false);
+    await tap.separateNextClick();
   });
   await tester.pump(kDoubleTapTimeout);
   expect(sender.buttons, ['left:down', 'left:up']);
@@ -153,8 +154,9 @@ Future<Stopwatch> _click(WidgetTester tester, TestGesture mouse, _Sender sender,
           .any((s) => s.startsWith('move '))));
   final observed = _Click();
   sender.buttons.clear();
-  final sinceDown = Stopwatch()..start();
+  final sinceDown = Stopwatch();
   await tester.runAsync(() async {
+    sinceDown.start();
     await mouse.down(at);
     await Future<void>.delayed(buttonHold);
     await mouse.up();
@@ -172,9 +174,11 @@ Future<void> _afterClick(
   await tester.pump();
   final elapsed =
       await _click(tester, mouse, sender, at: center, painted: _steady);
+  // Keep this pinch inside the iOS filter but outside Flutter's double-tap window.
+  await tester.runAsync(() => Future<void>.delayed(kDoubleTapTimeout + frame));
   final early = elapsed.elapsed;
-  final immediate = await pinch(
-      tester, 'Immediately after click (${early.inMilliseconds}ms)');
+  final immediate =
+      await pinch(tester, 'Inside click filter (${early.inMilliseconds}ms)');
   await tester.runAsync(() => Future<void>.delayed(afterClick));
   final late = elapsed.elapsed;
   final delayed = await pinch(

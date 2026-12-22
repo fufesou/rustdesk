@@ -166,7 +166,7 @@ Future<void> _loadMarkers(WidgetTester tester) async {
   File('${layout.path}.tmp').writeAsStringSync(jsonEncode(targets));
   File('${layout.path}.tmp').renameSync(layout.path);
   await tester.runAsync(() => _waitForMac('AppKit targets ready',
-      () => _macLog.readAsLinesSync().contains('ready')));
+      () => _macLog.readAsLinesSync().any((s) => s.startsWith('ready '))));
   final picture = ui.PictureRecorder();
   final surface = ui.Canvas(picture);
   surface.drawRect(_display, Paint()..color = Colors.black);
@@ -228,5 +228,16 @@ class _Click {
     if (!held) return;
     await _waitForMac('CoreGraphics $label', () => edges.contains('up'));
     expect(edges, ['down', 'up'], reason: 'CoreGraphics $label');
+  }
+
+  // The Mac host groups consecutive downs inside this interval even if
+  // the pointer moved from one view to another.
+  Future<void> separateNextClick() async {
+    final ready =
+        _macLog.readAsLinesSync().singleWhere((s) => s.startsWith('ready '));
+    final seconds = double.parse(ready.split(' ').last);
+    final interval = Duration(
+        microseconds: (Duration.microsecondsPerSecond * seconds).ceil());
+    await Future<void>.delayed(interval + frame);
   }
 }

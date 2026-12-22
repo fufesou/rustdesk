@@ -87,7 +87,7 @@ DispatchQueue.main.async {
         let markers = try JSONDecoder().decode([Marker].self, from: Data(contentsOf: layout))
         addMarkers(markers, to: window, on: screen)
         window.display()
-        record("ready")
+        record("ready \(NSEvent.doubleClickInterval)")
     } catch {
         fputs("Cannot load AppKit targets: \(error)\n", stderr)
         exit(1)
