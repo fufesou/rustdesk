@@ -245,20 +245,27 @@ jobs:
           install -m 0644 e2e/issue534/{peers,android,markers,voice}.py "$BUNDLE/"
           export XDG_RUNTIME_DIR="$HOME/.rd534-runtime"
           install -d -m 0700 "$XDG_RUNTIME_DIR"
+          # The Linux emulator links PulseAudio stubs in its -no-window build.
+          sudo apt-get -qq -y install libxcb-cursor0 libxkbcommon-x11-0 libxcb-icccm4 \
+            libxcb-keysyms1 libxcb-xinerama0 libxcb-render-util0 x11-utils
+          export DISPLAY=:93
+          Xvfb "$DISPLAY" -screen 0 1600x1200x24 -nolisten tcp -noreset > "$RUNNER_TEMP/xvfb.log" 2>&1 &
+          timeout 15s bash -c 'until xdpyinfo >/dev/null 2>&1; do sleep 0.2; done' || {
+            cat "$RUNNER_TEMP/xvfb.log" >&2
+            exit 1
+          }
           cd "$BUNDLE"
           /usr/bin/python3 -c 'import peers; peers.audio_desktop()'
           socket="$XDG_RUNTIME_DIR/pulse/native"
           [[ -S "$socket" ]]
           {
+            echo "DISPLAY=$DISPLAY"
             echo "XDG_RUNTIME_DIR=$XDG_RUNTIME_DIR"
-            echo "PULSE_RUNTIME_PATH=$XDG_RUNTIME_DIR/pulse"
             echo "PULSE_SERVER=unix:$socket"
-            echo "QEMU_PA_SERVER=unix:$socket"
           } >> "$GITHUB_ENV"
       - uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
         env:
           QEMU_AUDIO_DRV: pa
-          QEMU_PA_SINK: rd534
         with:
           api-level: 34
           target: google_apis
@@ -266,5 +273,5 @@ jobs:
           profile: pixel_6
           ram-size: 3072M
           disk-size: 4096M
-          emulator-options: -no-window -no-boot-anim -no-snapshot -gpu swiftshader_indirect -camera-back none
+          emulator-options: -no-boot-anim -no-snapshot -gpu swiftshader_indirect -camera-back none
           script: /usr/bin/python3 -u "$BUNDLE/${{ matrix.receiver == 'voice' && 'voice' || 'android' }}.py"
