@@ -23,14 +23,28 @@ STALL_MS = 300
 VOLUME_STEPS = 15
 
 
+def operation(args):
+    if args[0] != "shell":
+        return args[0]
+    if args[1] == "su":
+        return f"shell su {args[3]}"
+    if args[1] in ("am", "input"):
+        return f"shell {args[1]} {args[2]}"
+    return "shell uiautomator" if "uiautomator" in args[1] else f"shell {args[1]}"
+
+
 def adb(*args, timeout=WAIT):
     try:
         result = subprocess.run(["adb", *args], capture_output=True, text=True,
                                 errors="replace", timeout=timeout)
     except subprocess.TimeoutExpired:
-        raise TimeoutError(f"adb {args[0]} timed out") from None
+        raise TimeoutError(f"adb {operation(args)} timed out") from None
     if result.returncode:
-        raise RuntimeError(f"adb {args[0]} failed with exit code {result.returncode}")
+        # adb errors can echo a connection URI containing the temporary password.
+        reasons = ("Permission denied", "No such file or directory", "No such process",
+                   "device offline", "no devices/emulators found", "SecurityException")
+        detail = next((f" ({reason})" for reason in reasons if reason in result.stderr), "")
+        raise RuntimeError(f"adb {operation(args)} failed with exit code {result.returncode}{detail}")
     return result.stdout.strip()
 
 

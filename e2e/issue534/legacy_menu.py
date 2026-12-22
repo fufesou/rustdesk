@@ -44,7 +44,7 @@ def mute_row(width):
         ["tesseract", "stdin", "stdout", "--psm", "11", "tsv"], input=frame,
         timeout=TIMEOUT, capture_output=True, check=True,
     )
-    rows = csv.DictReader(result.stdout.decode().splitlines(), delimiter="\t")
+    rows = csv.DictReader(result.stdout.decode().splitlines(), delimiter="\t", quoting=csv.QUOTE_NONE)
     # toolbarDisplayToggle puts Mute immediately below Show quality monitor
     # in both releases. The longer label remains legible beside a checkbox.
     matches = [r for r in rows if re.sub("[^a-z]", "", r["text"].casefold()) == "monitor"]
