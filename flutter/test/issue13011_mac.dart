@@ -182,6 +182,21 @@ Future<void> _loadMarkers(WidgetTester tester) async {
   image.dispose();
 }
 
+Future<void> _capture(WidgetTester tester, String name) async {
+  final boundary = tester.renderObject<RenderRepaintBoundary>(
+      find.byKey(const ValueKey('remote-image')));
+  await tester.runAsync(() async {
+    final image = await boundary.toImage();
+    try {
+      final bytes = (await image.toByteData(format: ui.ImageByteFormat.png))!;
+      File('${results.parent.path}/$name.png').writeAsBytesSync(
+          bytes.buffer.asUint8List(bytes.offsetInBytes, bytes.lengthInBytes));
+    } finally {
+      image.dispose();
+    }
+  });
+}
+
 Future<void> _expectPaint(
     WidgetTester tester, Offset at, _Marker target) async {
   final boundary = tester.renderObject<RenderRepaintBoundary>(

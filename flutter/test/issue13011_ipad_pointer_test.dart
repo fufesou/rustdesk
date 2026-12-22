@@ -66,9 +66,12 @@ Future<double> pinch(WidgetTester tester, String label,
   canvas.update(0, 0, initialScale);
   await tester.pump();
   final before = canvas.scale;
+  // Start both touches outside the previous click's double-tap radius.
+  final focus =
+      sinceDown == null ? center : center.translate(0, kDoubleTapSlop);
   final elapsed = sinceDown?.elapsed;
-  final left = await tester.startGesture(center - spread);
-  final right = await tester.startGesture(center + spread);
+  final left = await tester.startGesture(focus - spread);
+  final right = await tester.startGesture(focus + spread);
   await tester.pump(frame);
   for (var i = 0; i < steps; i++) {
     await left.moveBy(-increment);
@@ -84,22 +87,7 @@ Future<double> pinch(WidgetTester tester, String label,
   return canvas.scale;
 }
 
-Future<void> _capture(WidgetTester tester, String name) async {
-  final boundary = tester.renderObject<RenderRepaintBoundary>(
-      find.byKey(const ValueKey('remote-image')));
-  await tester.runAsync(() async {
-    final image = await boundary.toImage();
-    try {
-      final bytes = (await image.toByteData(format: ui.ImageByteFormat.png))!;
-      File('${results.parent.path}/$name.png').writeAsBytesSync(
-          bytes.buffer.asUint8List(bytes.offsetInBytes, bytes.lengthInBytes));
-    } finally {
-      image.dispose();
-    }
-  });
-}
-
-Future<double> _checkTrackpad(WidgetTester tester, _Sender sender) async {
+Future<Offset> _checkTrackpad(WidgetTester tester, _Sender sender) async {
   final pad = TestPointer(trackpadDevice, PointerDeviceKind.trackpad);
   canvas.update(0, 0, initialScale);
   await tester.pump();
@@ -115,11 +103,17 @@ Future<double> _checkTrackpad(WidgetTester tester, _Sender sender) async {
   record('Trackpad scroll: local=(${canvas.x}, ${canvas.y})');
   expect(Offset(canvas.x, canvas.y), Offset.zero);
   expect(canvas.scale, initialScale);
+  const topInset = 24.0;
+  tester.view.padding = const FakeViewPadding(top: topInset);
+  await tester.pump();
+  final origin = tester.getTopLeft(find.byKey(const ValueKey('remote-image')));
+  expect(origin, const Offset(0, topInset));
+  final pointer = origin + center;
   sender.scales.clear();
-  await tester.sendEventToBinding(pad.panZoomStart(center));
+  await tester.sendEventToBinding(pad.panZoomStart(pointer));
   const halfway = (initialScale + trackpadScale) / 2;
   for (final scale in [halfway, trackpadScale]) {
-    await tester.sendEventToBinding(pad.panZoomUpdate(center, scale: scale));
+    await tester.sendEventToBinding(pad.panZoomUpdate(pointer, scale: scale));
     await tester.pump(frame);
   }
   await tester.sendEventToBinding(pad.panZoomEnd());
@@ -127,7 +121,12 @@ Future<double> _checkTrackpad(WidgetTester tester, _Sender sender) async {
   record(
       'Trackpad scale=$trackpadScale local=${canvas.scale} sent=${sender.scales}');
   expect(sender.scales, [greaterThan(0), greaterThan(0), 0]);
-  return canvas.scale;
+  expect(canvas.scale, trackpadScale,
+      reason: 'Trackpad pinch must zoom locally');
+  final focus = Offset(canvas.x, canvas.y) + center * canvas.scale;
+  record('Trackpad pinch with top inset $topInset: focus=$focus');
+  tester.view.resetPadding();
+  return focus;
 }
 
 Future<void> _resizeTo(WidgetTester tester, Size size) async {
@@ -195,11 +194,7 @@ Future<Stopwatch> _click(WidgetTester tester, TestGesture mouse, _Sender sender,
     await mouse.down(at);
     await Future<void>.delayed(buttonHold);
     await mouse.up();
-    // Flutter's double-tap window starts on release, before AppKit replies.
-    await Future.wait([
-      observed.check('Mouse click at $at', target, held: true),
-      if (target == _steady) Future<void>.delayed(kDoubleTapTimeout + frame),
-    ]);
+    await observed.check('Mouse click at $at', target, held: true);
   });
   await tester.pump();
   expect(sender.buttons, ['left:down', 'left:up']);
@@ -247,7 +242,7 @@ Future<void> _exercise(WidgetTester tester, _Sender sender) async {
   final zooms = await _resizeSequence(tester, mouse);
   await mouse.moveTo(center);
   await _resizeTo(tester, viewport + resize);
-  final trackpadZoom = await _checkTrackpad(tester, sender);
+  final trackpadFocus = await _checkTrackpad(tester, sender);
   await _resizeTo(tester, viewport);
   canvas.update(0, 0, initialScale);
   await tester.pump();
@@ -261,8 +256,7 @@ Future<void> _exercise(WidgetTester tester, _Sender sender) async {
   await mouse.removePointer();
   expect(positions, [0, 0], reason: 'Hover must not move the viewport');
   expect(zooms, everyElement(greaterThan(initialScale)));
-  expect(trackpadZoom, trackpadScale,
-      reason: 'Trackpad pinch must zoom locally');
+  expect(trackpadFocus, center, reason: 'Keep the marker under the pointer');
 }
 
 void main() {
