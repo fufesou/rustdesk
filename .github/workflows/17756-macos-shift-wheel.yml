@@ -119,13 +119,10 @@ jobs:
           gh release download v0.14.0 -R linearmouse/linearmouse -p LinearMouse.dmg
           echo 'a70172bd0d3c32a375424d94ac8a2bfb49e0abab4122d1a3f4c04d0a621018d0  LinearMouse.dmg' | shasum -a 256 -c -
           hdiutil attach LinearMouse.dmg -nobrowse -mountpoint "$RUNNER_TEMP/lmdisk"
-          ditto lmdisk/LinearMouse.app LinearMouse.app
+          test ! -e /Applications/LinearMouse.app
+          ditto lmdisk/LinearMouse.app /Applications/LinearMouse.app
       - name: Verify native wheel transformation before testing RustDesk
         run: python3 -u e2e/17756/linear.py
-      - name: Diagnose LinearMouse permission checks
-        if: failure()
-        run: |
-          /usr/bin/log show --last 2m --info --style compact --predicate 'process == "LinearMouse" AND eventMessage BEGINSWITH "Permission check:"'
       - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2
         with:
           channel: stable

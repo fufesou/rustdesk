@@ -7,7 +7,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 ROOT = Path(os.environ['RUNNER_TEMP'])
-APP = ROOT / 'LinearMouse.app/Contents/MacOS/LinearMouse'
+APP = Path('/Applications/LinearMouse.app/Contents/MacOS/LinearMouse')
 CONFIG = Path.home() / 'Library/Application Support/linearmouse/linearmouse.json'
 # The scrolling block in #17756 comment 7936767550, applied to all runner
 # input because CI has neither of the two USB devices in the attachment.
@@ -37,11 +37,23 @@ def running(command, log):
 
 @contextmanager
 def linear():
-    with running([APP], ROOT / 'linear.log') as proc:
-        time.sleep(STARTUP)
-        if proc.poll() is not None:
-            raise RuntimeError(f'LinearMouse failed to start ({proc.returncode})')
-        yield
+    prefixes = ['Permission check:', 'Loaded configuration', 'Failed to create event tap',
+                'Initialize EventTransformer', 'Return noop transformer', 'No configuration file']
+    messages = ' OR '.join(f'eventMessage BEGINSWITH "{key}"' for key in prefixes)
+    predicate = f'process == "LinearMouse" AND ({messages})'
+    command = [Path('/usr/bin/log'), 'stream', '--info', '--style', 'compact', '--predicate', predicate]
+    trace = ROOT / 'startup.log'
+    with running(command, trace):
+        time.sleep(SETTLE)
+        with running([APP], ROOT / 'linear.log') as proc:
+            time.sleep(STARTUP)
+            if proc.poll() is not None:
+                raise RuntimeError(f'LinearMouse failed to start ({proc.returncode})')
+            yield
+    for prefix in prefixes:
+        count = sum(prefix in line for line in trace.read_text().splitlines()
+                    if 'predicate' not in line and 'Filtering' not in line)
+        print(prefix, count)
 
 
 def native(label):
