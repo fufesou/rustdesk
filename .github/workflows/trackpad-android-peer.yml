@@ -25,6 +25,7 @@ jobs:
     env:
       CONTROLLER_API: ${{ matrix.api }}
       TOUCH_MODE: ${{ matrix.mode }}
+      PEER_SUITE: ${{ contains(github.event.head_commit.message, '[tap-and-release]') && 'tap-and-release' || 'full' }}
     strategy:
       fail-fast: false
       matrix:
@@ -158,7 +159,8 @@ jobs:
           printf 'Job %s on %s %s\n' "$GITHUB_SHA" "$ImageOS" "$ImageVersion" >> evidence/source.txt
           echo 'Two disposable emulators connect through ADB loopback forwarding. The script enables input in the receiver and accepts the Android screen-sharing prompt. TouchTarget observes the foreground events.' >> "$GITHUB_STEP_SUMMARY"
           echo 'The tab check only opens the controller Share Screen page. A physical button release may complete a remote click. Quiet cancellation probes require no receiver events. The pad is virtual.' >> "$GITHUB_STEP_SUMMARY"
-          echo 'Each sequence uses a fresh controller, target activity and Android input service. A direct mouse click must pass first. The touchscreen tap is scored separately. Android forces touch mode even when the local option is N.' >> "$GITHUB_STEP_SUMMARY"
+          echo 'Each sequence uses a fresh controller, target activity and Android input service. The mouse control must complete exactly one click. Android forces touch mode even when the local option is N.' >> "$GITHUB_STEP_SUMMARY"
+          echo "Suite $PEER_SUITE. The tap-and-release profile starts with a touchscreen tap before any mouse input, then checks the mouse and five more touchscreen taps. Current receivers also repeat the release groups." >> "$GITHUB_STEP_SUMMARY"
           echo 'Held primary tests use a 750 ms pause before UP or CANCEL. A pass means a balanced press. Inspect the raw events for CLICK or LONG_PRESS.' >> "$GITHUB_STEP_SUMMARY"
           cat evidence/source.txt >> "$GITHUB_STEP_SUMMARY"
       - name: Enable KVM on this hosted runner

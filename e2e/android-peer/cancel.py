@@ -12,6 +12,7 @@ import peer_device as peer
 import run
 from cases import CANCEL, CENTER, DOWN, HOVER, UP, Comparison, broadcast, frame, stroke
 from compare_peers import SETTLE_SECONDS, calibration, connect
+from followup import LEFT_POINT, RIGHT_POINT
 
 CURRENT = "1.5.5"
 CONTROLLER_API = int(os.environ["CONTROLLER_API"])
@@ -87,6 +88,11 @@ def gestures():
     click = [frame("mouse", HOVER), frame("mouse", DOWN) + ",gap", frame("mouse", UP)]
     yield "mouse control", click, "tap"
     yield "touch tap", tap, "tap"
+    yield "fresh touch tap", tap, "tap"
+    yield "repeated touch tap", tap, "tap"
+    for name, point in (("left touch tap", LEFT_POINT), ("right touch tap", RIGHT_POINT)):
+        yield name, [frame("touch", DOWN, point), frame("touch", UP, point)], "tap"
+    yield "350 ms touch tap", [tap[0] + ",gap", tap[1]], "tap"
     yield "resting finger cancel", [resting_finger(CENTER), frame("pad", CANCEL)], "quiet"
     yield "stationary classified cancel", stop, "quiet"
     yield "classified scroll", stroke("swipe", "up", ime.DENSITY), "scroll"
@@ -158,25 +164,44 @@ GROUPS = (
     ("held primary cancel",),
 )
 
+TAP_SEQUENCE = ("fresh touch tap", "mouse control", "touch tap", "repeated touch tap",
+                "left touch tap", "right touch tap", "350 ms touch tap")
+
+
+def selected_groups(version):
+    profile = os.environ["PEER_SUITE"]
+    if profile == "full":
+        return GROUPS
+    if profile != "tap-and-release":
+        raise ValueError(profile)
+    groups = (TAP_SEQUENCE,)
+    if version == CURRENT:
+        groups += (("held primary cancel",), ("held primary release",),
+                   ("cancel during pad drag", "mouse after cancel"), ("resting finger cancel",))
+    return groups
+
 
 def observe(suite, group):
     probes = {name: (sequence, expected) for name, sequence, expected in gestures()}
-    for name in ("mouse control", *group):
+    order = group if group == TAP_SEQUENCE else ("mouse control", *group)
+    for name in order:
         if not peer.target_focused():
             raise AssertionError("Target lost focus before " + name)
         before = peer.events()
         sequence, expected = probes[name]
         dispatch(sequence)
         after = peer.events()
-        if after[:len(before)] != before or not peer.target_focused():
-            raise AssertionError("Target focus or events lost during " + name)
+        if after[:len(before)] != before:
+            raise AssertionError("Target events lost during " + name)
+        if not peer.target_focused():
+            raise AssertionError("Target lost focus during " + name)
         observed = after[len(before):]
         valid = matches(expected, observed)
         if name == "mouse control":
-            print("Mouse control before", group[0], observed, flush=True)
+            print("Mouse control in", group[0], observed, flush=True)
             if not valid:
-                raise AssertionError("Failed remote mouse control before " + group[0])
-            if group != GROUPS[0]:
+                raise AssertionError("Failed remote mouse control in " + group[0])
+            if group not in (GROUPS[0], TAP_SEQUENCE):
                 continue
         record(suite, name, observed, valid)
 
@@ -203,7 +228,7 @@ def compare(resources, version):
     device = run.setup_device(resources, suite)
     for label in run.BUILDS:
         suite.label = label
-        for group in GROUPS:
+        for group in selected_groups(version):
             isolated(suite, group, port)
             if device.poll() is not None:
                 raise AssertionError("Virtual pad stopped")
