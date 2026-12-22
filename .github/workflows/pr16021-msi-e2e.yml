@@ -198,9 +198,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        host: [*x64]
+        host: *hosts
         case:
+          - { variant: transfer-before, source: &broad 'c9a62b0c2a9b76c6b8f609006893cd6eed0cc068' }
           - { variant: transfer-fixed, source: *pr }
+          - { variant: lock-before, source: *broad }
           - { variant: lock-fixed, source: *pr }
     env: { VARIANT: "${{ matrix.case.variant }}", MSI_SOURCE: "${{ matrix.case.source }}",
            ARCH: "${{ matrix.host.arch }}", SCENARIO: managed, MSI_UI: wizard }
