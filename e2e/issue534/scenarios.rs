@@ -23,6 +23,7 @@ fn verify_lag(stream: &Stream, event: &str, excess: usize) {
 
 #[test]
 fn desktop_callbacks_with_unaligned_packets() {
+    check_longer_callback(BURST);
     for hz in REPRESENTATIVE_RATES {
         for channels in CHANNEL_COUNTS {
             check_desktop_callbacks(Format { hz, channels });
@@ -150,6 +151,7 @@ fn repeated_short_stalls_do_not_affect_the_other_stream() {
 
 #[test]
 fn jitter_that_drains_preserves_every_block() {
+    check_short_queue_after_jitter();
     let mut stream = Stream::new(STEREO);
     for _ in 0..REPEATS {
         for _ in 0..JITTER {

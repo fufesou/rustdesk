@@ -77,6 +77,45 @@ impl Stream {
     }
 }
 
+fn check_longer_callback(stall: usize) {
+    let mut stream = Stream::new(STEREO);
+    stream.advance(SECOND);
+    for _ in 0..stall {
+        stream.submit();
+    }
+    // Keep sending full packets while the device requests one extra frame per callback.
+    stream
+        .output
+        .resize(stream.input.len() + STEREO.channels, 0.0);
+    stream.advance(RECOVERY_BLOCKS);
+    let lag = stream.lag_ms();
+    println!("issue534 {LABEL} extra_frame lag_after_2s_ms={lag}");
+    assert_eq!(lag > MAX_LAG_MS, AFFECTED);
+}
+
+fn check_short_queue_after_jitter() {
+    const INITIAL: usize = 110 / BLOCK_MS;
+    const RETAINED: usize = 50 / BLOCK_MS;
+    const STEADY: usize = 100 / BLOCK_MS;
+    let mut stream = Stream::new(STEREO);
+    stream.advance(SECOND);
+    for _ in 0..INITIAL {
+        stream.submit();
+    }
+    stream.advance(STEADY);
+    for _ in RETAINED..INITIAL {
+        stream.consume();
+    }
+    stream.advance(SECOND);
+    let lag = stream.lag_ms();
+    println!("issue534 {LABEL} short_queue lag_ms={lag}");
+    assert_eq!(lag, RETAINED * BLOCK_MS);
+    for remaining in (0..RETAINED).rev() {
+        stream.consume();
+        assert_eq!(stream.lag_ms(), remaining * BLOCK_MS);
+    }
+}
+
 fn partial_restart_lag() -> usize {
     const DELAY: usize = 300 / BLOCK_MS;
     const FIRST: usize = 20 / BLOCK_MS;
