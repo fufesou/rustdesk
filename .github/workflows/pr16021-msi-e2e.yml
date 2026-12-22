@@ -21,7 +21,7 @@ defaults:
 jobs:
   candidate:
     name: ${{ matrix.host.arch }} / ${{ matrix.scenario }} / ${{ matrix.ui }}
-    if: github.repository == 'fufesou/rustdesk'
+    if: github.repository == 'fufesou/rustdesk' && !contains(github.event.head_commit.message, '[client]')
     runs-on: ${{ matrix.host.image }}
     timeout-minutes: 15
     strategy:
@@ -74,6 +74,26 @@ jobs:
           path: ${{ runner.temp }}/pr16021-evidence
           if-no-files-found: error
           retention-days: 7
+
+  client:
+    name: ${{ matrix.case.variant }} / x86_64 / installer client / wizard
+    if: github.repository == 'fufesou/rustdesk' && contains(github.event.head_commit.message, '[client]')
+    runs-on: windows-2022
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        host: [{ image: windows-2022, arch: x86_64 }]
+        case:
+          - { variant: master, source: 'a43ac7886bedd48222df67e86431adf0f838ec29' }
+          - { variant: candidate, source: '838e9fe8c26c8e2ff4e297914cef692e7f0e2b2f' }
+    env:
+      VARIANT: ${{ matrix.case.variant }}
+      ARCH: ${{ matrix.host.arch }}
+      SCENARIO: client
+      MSI_UI: wizard
+      MSI_SOURCE: ${{ matrix.case.source }}
+    steps: *build-test
 
   # Optional negative controls use the same acceptance criteria and should fail on the bug.
   compare:
