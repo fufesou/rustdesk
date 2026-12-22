@@ -9,11 +9,10 @@ permissions:
   contents: read
 
 env:
-  SOURCE: 'ce95f6ed4ad1f9b92d7c01e04f5a8498de4fab9b'
   BRIDGE_SOURCE: '0d0ed8b3ebaffb79f996c24dd583f84fc1c8ce37'
   BRIDGE_RUN: '50647060481'
   HOMEBREW_NO_AUTO_UPDATE: '1'
-  VCPKG_DEFAULT_HOST_TRIPLET: arm64-osx
+  VCPKG_DEFAULT_HOST_TRIPLET: ${{ contains(github.event.head_commit.message, '[intel]') && 'x64-osx' || 'arm64-osx' }}
 
 defaults:
   run:
@@ -22,7 +21,13 @@ defaults:
 jobs:
   build:
     if: github.repository == 'fufesou/rustdesk' && contains(github.event.head_commit.message, '[build]')
-    runs-on: macos-26
+    runs-on: ${{ contains(github.event.head_commit.message, '[intel]') && 'macos-15-intel' || 'macos-26' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        source: ['0d0ed8b3ebaffb79f996c24dd583f84fc1c8ce37', 'ce95f6ed4ad1f9b92d7c01e04f5a8498de4fab9b']
+    env:
+      SOURCE: ${{ matrix.source }}
     timeout-minutes: 80
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
@@ -36,7 +41,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           test "$(git rev-parse HEAD)" = "$SOURCE"
-          test "$(uname -m)" = arm64
           run="repos/$GITHUB_REPOSITORY/actions/runs/$BRIDGE_RUN"
           test "$(gh api "$run" --jq 'select(.path == ".github/workflows/flutter-ci.yml" and .conclusion == "success") | .head_sha')" = "$BRIDGE_SOURCE"
           # A receiver-only fix must use the identical Flutter controller and bridge.
@@ -63,7 +67,6 @@ jobs:
       - uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9 # v1
         with:
           toolchain: '1.81'
-          targets: aarch64-apple-darwin
       - uses: lukka/run-vcpkg@b1a0dd252f06b9e25b3c022a9a03bd7a427fb6a2 # v11
         with:
           vcpkgDirectory: ${{ runner.temp }}/wheel-vcpkg
@@ -71,13 +74,13 @@ jobs:
       - id: cache
         uses: ./.github/actions/vcpkg-cache-restore
         with:
-          name: aarch64-apple-darwin
-      - name: Build Apple Silicon release with the production features
+          name: ${{ runner.arch == 'X64' && 'x86_64-apple-darwin' || 'aarch64-apple-darwin' }}
+      - name: Build native release with the production features
         env:
           VCPKG_BINARY_SOURCES: ${{ steps.cache.outputs.binary-sources }}
           MACOSX_DEPLOYMENT_TARGET: '12.3'
         run: |
-          "$VCPKG_ROOT/vcpkg" install --triplet arm64-osx --x-install-root="$VCPKG_ROOT/installed"
+          "$VCPKG_ROOT/vcpkg" install --triplet "$VCPKG_DEFAULT_HOST_TRIPLET" --x-install-root="$VCPKG_ROOT/installed"
           flutter config --no-enable-swift-package-manager
           PATH="$(brew --prefix gnu-sed)/libexec/gnubin:$PATH" bash .github/patches/apply_flutter_3.44_source_patches.sh
           sed -i '' -E 's/MACOSX_DEPLOYMENT_TARGET=[0-9.]+/MACOSX_DEPLOYMENT_TARGET=12.3/' build.py
@@ -87,9 +90,9 @@ jobs:
           (cd flutter && flutter pub get --enforce-lockfile)
           ./build.py --flutter --hwcodec --unix-file-copy-paste --screencapturekit
           bundle=flutter/build/macos/Build/Products/Release/RustDesk.app
-          test "$(lipo -archs "$bundle/Contents/MacOS/RustDesk")" = arm64
+          test "$(lipo -archs "$bundle/Contents/MacOS/RustDesk")" = "$(uname -m)"
           ditto -c -k --keepParent "$bundle" "$RUNNER_TEMP/RustDesk.zip"
-          shasum -a 256 "$RUNNER_TEMP/RustDesk.zip" >> "$GITHUB_STEP_SUMMARY"
+          shasum -a 256 "$RUNNER_TEMP/RustDesk.zip" | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: wheel-app-${{ env.SOURCE }}
