@@ -16,6 +16,7 @@ from PIL import ImageGrab
 
 
 WINDOWS = sys.platform == "win32"
+WINDOWS_ARM = WINDOWS and os.environ["RUNNER_ARCH"] == "ARM64"
 MAC = sys.platform == "darwin"
 BUNDLE = Path.cwd() / "RustDesk.app"
 TEMP = Path(os.environ["RUNNER_TEMP"])
@@ -100,6 +101,8 @@ def wait_for(label, predicate, *running):
 
 
 def snapshot(name, bounds=None):
+    if WINDOWS_ARM and name != "failure" and privacy_screen_visible():
+        raise AssertionError("The first-run privacy screen obscures the RustDesk window")
     if WINDOWS and name in ("prompt", "connected"):
         # Keep the active tab and dialog, excluding the host's connection manager.
         user = ctypes.windll.user32
@@ -136,6 +139,27 @@ def decline_firewall_prompt():
     click((cancel[0] + cancel[2]) // 2, (cancel[1] + cancel[3]) // 2)
     wait_for("firewall prompt dismissal", lambda: ImageGrab.grab(bbox=prompt_text).tobytes() != message)
     record("Clicked Cancel on the Windows 11 firewall prompt. Loopback needs no exception.")
+
+
+def privacy_screen_visible():
+    # The first-run heading is black on a translucent background.
+    heading = ImageGrab.grab(bbox=(533, 98, 926, 165))
+    text = bytes(red == 0 for red in heading.tobytes()[::3])
+    return hashlib.sha256(text).hexdigest() == "a1547ac026b7f42506d9a258f84f0ba1c6a3fb5b6247253ed7d95241b485f316"
+
+
+def minimize_privacy_screen():
+    time.sleep(2)
+    if not privacy_screen_visible():
+        record("No first-run privacy screen in front of the test desktop.")
+        return
+    user = ctypes.windll.user32
+    window = user.GetForegroundWindow()
+    minimize = 6
+    if not window or not user.ShowWindowAsync(window, minimize):
+        raise RuntimeError("Could not minimize the first-run privacy screen")
+    wait_for("unobscured desktop", lambda: not privacy_screen_visible())
+    record("Minimized the first-run screen without selecting any privacy options.")
 
 
 def settings_window(gui):
@@ -202,8 +226,9 @@ def forward(host, gui, password):
 
 def run(host, password, *, revision, case):
     wait_for("direct listener", lambda: count("Direct server listening on:") > 0, host)
-    if WINDOWS and os.environ["RUNNER_ARCH"] == "ARM64":
+    if WINDOWS_ARM:
         decline_firewall_prompt()
+        minimize_privacy_screen()
     gui = first_window(host, password, case)
     try:
         previous = count(LOGIN)
