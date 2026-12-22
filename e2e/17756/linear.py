@@ -46,14 +46,20 @@ def linear():
     predicate = f'process == "LinearMouse" AND ({messages})'
     command = [Path('/usr/bin/log'), 'stream', '--info', '--style', 'compact', '--predicate', predicate]
     trace = ROOT / 'startup.log'
-    with running(command, trace):
-        time.sleep(SETTLE)
-        with running([APP], ROOT / 'linear.log') as proc:
-            time.sleep(STARTUP)
-            if proc.poll() is not None:
-                raise RuntimeError(f'LinearMouse failed to start ({proc.returncode})')
-            wait_for_linear()
-            yield proc
+    try:
+        with running(command, trace):
+            time.sleep(SETTLE)
+            with running([APP], ROOT / 'linear.log') as proc:
+                time.sleep(STARTUP)
+                if proc.poll() is not None:
+                    raise RuntimeError(f'LinearMouse failed to start ({proc.returncode})')
+                wait_for_linear()
+                yield
+    finally:
+        report_startup(trace, prefixes)
+
+
+def report_startup(trace, prefixes):
     for prefix in prefixes:
         count = sum(prefix in line for line in trace.read_text().splitlines()
                     if 'predicate' not in line and 'Filtering' not in line)
