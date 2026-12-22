@@ -22,7 +22,7 @@ defaults:
 jobs:
   candidate:
     name: ${{ matrix.host.arch }} / ${{ matrix.scenario }} / ${{ matrix.ui }}
-    if: github.repository == 'fufesou/rustdesk' && !contains(github.event.head_commit.message, '[screenshots]')
+    if: github.repository == 'fufesou/rustdesk' && !contains(github.event.head_commit.message, '[screenshots]') && !contains(github.event.head_commit.message, '[review]')
     runs-on: ${{ matrix.host.image }}
     timeout-minutes: 15
     strategy:
@@ -65,16 +65,18 @@ jobs:
         run: |
           . ./e2e/pr16021/install.ps1
           Get-ReleaseMsi '1.4.9'
-          if ($env:SCENARIO -notin 'fresh','same') { Get-ReleaseMsi '1.4.8' }
+          if ($env:SCENARIO -notin 'fresh','same','template') { Get-ReleaseMsi '1.4.8' }
       - name: Build the selected installer around the verified 1.4.9 payload
         run: |
           . ./e2e/pr16021/build.ps1
           New-TestPackage
       - name: Check dialogs, validation, exit and installed state
         run: |
-          . ./e2e/pr16021/install.ps1
+          . ./e2e/pr16021/build.ps1
           $package = "$env:RUNNER_TEMP/test.msi"
-          if ($env:CAPTURE_MSI) {
+          if ($env:SCENARIO -eq 'template') {
+              Test-TemplatePackage $package
+          } elseif ($env:CAPTURE_MSI) {
               Test-WizardEvidence $package
           } else {
               Test-Upgrade $package
@@ -87,6 +89,28 @@ jobs:
           path: ${{ runner.temp }}/pr16021-evidence
           if-no-files-found: error
           retention-days: 7
+
+  review:
+    name: ${{ matrix.host.arch }} / ${{ matrix.case.variant }} / review
+    if: github.repository == 'fufesou/rustdesk' && contains(github.event.head_commit.message, '[review]')
+    runs-on: ${{ matrix.host.image }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        host: *hosts
+        case:
+          - { variant: canonical, scenario: active, policy: Disable }
+          - { variant: lowercase, scenario: active, policy: disable }
+          - { variant: uppercase, scenario: active, policy: DISABLE }
+          - { variant: template, scenario: template }
+    env:
+      VARIANT: ${{ matrix.case.variant }}
+      ARCH: ${{ matrix.host.arch }}
+      SCENARIO: ${{ matrix.case.scenario }}
+      REVIEW_POLICY: ${{ matrix.case.policy }}
+      MSI_UI: wizard
+    steps: *build-test
 
   screenshots:
     name: ${{ matrix.host.arch }} / ${{ matrix.case.variant }} / screenshot

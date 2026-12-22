@@ -14,6 +14,31 @@ function Get-ApplicationPayload {
     return $apps[0].DirectoryName
 }
 
+function New-TemplateFiles($Payload) {
+    $root = Join-Path $env:RUNNER_TEMP 'template'
+    $null = New-Item -Path $root -ItemType Directory
+    Get-ChildItem -LiteralPath $Payload | Where-Object Name -ne 'RustDesk.exe' |
+        Copy-Item -Destination $root -Recurse
+    Copy-Item -LiteralPath "$Payload/RustDesk.exe" -Destination "$root/RDAPPNAM.exe"
+    $assets = "$root/data/flutter_assets/assets"
+    if (!(Test-Path -LiteralPath $assets)) { $null = New-Item -Path $assets -ItemType Directory }
+    foreach ($file in "$root/custom.txt","$assets/icon.ico","$assets/icon.png","$assets/logo.png","$assets/logo_light.png","$assets/logo_dark.png") {
+        if (!(Test-Path -LiteralPath $file)) { Set-Content -LiteralPath $file -Value 'placeholder' -NoNewline }
+    }
+    return $root
+}
+
+function Test-TemplatePackage($File) {
+    $installer = New-Object -ComObject WindowsInstaller.Installer
+    $database = $installer.OpenDatabase($File, 0)
+    $view = $database.OpenView('SELECT `Target` FROM `Wix4CloseApplication`')
+    $view.Execute()
+    $row = $view.Fetch()
+    if (!$row -or $row.StringData(1) -cne 'RDAPPNAM.exe' -or $view.Fetch()) { throw 'Wrong template close target' }
+    $view.Close()
+    Write-Result "PASS $env:ARCH $env:ImageOS $env:ImageVersion template close target RDAPPNAM.exe before external branding"
+}
+
 function New-TestPackage {
     $payload = Get-ApplicationPayload
     $platform = @{ x86_64 = 'x64'; aarch64 = 'ARM64' }[$env:ARCH]
@@ -22,16 +47,23 @@ function New-TestPackage {
     Write-Result "Building $env:VARIANT $sha $platform with official 1.4.9 payload"
     Push-Location app/res/msi
     try {
-        python preprocess.py --arp -d $payload
+        if ($env:SCENARIO -eq 'template') {
+            $template = New-TemplateFiles $payload
+            python preprocess.py --arp --template --revision-version 0 -d $template --app-name RDAPPNAM
+        } else {
+            python preprocess.py --arp -d $payload
+        }
         nuget restore msi.sln
         msbuild msi.sln -p:Configuration=Release -p:Platform=$platform /p:TargetVersion=Windows10
         $packages = @(Get-ChildItem -Path 'Package/bin/*/Release/en-us/Package.msi')
         if ($packages.Count -ne 1) { throw 'Expected one native MSI' }
         $file = $packages[0].FullName
-        $product = Read-Product $file
-        if (([version]$product.ProductVersion).ToString(3) -ne '1.4.9') { throw 'Wrong MSI target version' }
+        if ($env:SCENARIO -ne 'template') {
+            $product = Read-Product $file
+            if (([version]$product.ProductVersion).ToString(3) -ne '1.4.9') { throw 'Wrong MSI target version' }
+        }
         $hash = (Get-FileHash -LiteralPath $file).Hash
-        Write-Result "Test package $($product.ProductVersion) SHA-256 $hash"
+        Write-Result "Test package SHA-256 $hash"
         Copy-Item -LiteralPath $file -Destination (Join-Path $env:RUNNER_TEMP 'test.msi')
     } finally {
         Pop-Location

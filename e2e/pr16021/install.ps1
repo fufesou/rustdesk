@@ -102,6 +102,11 @@ function Invoke-Install($Product, $Mode, $Stage) {
     $log = Join-Path $env:RUNNER_TEMP "$Stage.log"
     $argsMsi = "/i ""$($Product.File)"" REBOOT=ReallySuppress /norestart /L*V! ""$log"""
     if ($Mode -eq 'quiet') { $argsMsi += ' /qn LAUNCH_TRAY_APP=N' }
+    if ($Stage -eq 'target' -and $env:REVIEW_POLICY) {
+        if ($env:REVIEW_POLICY -cnotin 'Disable','disable','DISABLE') { throw 'Unexpected review policy' }
+        Write-Result "Explicit MSIRESTARTMANAGERCONTROL=$env:REVIEW_POLICY"
+        $argsMsi += " MSIRESTARTMANAGERCONTROL=$env:REVIEW_POLICY"
+    }
     $lowSpace = $Stage -eq 'target' -and $env:SCENARIO -eq 'low'
     if ($lowSpace) { $argsMsi += ' INSTALLFOLDER=V:\RustDesk' }
     $style = if ($Mode -eq 'quiet') { 'Hidden' } else { 'Normal' }
