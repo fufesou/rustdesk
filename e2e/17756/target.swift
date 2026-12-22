@@ -43,6 +43,11 @@ final class Target: NSScrollView {
 
 let application = NSApplication.shared
 application.setActivationPolicy(.regular)
+let wheelMonitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { event in
+    print("received \(event.scrollingDeltaX) \(event.scrollingDeltaY) precise=\(event.hasPreciseScrollingDeltas)")
+    fflush(stdout)
+    return event
+}
 guard let screen = NSScreen.main, CGPreflightPostEventAccess() else {
     fputs("A GUI session with event posting access is required\n", stderr)
     exit(1)

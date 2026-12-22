@@ -17,8 +17,8 @@ SCROLLING = {
     'speed': 0,
     'modifiers': {'vertical': {'shift': {'type': 'alterOrientation'}}},
 }
-STARTUP = 4
-SETTLE = 1
+STARTUP = 9
+SETTLE = 2
 DEADLINE = 15
 
 
@@ -38,7 +38,8 @@ def running(command, log):
 @contextmanager
 def linear():
     prefixes = ['Permission check:', 'Loaded configuration', 'Failed to create event tap',
-                'Initialize EventTransformer', 'Return noop transformer', 'No configuration file']
+                'Initialize EventTransformer', 'Return noop transformer', 'No configuration file',
+                'continuous=', 'Restart GlobalEventTap', 'newValue=']
     messages = ' OR '.join(f'eventMessage BEGINSWITH "{key}"' for key in prefixes)
     predicate = f'process == "LinearMouse" AND ({messages})'
     command = [Path('/usr/bin/log'), 'stream', '--info', '--style', 'compact', '--predicate', predicate]
@@ -54,6 +55,14 @@ def linear():
         count = sum(prefix in line for line in trace.read_text().splitlines()
                     if 'predicate' not in line and 'Filtering' not in line)
         print(prefix, count)
+    for line in trace.read_text().splitlines():
+        if 'Filtering' in line:
+            continue
+        if 'Initialize EventTransformer' in line:
+            print('Orientation rule in active scheme:', 'alterOrientation' in line)
+        for key in ('continuous=', 'Permission check: AX=', 'Restart GlobalEventTap:'):
+            if key in line:
+                print(line[line.index(key):][:250])
 
 
 def native(label):
@@ -64,7 +73,7 @@ def native(label):
         time.sleep(SETTLE)
     events = []
     for line in trace.read_text().splitlines():
-        if line.startswith(('wheel ', 'offset ')):
+        if line.startswith(('wheel ', 'offset ', 'received ')):
             print(label, line)
         if line.startswith('wheel '):
             _, x, y, shift = line.split()
