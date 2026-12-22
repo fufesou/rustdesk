@@ -231,8 +231,13 @@ function Wait-Installer($Process, $Mode, $Engine) {
     $pollMilliseconds = 250
     $actions = @()
     $lastClass = ''
+    $observeConsent = $env:SCENARIO -eq 'managed' -and $Mode -eq 'wizard'
     while (!$Process.WaitForExit($pollMilliseconds)) {
         if ([DateTime]::UtcNow -ge $deadline) { throw "Timed out awaiting $Mode installer" }
+        if ($observeConsent -and [Diagnostics.Process]::GetProcessesByName('consent').Count) {
+            Write-Result 'Windows started consent.exe during the managed upgrade. No response was supplied.'
+            $observeConsent = $false
+        }
         $owners = @($Process.Id) + @([Diagnostics.Process]::GetProcessesByName('msiexec') | ForEach-Object Id)
         foreach ($window in [InstallerWindow]::Find($owners)) {
             if ($window.ClassName -ne $lastClass) {
