@@ -17,8 +17,9 @@ SCROLLING = {
     'speed': 0,
     'modifiers': {'vertical': {'shift': {'type': 'alterOrientation'}}},
 }
-STARTUP = 9
-SETTLE = 2
+STARTUP = 4
+SETTLE = 1
+FIRST_DELIVERY = 4
 DEADLINE = 15
 
 
@@ -39,7 +40,7 @@ def running(command, log):
 def linear():
     prefixes = ['Permission check:', 'Loaded configuration', 'Failed to create event tap',
                 'Initialize EventTransformer', 'Return noop transformer', 'No configuration file',
-                'continuous=', 'Restart GlobalEventTap', 'newValue=']
+                'continuous=', 'Restart GlobalEventTap', 'newValue=', 'EventTap disabled', 'EventTap became']
     messages = ' OR '.join(f'eventMessage BEGINSWITH "{key}"' for key in prefixes)
     predicate = f'process == "LinearMouse" AND ({messages})'
     command = [Path('/usr/bin/log'), 'stream', '--info', '--style', 'compact', '--predicate', predicate]
@@ -50,6 +51,7 @@ def linear():
             time.sleep(STARTUP)
             if proc.poll() is not None:
                 raise RuntimeError(f'LinearMouse failed to start ({proc.returncode})')
+            first_delivery()
             yield
     for prefix in prefixes:
         count = sum(prefix in line for line in trace.read_text().splitlines()
@@ -63,6 +65,15 @@ def linear():
         for key in ('continuous=', 'Permission check: AX=', 'Restart GlobalEventTap:'):
             if key in line:
                 print(line[line.index(key):][:250])
+
+
+def first_delivery():
+    log = ROOT / 'first-delivery.log'
+    with running([ROOT / 'target'], log):
+        time.sleep(SETTLE)
+        subprocess.run([ROOT / 'notch', '--first'], check=True, timeout=DEADLINE)
+        time.sleep(FIRST_DELIVERY)
+    print('First delivery:', [row for row in log.read_text().splitlines() if row.startswith('received ')])
 
 
 def native(label):

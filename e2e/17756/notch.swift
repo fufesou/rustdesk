@@ -1,11 +1,11 @@
 import AppKit
 
 let shiftKey: CGKeyCode = 56
-let settle: TimeInterval = 0.4
+let settle: TimeInterval = 0.75
 let display = CGDisplayBounds(CGMainDisplayID())
 let center = CGPoint(x: display.midX, y: display.midY)
 guard CGPreflightPostEventAccess(), CGWarpMouseCursorPosition(center) == .success,
-      let source = CGEventSource(stateID: .hidSystemState) else {
+      let source = CGEventSource(stateID: .combinedSessionState) else {
     fputs("Native event posting unavailable\n", stderr)
     exit(1)
 }
@@ -33,6 +33,9 @@ func notch(_ delta: Int32, shifted: Bool) throws {
 }
 
 try notch(1, shifted: false)
+if CommandLine.arguments.contains("--first") {
+    exit(0)
+}
 try shift(true)
 do {
     try notch(1, shifted: true)
