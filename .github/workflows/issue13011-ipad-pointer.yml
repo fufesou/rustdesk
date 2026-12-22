@@ -18,13 +18,13 @@ env:
   BRIDGE_RUN: '50647060481'
   BRIDGE_SHA256: 8f096fa75c62bfafa846f0f90cde1aeb331c22c54f155da95eb0b893d350e47d
   HOST_VERSION: '1.5.5'
-  DMG_SHA256: 9ba7e31579d205f8e45aa2701f476f0bd42800f816a98167adec51202c98eb0a
+  DMG_SHA256: 394f9951c073bc5c6e26a99fe91da84f97287fb4ba933f626bd1afeb90a0120c
 
 jobs:
   replay:
     name: Flutter iOS input in ${{ matrix.mode }} mode to macOS
     if: github.repository == 'fufesou/rustdesk'
-    runs-on: macos-26
+    runs-on: macos-15-intel
     timeout-minutes: 20
     strategy:
       fail-fast: false
@@ -57,7 +57,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           test "$(git -C app rev-parse HEAD)" = "$SOURCE"
-          test "$(uname -m)" = arm64
+          test "$(uname -m)" = x86_64
           echo "$MODE mode, $ImageOS $ImageVersion $RUNNER_ARCH" > "$RESULTS"
           echo "Flutter source $SOURCE, bridge run $BRIDGE_RUN, macOS host and library $HOST_VERSION" >> "$RESULTS"
           echo "Injected Flutter events with iOS platform flags and a display-sized test image. No physical iPad." >> "$RESULTS"
@@ -68,7 +68,7 @@ jobs:
           gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$artifact/zip" > bridge.zip
           echo "$BRIDGE_SHA256  bridge.zip" | shasum -a 256 -c -
           unzip -q bridge.zip 'flutter/lib/generated_bridge*.dart' -d app
-          dmg="rustdesk-$HOST_VERSION-aarch64.dmg"
+          dmg="rustdesk-$HOST_VERSION-x86_64.dmg"
           gh release download "$HOST_VERSION" -R rustdesk/rustdesk -p "$dmg"
           echo "$DMG_SHA256  $dmg" | shasum -a 256 -c -
           hdiutil attach "$dmg" -nobrowse -mountpoint "$RUNNER_TEMP/disk"
