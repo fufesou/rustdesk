@@ -245,6 +245,30 @@ fn ten_minutes_of_uninterrupted_media() {
     }
 }
 
+#[test]
+fn ten_minutes_of_sender_clock_drift() {
+    const EXTRA_EVERY: usize = 2_000; // One extra packet per 2,000 blocks is +500 ppm.
+    const BLOCKS: usize = MEDIA_MINUTES * SECONDS_PER_MINUTE * SECOND;
+    let mut stream = Stream::new(STEREO);
+    let mut behind = 0;
+    for tick in 1..=BLOCKS {
+        if tick % EXTRA_EVERY == 0 {
+            stream.submit();
+        }
+        stream.advance(1);
+        behind = if stream.lag_ms() > MAX_LAG_MS {
+            behind + 1
+        } else {
+            0
+        };
+        if !AFFECTED {
+            assert!(behind <= RECOVERY_BLOCKS);
+        }
+    }
+    stream.advance(RECOVERY_BLOCKS);
+    verify_lag(&stream, "sender_drift_500ppm", BLOCKS / EXTRA_EVERY);
+}
+
 // Run this case in its own process so the old shared 12 s timer starts fresh.
 #[test]
 fn wall_clock_recovery() {

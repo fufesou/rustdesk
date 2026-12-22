@@ -156,7 +156,7 @@ def main():
         print("\nThe pre-16095 control exercises only the populated queue.", file=report)
         binary = build()
         metrics = run(binary, "issue534_", "--skip", "wall_clock_recovery", "--skip", "callback_sizes_with_bursts",
-                      "--skip", "ten_minutes_of_uninterrupted_media", "--skip", "periodic_opus_delivery")
+                      "--skip", "ten_minutes_of_", "--skip", "periodic_opus_delivery")
         report_stalls(report, manifest, metrics)
         for name in ("master", "initial_fix", "candidate"):
             if name in manifest:
@@ -165,6 +165,7 @@ def main():
             if name in manifest:
                 metrics.extend(run(binary, f"issue534_{name}::callback_sizes_with_bursts"))
                 run(binary, f"issue534_{name}::ten_minutes_of_uninterrupted_media")
+                metrics.extend(run(binary, f"issue534_{name}::ten_minutes_of_sender_clock_drift"))
                 metrics.extend(run(binary, f"issue534_{name}::wall_clock_recovery"))
         run(binary, "audio_")
         print("\nPassed the accelerated ten-minute streams and 38-second real-time checks.", file=report)
