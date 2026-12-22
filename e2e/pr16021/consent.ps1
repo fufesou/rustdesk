@@ -67,9 +67,8 @@ function Assert-ConsentSuccess($Old, $New, $Log) {
     if ($preflight -notmatch 'InstallValidate\. Return value 1' -or $preflight -notmatch 'RESTART MANAGER: Disabled') {
         throw 'Unassigned upgrade did not apply the policy before validation'
     }
-    if ($text -notmatch 'Skipping action: Wix4CheckRebootRequired_' -or $text -notmatch 'RemoveExistingProducts\. Return value 1') {
-        throw 'Missing old product removal or reboot check skip'
-    }
+    Assert-RestartScope $Log
+    if ($text -notmatch 'RemoveExistingProducts\. Return value 1') { throw 'Missing old product removal' }
     $msi = New-Object -ComObject WindowsInstaller.Installer
     if ($msi.ProductState($Old.ProductCode) -ne -1) { throw 'Old product still registered' }
     Assert-Installed $New
@@ -97,7 +96,7 @@ function Test-AdministratorConsent($File) {
     $before = @{ Hash = (Get-FileHash $installedExe).Hash; ServiceId = $service.ProcessId; State = $service.State }
     $run = Invoke-ConsentWizard $new.File
     $text = Get-Content -LiteralPath $run.Log -Raw
-    if ($text -match 'Note: 1: 1610|FilesInUse\. Dialog created') { throw 'Unexpected restart or files in use dialog' }
+    Assert-NoRestartPrompt $text
     if ($run.Code -eq 0) {
         Assert-ConsentSuccess $old $new $run.Log
         return

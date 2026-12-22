@@ -28,25 +28,30 @@ function New-TemplateFiles($Payload) {
     return $root
 }
 
-function Test-TemplatePackage($File) {
+function Assert-NoWindowActions($File) {
     $installer = New-Object -ComObject WindowsInstaller.Installer
     $database = $installer.OpenDatabase($File, 0)
-    $view = $database.OpenView('SELECT `Target` FROM `Wix4CloseApplication`')
-    $view.Execute()
-    $row = $view.Fetch()
-    if (!$row -or $view.Fetch()) { throw 'Expected one template close target' }
-    $record = $installer.CreateRecord(0)
-    $record.StringData(0) = $row.StringData(1)
-    $view.Close()
+    foreach ($query in 'SELECT `Name` FROM `_Tables`', 'SELECT `Action` FROM `CustomAction`', 'SELECT `Action` FROM `InstallExecuteSequence`') {
+        $view = $database.OpenView($query)
+        $view.Execute()
+        while ($row = $view.Fetch()) {
+            if ($row.StringData(1) -match '^Wix4(CloseApplication|CheckRebootRequired)') {
+                throw "Unexpected MSI table or action $($row.StringData(1))"
+            }
+        }
+        $view.Close()
+    }
+    Write-Result 'Verified that the MSI contains no WiX close table, close action or reboot check'
+}
+
+function Test-TemplatePackage($File) {
+    $installer = New-Object -ComObject WindowsInstaller.Installer
     $ignoreComputerState = 1
     $session = $installer.OpenPackage($File, $ignoreComputerState)
     $secure = $session.Property('SecureCustomProperties').Split(';') -ccontains 'MSIRESTARTMANAGERCONTROL'
     Write-Result "MSIRESTARTMANAGERCONTROL listed in SecureCustomProperties: $secure"
-    if ($session.FormatRecord($record) -cne 'RDAPPNAM.exe') { throw 'Wrong initial template name' }
-    # Isolate the public template contract. Do not modify the MSI file or invoke the external patcher.
-    $session.Property('ProductName') = 'DeskQA42'
-    if ($session.FormatRecord($record) -cne 'DeskQA42.exe') { throw 'Target stayed fixed after changing ProductName' }
-    Write-Result "PASS $env:ARCH $env:ImageOS $env:ImageVersion Windows Installer resolved the branded close target"
+    if (!$secure -or $session.Property('ProductName') -cne 'RDAPPNAM') { throw 'Template name or secure policy mismatch' }
+    Write-Result "PASS $env:ARCH $env:ImageOS $env:ImageVersion branded MSI needs no extra close table"
 }
 
 function New-TestPackage {
@@ -68,6 +73,7 @@ function New-TestPackage {
         $packages = @(Get-ChildItem -Path 'Package/bin/*/Release/en-us/Package.msi')
         if ($packages.Count -ne 1) { throw 'Expected one native MSI' }
         $file = $packages[0].FullName
+        if ($env:VARIANT -notin 'marker-previous','transfer-before','lock-before') { Assert-NoWindowActions $file }
         if ($env:SCENARIO -ne 'template') {
             $product = Read-Product $file
             if (([version]$product.ProductVersion).ToString(3) -ne '1.4.9') { throw 'Wrong MSI target version' }

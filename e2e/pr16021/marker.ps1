@@ -42,7 +42,7 @@ function Test-MarkerInstall($File) {
     if ($ran -ne $expectedReboot -or $requested -ne $expectedReboot -or $observedReboot -ne $expectedReboot) {
         throw 'MSI return code or WiX restart request differs from the expected marker behavior'
     }
-    if ($skipped -ne ($env:VARIANT -eq 'marker-fixed')) { throw 'Unexpected action skip' }
+    if ($skipped) { throw 'The WiX reboot check must be absent from the updated package' }
 }
 
 function Test-RebootMarker($File) {
