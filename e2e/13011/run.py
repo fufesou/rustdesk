@@ -10,6 +10,7 @@ import sys
 ROOT = Path(__file__).resolve().parents[2]
 FLUTTER = ROOT / "app/flutter"
 TEST = "issue13011_ipad_pointer_test.dart"
+MAC = "issue13011_mac.dart"
 TARGET = r"""import AppKit
 
 func record(_ event: String) {
@@ -17,10 +18,42 @@ func record(_ event: String) {
     fflush(stdout)
 }
 
+struct Marker: Decodable {
+    let name: String
+    let x, y, side: CGFloat
+    let red, green, blue: CGFloat
+}
+
 final class Target: NSView {
+    var label = "background"
+
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-    override func mouseDown(with event: NSEvent) { record("down") }
-    override func mouseUp(with event: NSEvent) { record("up") }
+    override func mouseDown(with event: NSEvent) { report("down", event) }
+    override func mouseUp(with event: NSEvent) { report("up", event) }
+
+    func report(_ edge: String, _ event: NSEvent) {
+        guard let window = event.window, let screen = window.screen else {
+            fputs("No screen for AppKit event\n", stderr)
+            exit(1)
+        }
+        let point = window.convertPoint(toScreen: event.locationInWindow)
+        let y = screen.frame.maxY - point.y
+        record("\(edge) \(label) \(Int(point.x.rounded())) \(Int(y.rounded()))")
+    }
+}
+
+func addMarkers(_ markers: [Marker], to window: NSWindow, on screen: NSScreen) {
+    for marker in markers {
+        let half = marker.side / 2
+        let rect = CGRect(x: marker.x - half, y: screen.frame.maxY - marker.y - half,
+                          width: marker.side, height: marker.side)
+        let view = Target(frame: window.convertFromScreen(rect))
+        view.label = marker.name
+        view.wantsLayer = true
+        view.layer?.backgroundColor = NSColor(srgbRed: marker.red, green: marker.green,
+                                             blue: marker.blue, alpha: 1).cgColor
+        window.contentView?.addSubview(view)
+    }
 }
 
 let app = NSApplication.shared
@@ -36,16 +69,29 @@ window.level = .floating
 window.makeKeyAndOrderFront(nil)
 app.activate(ignoringOtherApps: true)
 let trace = CommandLine.arguments[1]
+let layout = URL(fileURLWithPath: CommandLine.arguments[2])
+let pollInterval = 0.05
 DispatchQueue.main.async {
     while !FileManager.default.fileExists(atPath: trace) {
-        Thread.sleep(forTimeInterval: 0.05)
+        Thread.sleep(forTimeInterval: pollInterval)
     }
     let control = CGPoint(x: screen.frame.maxX * 0.75, y: screen.frame.midY)
     guard CGWarpMouseCursorPosition(control) == .success else {
         fputs("Cannot move the local test cursor\n", stderr)
         exit(1)
     }
-    record("ready")
+    while !FileManager.default.fileExists(atPath: layout.path) {
+        Thread.sleep(forTimeInterval: pollInterval)
+    }
+    do {
+        let markers = try JSONDecoder().decode([Marker].self, from: Data(contentsOf: layout))
+        addMarkers(markers, to: window, on: screen)
+        window.display()
+        record("ready")
+    } catch {
+        fputs("Cannot load AppKit targets: \(error)\n", stderr)
+        exit(1)
+    }
 }
 app.run()
 """
@@ -56,6 +102,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_hbb/common.dart';
 import 'package:flutter_hbb/common/widgets/remote_input.dart';
 import 'package:flutter_hbb/consts.dart';
+import 'package:flutter_hbb/mobile/pages/remote_page.dart' show ImagePaint;
 import 'package:flutter_hbb/models/input_model.dart';
 import 'package:flutter_hbb/models/model.dart';
 import 'package:get/get.dart';
@@ -80,9 +127,9 @@ class _SurfaceState extends State<ReplaySurface> {
 
   Widget getBodyForDesktopWithListener() => throw StateError('Desktop route');
   Widget withKeyHelpTools(Widget body) => body;
-  Widget getBodyForMobile() => ColoredBox(
-    color: Colors.black,
-    child: RawImage(image: gFFI.imageModel.image),
+  Widget getBodyForMobile() => RepaintBoundary(
+    key: const ValueKey('remote-image'),
+    child: SizedBox.expand(child: ImagePaint(ffiModel: gFFI.ffiModel)),
   );
 
   @override
@@ -127,6 +174,7 @@ def prepare():
     test = replace_once(test, "package:flutter_hbb/mobile/pages/remote_page.dart", "runner_surface.dart")
     test = replace_once(test, "RemotePage(id: endpoint)", "const ReplaySurface()")
     (FLUTTER / "test" / TEST).write_text(test)
+    (FLUTTER / "test" / MAC).write_bytes((ROOT / "flutter/test" / MAC).read_bytes())
 
 
 @contextmanager
@@ -135,7 +183,8 @@ def target(temp, trace):
     binary = temp / "target"
     source.write_text(TARGET)
     subprocess.run(["xcrun", "swiftc", str(source), "-o", str(binary)], check=True)
-    with (temp / "target.txt").open("wb") as output, subprocess.Popen([binary, trace], stdout=output) as app:
+    launch = [binary, trace, temp / "targets.json"]
+    with (temp / "target.txt").open("wb") as output, subprocess.Popen(launch, stdout=output) as app:
         try:
             yield
             if app.poll() is not None:
@@ -167,13 +216,14 @@ def measure():
         for line in log.read_text(errors="replace").splitlines():
             if any(tag in line for tag in ("Error:", "Expected:", "Actual:", "Which:", "Exception:",
                                            "Bad state:", "MissingPlugin", "Failed to load", "Timeout",
-                                           "assertion", "was thrown", "runner_surface.dart:", TEST + ":")):
+                                           "assertion", "was thrown", "runner_surface.dart:", TEST + ":", MAC + ":")):
                 print(line[:300])
         raise RuntimeError(f"Flutter exited with {client.returncode}")
-    # The Flutter test checks AppKit during the click. A successful pinch
-    # also emits a standalone left-up in onTwoFingerScaleEnd.
-    if clicks.count("down") != 1 or edges != ["down", "up"]:
-        raise AssertionError("Expected one Mac button press and release")
+    # Successful pinches also emit standalone left-up events. Dart checks each
+    # pair on its AppKit target, including the tap too short for state polling.
+    expected_presses = 3  # One finger tap, one stationary click and one pan.
+    if sum(line.startswith("down ") for line in clicks) != expected_presses:
+        raise AssertionError("Unexpected number of Mac presses")
 
 
 if __name__ == "__main__":
