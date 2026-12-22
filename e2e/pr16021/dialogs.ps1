@@ -23,7 +23,8 @@ public sealed class InstallerWindow {
     [DllImport("user32.dll")] static extern bool PostMessage(IntPtr handle, uint message, int w, int l);
     [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr handle, out Bounds rect);
     [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr handle, IntPtr dc, uint flags);
-    [DllImport("user32.dll")] static extern IntPtr GetWindowDC(IntPtr handle);
+    [DllImport("user32.dll")] static extern bool GetClientRect(IntPtr handle, out Bounds rect);
+    [DllImport("user32.dll")] static extern IntPtr GetDC(IntPtr handle);
     [DllImport("user32.dll")] static extern int ReleaseDC(IntPtr handle, IntPtr dc);
     [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr handle, IntPtr order,
         int x, int y, int width, int height, uint flags);
@@ -34,14 +35,15 @@ public sealed class InstallerWindow {
     [StructLayout(LayoutKind.Sequential)]
     public struct Bounds { public int Left, Top, Right, Bottom; }
 
-    public Bounds GetBounds() {
+    public Bounds GetBounds(bool clientOnly) {
         Bounds rect;
-        if (!GetWindowRect(Handle, out rect)) throw new InvalidOperationException("Cannot measure MSI window");
+        bool measured = clientOnly ? GetClientRect(Handle, out rect) : GetWindowRect(Handle, out rect);
+        if (!measured) throw new InvalidOperationException("Cannot measure MSI window");
         return rect;
     }
 
     // PrintWindow repaints WiX's background bitmap over the transparent finish text.
-    // Copy the painted wizard itself, with the installer above the freshly launched app.
+    // Only the client area excludes invisible borders showing other windows.
     public void CopyFinishPage(IntPtr target) {
         const uint NoSize = 1, NoMove = 2, NoActivate = 0x10, SourceCopy = 0x00CC0020;
         const uint Invalidate = 1, AllChildren = 0x80, UpdateNow = 0x100;
@@ -52,8 +54,8 @@ public sealed class InstallerWindow {
             throw new InvalidOperationException("Cannot raise the wizard");
         if (!RedrawWindow(Handle, IntPtr.Zero, IntPtr.Zero, Invalidate | AllChildren | UpdateNow))
             throw new InvalidOperationException("Cannot repaint the wizard");
-        var rect = GetBounds();
-        var source = GetWindowDC(Handle);
+        var rect = GetBounds(true);
+        var source = GetDC(Handle);
         if (source == IntPtr.Zero) throw new InvalidOperationException("Cannot read the wizard window");
         try {
             if (!BitBlt(target, 0, 0, rect.Right - rect.Left, rect.Bottom - rect.Top, source, 0, 0, SourceCopy))
@@ -131,7 +133,7 @@ function Save-WizardImage($Dialog, $Kind, $Buttons) {
         'space'  { if ($Kind -eq 'DiskSpace') { 'disk' } }
     }
     if (!$step) { return }
-    $rect = $Dialog.GetBounds()
+    $rect = $Dialog.GetBounds($step -eq 'finish')
     $width = $rect.Right - $rect.Left
     $height = $rect.Bottom - $rect.Top
     $bitmap = [Drawing.Bitmap]::new($width, $height, [Drawing.Imaging.PixelFormat]::Format24bppRgb)
