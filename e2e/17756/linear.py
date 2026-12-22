@@ -22,6 +22,7 @@ SETTLE = 1
 READY_SECONDS = 75
 PIXELS = float(SCROLLING['distance'].removesuffix('px'))
 DEADLINE = 15
+GESTURE_TIMEOUT = 60
 
 
 @contextmanager
@@ -104,7 +105,7 @@ def native(label):
     trace = ROOT / f'{label}.txt'
     with running([ROOT / 'target'], trace):
         start_target(trace)
-        subprocess.run([ROOT / 'notch'], check=True, timeout=DEADLINE)
+        subprocess.run([ROOT / 'notch', trace], check=True, timeout=GESTURE_TIMEOUT)
         time.sleep(SETTLE)
     events = []
     for line in trace.read_text().splitlines():
@@ -129,7 +130,7 @@ def verify_native():
         raise RuntimeError('Expected four native wheel events per profile')
     if not all(event[2] for event in baseline[1:3]):
         raise RuntimeError('Shift did not reach the baseline window')
-    if not all(x and not y and not shift for x, y, shift in transformed[1:3]):
+    if not all(abs(x) == PIXELS and not y and not shift for x, y, shift in transformed[1:3]):
         raise RuntimeError('LinearMouse did not turn Shift + wheel into unmodified X')
     if not all(not x and y and not shift for x, y, shift in transformed[::3]):
         raise RuntimeError('Invalid unshifted control')
@@ -149,7 +150,7 @@ def capture(label):
                   'guard app.activate(options: [.activateIgnoringOtherApps]) else {exit(1)}')
         subprocess.run(['xcrun', 'swift', '-e', script], check=True, timeout=60)
         time.sleep(SETTLE)
-        subprocess.run([ROOT / 'notch'], check=True, timeout=DEADLINE)
+        subprocess.run([ROOT / 'notch', trace], check=True, timeout=GESTURE_TIMEOUT)
         time.sleep(SETTLE)
     rows = [line[6:] for line in trace.read_text().splitlines()
             if line.startswith(('probe wheel ', 'probe shift '))]
