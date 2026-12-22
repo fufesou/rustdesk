@@ -195,7 +195,11 @@ Future<Stopwatch> _click(WidgetTester tester, TestGesture mouse, _Sender sender,
     await mouse.down(at);
     await Future<void>.delayed(buttonHold);
     await mouse.up();
-    await observed.check('Mouse click at $at', target, held: true);
+    // Flutter's double-tap window starts on release, before AppKit replies.
+    await Future.wait([
+      observed.check('Mouse click at $at', target, held: true),
+      if (target == _steady) Future<void>.delayed(kDoubleTapTimeout + frame),
+    ]);
   });
   await tester.pump();
   expect(sender.buttons, ['left:down', 'left:up']);
@@ -209,8 +213,6 @@ Future<void> _afterClick(
   await tester.pump();
   final elapsed =
       await _click(tester, mouse, sender, at: center, target: _steady);
-  // Keep this pinch inside the iOS filter but outside Flutter's double-tap window.
-  await tester.runAsync(() => Future<void>.delayed(kDoubleTapTimeout + frame));
   final early = await pinch(tester, 'Inside click filter',
       sinceDown: elapsed, timing: lessThan(clickFilter));
   await tester.runAsync(() => Future<void>.delayed(afterClick));
