@@ -22,22 +22,6 @@ function New-TestPackage {
     Write-Result "Building $env:VARIANT $sha $platform with official 1.4.9 payload"
     Push-Location app/res/msi
     try {
-        if ($env:VARIANT -in 'window-only','end-only') {
-            $disable = if ($env:VARIANT -eq 'window-only') { 'EndSessionMessage="yes"' } else { 'CloseMessage="yes"' }
-            $content = Get-Content -LiteralPath 'Package/Package.wxs' -Raw
-            if (!$content.Contains($disable)) { throw 'Missing expected CloseApplication option' }
-            Set-Content -LiteralPath 'Package/Package.wxs' -Value $content.Replace($disable, '')
-            Write-Result "Diagnostic build omitting $disable"
-        }
-        if ($env:VARIANT -eq 'service-table') {
-            $path = 'Package/Components/RustDesk.wxs'
-            $content = Get-Content -LiteralPath $path -Raw
-            $marker = '<File Id="App.exe"'
-            if (!$content.Contains($marker)) { throw 'Missing application component' }
-            $control = '<ServiceControl Id="StopProduct" Name="$(var.Product)" Stop="install" Wait="yes" />'
-            Set-Content -LiteralPath $path -Value $content.Replace($marker, $control + $marker)
-            Write-Result 'Diagnostic build declaring a service stop in the ServiceControl table'
-        }
         python preprocess.py --arp -d $payload
         nuget restore msi.sln
         msbuild msi.sln -p:Configuration=Release -p:Platform=$platform /p:TargetVersion=Windows10

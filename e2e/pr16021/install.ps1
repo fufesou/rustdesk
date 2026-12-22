@@ -101,11 +101,6 @@ function Invoke-Install($Product, $Mode, $Stage) {
     $log = Join-Path $env:RUNNER_TEMP "$Stage.log"
     $argsMsi = "/i ""$($Product.File)"" REBOOT=ReallySuppress /norestart /L*V! ""$log"""
     if ($Mode -eq 'quiet') { $argsMsi += ' /qn LAUNCH_TRAY_APP=N' }
-    if ($Stage -eq 'target' -and $env:VARIANT -in 'legacy','close-legacy','close-no-shutdown') {
-        $option = if ($env:VARIANT -eq 'close-no-shutdown') { 'DisableShutdown' } else { 'Disable' }
-        Write-Result "Diagnostic with MSIRESTARTMANAGERCONTROL=$option"
-        $argsMsi += " MSIRESTARTMANAGERCONTROL=$option"
-    }
     $lowSpace = $Stage -eq 'target' -and $env:SCENARIO -eq 'low'
     if ($lowSpace) { $argsMsi += ' INSTALLFOLDER=V:\RustDesk' }
     $style = if ($Mode -eq 'quiet') { 'Hidden' } else { 'Normal' }
