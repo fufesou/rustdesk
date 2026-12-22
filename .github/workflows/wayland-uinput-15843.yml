@@ -1,0 +1,187 @@
+name: Wayland uinput 15843
+on:
+  push:
+    branches: [e2e/15843-mouse-moves]
+permissions:
+  contents: read
+  actions: read
+defaults:
+  run:
+    shell: bash
+env:
+  BASE: f271b32d8579a7c4b6a8ad38e9af1624db0cd4be
+  BRIDGE_SHA: 2837a092929ad8089099a8c698964134a50c8c1c222ff6414b77e533fe1de4ab
+  VCPKG_DEFAULT_HOST_TRIPLET: x64-linux
+  FLUTTER_SUPPRESS_ANALYTICS: 'true'
+jobs:
+  build:
+    if: github.repository == 'fufesou/rustdesk' && contains(github.event.head_commit.message, '[uinput]')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 70
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          sparse-checkout: e2e
+          persist-credentials: false
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          repository: rustdesk/rustdesk
+          ref: ${{ env.BASE }}
+          path: app
+          submodules: recursive
+          persist-credentials: false
+      - name: Verify upstream bindings from Full Flutter CI run 51077622806
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "$(git -C app rev-parse HEAD)" = "$BASE"
+          mkdir -p cores/master cores/fix
+          gh api repos/rustdesk/rustdesk/actions/artifacts/17554722686/zip > cores/bridge.zip
+          echo "$BRIDGE_SHA  cores/bridge.zip" | sha256sum -c -
+          unzip -q cores/bridge.zip -d app
+          grep -q 'static ref FLUTTER_RUST_BRIDGE_HANDLER' app/src/bridge_generated.rs
+          sha256sum app/src/bridge_generated.rs app/flutter/lib/generated_bridge.dart
+      - name: Install Linux build dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq clang libclang-dev cmake ninja-build nasm pkg-config \
+            libasound2-dev libunwind-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \
+            libgtk-3-dev libpulse-dev libva-dev libvdpau-dev libxcb-randr0-dev libxcb-shape0-dev \
+            libxcb-xfixes0-dev libxdo-dev libxfixes-dev libpam0g-dev libgbm-dev libdrm-dev
+      - uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9
+        with:
+          toolchain: '1.75'
+      - uses: lukka/run-vcpkg@b1a0dd252f06b9e25b3c022a9a03bd7a427fb6a2
+        with:
+          vcpkgDirectory: ${{ github.workspace }}/vcpkg
+          vcpkgGitCommitId: 9e593bb18ea69cc5095e012465dcd675a822ed0d
+          doNotCache: true
+      - name: Build a common controller and two release receiver cores
+        working-directory: app
+        run: |
+          "$VCPKG_ROOT/vcpkg" install --classic --triplet "$VCPKG_DEFAULT_HOST_TRIPLET" \
+            --overlay-ports="$PWD/res/vcpkg" aom libvpx libyuv opus
+          build_core() {
+            echo "MOUSE build $1 base=$BASE image=$ImageOS $ImageVersion"
+            echo "$2  src/server/uinput.rs" | sha256sum -c -
+            cargo build --locked --release --features flutter --lib \
+              --config profile.release.lto=false --config profile.release.codegen-units=16
+            cp target/release/liblibrustdesk.so "../cores/$1/liblibrustdesk.so"
+          }
+          build_core master e616da9e093cd2ddd522d49a4b8f05d43a9946308dbd955aae78eadda0747a27
+          git apply ../e2e/receiver.patch
+          git diff --check
+          test "$(git diff --name-only)" = src/server/uinput.rs
+          git diff -- src/server/uinput.rs
+          build_core fix afc5e86b9f7a6312152adc7cee495232b365c95736e2ffec65407ae0034263af
+          cd ../cores
+          sha256sum master/*.so fix/*.so bridge.zip | tee SHA256SUMS
+          test "$(cut -d ' ' -f1 SHA256SUMS | sort -u | wc -l)" = 3
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: linux-cores
+          path: cores/
+          if-no-files-found: error
+          retention-days: 3
+  guest:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        receiver: [master, fix]
+    env:
+      CASE: ${{ matrix.receiver }}
+      HOST_VERSION: '1.5.5'
+      PR118_BACKEND: installed-wayland
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          sparse-checkout: e2e
+          persist-credentials: false
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          repository: rustdesk/rustdesk
+          ref: ${{ env.BASE }}
+          path: app
+          submodules: recursive
+          persist-credentials: false
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          ref: 065cc47599769bc25afe0b6f11ab0d89dee073d5
+          path: guest
+          sparse-checkout: e2e/pr118
+          persist-credentials: false
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: linux-cores
+          path: cores
+      - name: Verify identical controller and select the receiver
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "$(git -C app rev-parse HEAD)" = "$BASE"
+          (cd cores && sha256sum -c SHA256SUMS)
+          echo "$BRIDGE_SHA  cores/bridge.zip" | sha256sum -c -
+          unzip -q cores/bridge.zip -d app
+          pkg=rustdesk-1.5.5-x86_64.deb
+          gh release download 1.5.5 -R rustdesk/rustdesk -p "$pkg"
+          echo "351ad84e10042e061170287ef5332c9fd8d2c8a41596441ea1fefbc452f4f26f  $pkg" | sha256sum -c -
+          dpkg-deb -R "$pkg" host
+          dest=usr/share/rustdesk/lib/librustdesk.so
+          test -f "host/$dest"
+          install -m 755 "cores/$CASE/liblibrustdesk.so" "host/$dest"
+          if test -f host/DEBIAN/md5sums; then
+            (cd host && find . -path ./DEBIAN -prune -o -type f -printf '%P\0' | sort -z | xargs -0 md5sum > DEBIAN/md5sums)
+          fi
+          dpkg-deb --root-owner-group -Zgzip -z1 --build host receiver.deb
+          lib=$PWD/cores/master/liblibrustdesk.so
+          digest=$(sha256sum "host/$dest" | cut -d ' ' -f1)
+          echo "LIBRARY=$lib" >> "$GITHUB_ENV"
+          echo "RECEIVER_SHA=$digest" >> "$GITHUB_ENV"
+          echo "MOUSE base=$BASE controller=$(sha256sum "$lib" | cut -d ' ' -f1) receiver=$CASE sha256=$digest $ImageOS $ImageVersion"
+      - name: Prepare GNOME guest and private Flutter test environment
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get -y -qq satisfy "$(dpkg-deb -f receiver.deb Depends)"
+          sudo apt-get install -y -qq dbus-x11 libayatana-appindicator3-1 libegl1 libgl1-mesa-dri xvfb xauth acl cloud-image-utils qemu-system-x86 qemu-utils
+          sudo setfacl -m "u:$(id -u):rw" /dev/kvm
+          ldd "$LIBRARY"
+          fixture=guest/e2e/pr118
+          cp e2e/wayland_target.py "$fixture/portable.py"
+          sed -i 's|wheel_probe.py" observe-mouse|portable.py" observe-mouse|' "$fixture/guest_desktop.sh"
+          grep -q 'portable.py" observe-mouse' "$fixture/guest_desktop.sh"
+          cp e2e/mouse_test.dart app/flutter/test/runner_mouse_test.dart
+          cp e2e/cadence.dart e2e/uinput_test.dart app/flutter/test/
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2
+        with:
+          flutter-version: '3.24.5'
+          channel: stable
+      - name: Compile unsampled master and run real GNOME Wayland drag and click checks
+        run: |
+          sdk=$(dirname "$(dirname "$(command -v flutter)")")
+          git -C "$sdk" apply "$GITHUB_WORKSPACE/app/.github/patches/flutter_3.24.4_dropdown_menu_enableFilter.diff"
+          (cd app/flutter && flutter pub get --enforce-lockfile)
+          export TRACE_DIR="$RUNNER_TEMP/guest/share"
+          bash guest/e2e/pr118/boot_guest.sh "$RUNNER_TEMP/guest" "$PWD/receiver.deb" legacy > "$RUNNER_TEMP/guest.log" 2>&1
+          cd app/flutter
+          XDG_SESSION_TYPE=x11 LD_LIBRARY_PATH="$(dirname "$LIBRARY")" \
+            dbus-run-session -- xvfb-run -a -s '-screen 0 1280x800x24 -nolisten tcp' \
+            flutter --no-version-check test --no-pub -r expanded test/uinput_test.dart \
+            > "$RUNNER_TEMP/controller.log" 2>&1
+      - name: Report measurements without session details
+        if: always()
+        run: |
+          cd "$RUNNER_TEMP"
+          if [[ -f guest.log ]]; then
+            grep -E '^(guest[_a-z]*=|backend=|E:|The dedicated guest |The installed RustDesk guest |The Wayland session |dpkg: error)' guest.log | tail -12 || true
+          fi
+          for file in guest/share/guest-{mouse,target}.log; do
+            if [[ -s "$file" ]]; then
+              grep -E 'Error:|Exception:|Timeout' "$file" | tail -5 || true
+            fi
+          done
+          if [[ -f controller.log ]]; then
+            grep -aE 'MOUSE |^Expected:|^  Actual:|^.*\.dart:[0-9]+:[0-9]+: Error|^TimeoutException|^Bad state:|^Invalid argument|^#.*(runner_mouse|uinput)_test|All tests passed|Some tests failed|Failed to load dynamic library' controller.log | tail -100
+          fi
