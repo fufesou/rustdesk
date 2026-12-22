@@ -1743,11 +1743,12 @@ class InputModel {
   void onPointerPanZoomUpdate(PointerPanZoomUpdateEvent e) {
     if (isViewOnly) return;
     if (isViewCamera) return;
-    // macOS ignores forwarded scale packets. Zoom at the iPad pointer on pinch.
     if (isIOS && peerPlatform == kPeerPlatformMacOS && e.scale != _lastScale) {
       final canvas = parent.target!.canvasModel;
       if (!canvas.locked) {
-        canvas.updateScale(e.scale / _lastScale, e.position);
+        final view = WidgetsBinding.instance.platformDispatcher.views.first;
+        final inset = MediaQueryData.fromView(view).padding.topLeft;
+        canvas.updateScale(e.scale / _lastScale, e.localPosition - inset);
       }
     }
     if (peerPlatform != kPeerPlatformAndroid) {
