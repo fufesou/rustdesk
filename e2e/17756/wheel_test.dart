@@ -103,6 +103,75 @@ Future<bool> exercise(Listener input, String mode) async {
   return true;
 }
 
+Future<List<Offset>> replay(
+    Listener input, String controller, String label) async {
+  final root = Platform.environment['RUNNER_TEMP'];
+  final rows = File('$root/$controller.events').readAsLinesSync();
+  final moves = <Offset>[];
+  var pressed = false;
+  try {
+    for (final row in rows) {
+      final parts = row.split(' ');
+      if (parts.first == 'shift') {
+        pressed = bool.parse(parts[1]);
+        record('$label $row');
+        await shift(pressed);
+        continue;
+      }
+      expect(parts.first, 'wheel');
+      expect(bool.parse(parts[3]), pressed);
+      final delta = Offset(double.parse(parts[1]), double.parse(parts[2]));
+      moves.add(await wheel(input, delta, '$label shift=$pressed'));
+    }
+  } finally {
+    if (pressed) await shift(false);
+  }
+  expect(pressed, isFalse);
+  expect(moves, hasLength(4));
+  expectAxis(moves.first, Axis.vertical);
+  expect(moves.last, -moves.first);
+  return moves;
+}
+
+Future<void> verifyLinear(Listener input) async {
+  final id = gFFI.sessionId;
+  await bind.sessionSetKeyboardMode(sessionId: id, value: kKeyMapMode);
+  expect(await bind.sessionGetKeyboardMode(sessionId: id), kKeyMapMode);
+  final losses = <String>[];
+  double? plain;
+  for (final host in ['off', 'on']) {
+    if (host == 'on') {
+      File('$directory/enable-linear').createSync();
+      final ready = File('$directory/linear-active');
+      await waitUntil(ready.existsSync, 'LinearMouse on receiver');
+    }
+    for (final controller in ['off', 'on']) {
+      final label = 'controller=$controller receiver=$host';
+      final moves = await replay(input, controller, label);
+      plain ??= moves.first.dy.abs();
+      if (host == 'on') {
+        expect(moves.first.dy.abs(), greaterThan(plain),
+            reason: 'LinearMouse must affect receiver vertical input');
+      }
+      if (moves[1] == Offset.zero && moves[2] == Offset.zero) {
+        losses.add(label);
+      } else {
+        expectAxis(moves[1], Axis.horizontal);
+        expect(moves[2], -moves[1]);
+      }
+    }
+  }
+  record('Lost both Shift notches: $losses');
+  expect(
+      losses,
+      Platform.environment['CASE'] == 'fix'
+          ? isEmpty
+          : equals([
+              'controller=on receiver=off',
+              'controller=on receiver=on',
+            ]));
+}
+
 Future<void> verify(Listener input) async {
   await bind.mainInit(
       appDir: Platform.environment['RUNNER_TEMP']!, customClientConfig: '');
@@ -114,6 +183,10 @@ Future<void> verify(Listener input) async {
     await waitUntil(
         () => trace.existsSync() && trace.lengthSync() > 0, 'AppKit target');
     await Future<void>.delayed(settle);
+    if (Platform.environment['REPLAY'] == 'true') {
+      await verifyLinear(input);
+      return;
+    }
     final lost = <String>[];
     const modes = [kKeyLegacyMode, kKeyMapMode, kKeyTranslateMode];
     for (final mode in modes) {

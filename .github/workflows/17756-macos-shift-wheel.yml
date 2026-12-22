@@ -98,19 +98,20 @@ jobs:
           retention-days: 7
 
   linear:
-    if: github.repository == 'fufesou/rustdesk' && contains(github.event.head_commit.message, '[linear]')
-    runs-on: macos-26
+    if: github.repository == 'fufesou/rustdesk' && (contains(github.event.head_commit.message, '[linear]') || contains(github.event.head_commit.message, '[session]'))
+    runs-on: ${{ contains(github.event.head_commit.message, '[intel]') && 'macos-26-intel' || 'macos-26' }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
         with:
           sparse-checkout: e2e/17756
           persist-credentials: false
-      - name: Prepare the native wheel and LinearMouse 0.14.0
+      - &prepare-linear
+        name: Prepare the native wheel and LinearMouse 0.14.0
+        if: contains(github.event.head_commit.message, '[linear]') || contains(github.event.head_commit.message, '[session]')
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          test "$(uname -m)" = arm64
           echo "$ImageOS $ImageVersion $RUNNER_ARCH"
           xcrun swiftc e2e/17756/target.swift -o "$RUNNER_TEMP/target"
           xcrun swiftc e2e/17756/notch.swift -o "$RUNNER_TEMP/notch"
@@ -143,7 +144,8 @@ jobs:
           if-no-files-found: error
 
   scroll:
-    if: github.repository == 'fufesou/rustdesk' && !contains(github.event.head_commit.message, '[build]') && !contains(github.event.head_commit.message, '[linear]')
+    needs: linear
+    if: ${{ !cancelled() && needs.linear.result != 'failure' && github.repository == 'fufesou/rustdesk' && !contains(github.event.head_commit.message, '[build]') && !contains(github.event.head_commit.message, '[linear]') }}
     runs-on: macos-26
     timeout-minutes: 25
     strategy:
@@ -157,6 +159,7 @@ jobs:
       CASE: ${{ matrix.case }}
       HOST_VERSION: '1.5.5'
       RESULTS: ${{ github.workspace }}/results.txt
+      REPLAY: ${{ contains(github.event.head_commit.message, '[session]') && 'true' || 'false' }}
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
         with:
@@ -179,6 +182,12 @@ jobs:
           run-id: ${{ env.BRIDGE_RUN }}
           name: bridge-artifact-flutter-3.44
           path: app
+      - *prepare-linear
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        if: env.REPLAY == 'true'
+        with:
+          name: native-shift
+          path: ${{ runner.temp }}
       - name: Prepare controller from the official 1.5.5 arm64 bundle
         env:
           GH_TOKEN: ${{ github.token }}
@@ -195,7 +204,7 @@ jobs:
           test -f "$lib"
           echo "LIBRARY=$lib" >> "$GITHUB_ENV"
           if [[ "$CASE" == release ]]; then echo "HOST=$bundle/MacOS/RustDesk" >> "$GITHUB_ENV"; fi
-          xcrun swiftc e2e/17756/target.swift -o "$RUNNER_TEMP/target"
+          if [[ "$REPLAY" != true ]]; then xcrun swiftc e2e/17756/target.swift -o "$RUNNER_TEMP/target"; fi
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         if: matrix.run != ''
         with:
@@ -207,7 +216,13 @@ jobs:
         if: matrix.run != ''
         run: |
           cd "$RUNNER_TEMP"
-          shasum -a 256 RustDesk.zip | tee -a "$RESULTS"
+          if [[ "$CASE" == master ]]; then
+            sha=fa33898c90ed35317a61b885f5fafb1bd9fe91bd6afa68f66ef6d83d84d9b897
+          else
+            sha=b63616f1831add581feb57857e9852d85a21b769f588f33b5fe070c7452724a1
+          fi
+          echo "$sha  RustDesk.zip" | shasum -a 256 -c -
+          echo "$sha  RustDesk.zip" >> "$RESULTS"
           ditto -x -k RustDesk.zip .
           echo "HOST=$PWD/RustDesk.app/Contents/MacOS/RustDesk" >> "$GITHUB_ENV"
       - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2
@@ -227,7 +242,11 @@ jobs:
         timeout-minutes: 4
         working-directory: app/flutter
         run: |
-          export PYTHONPATH="$GITHUB_WORKSPACE/fixture/e2e"
+          export PYTHONPATH="$GITHUB_WORKSPACE/fixture/e2e:$GITHUB_WORKSPACE/e2e/17756"
+          if [[ "$REPLAY" == true ]]; then
+            echo "Flutter trace from $GITHUB_RUN_ID" >> "$RESULTS"
+            python3 -u "$GITHUB_WORKSPACE/e2e/17756/linear.py"
+          fi
           python3 -u - <<'PY'
           from desktop import ROOT, TRACE, host
           import os, subprocess, time
@@ -244,7 +263,11 @@ jobs:
                   if client.poll() is None:
                       with (TRACE / 'target.txt').open('w') as out, subprocess.Popen([ROOT / 'target'], stdout=out) as target:
                           try:
-                              client.wait(timeout=90)
+                              if env['REPLAY'] == 'true':
+                                  from linear import observe_session
+                                  observe_session(client, TRACE)
+                              else:
+                                  client.wait(timeout=90)
                               if target.poll() is not None:
                                   raise RuntimeError('AppKit target exited early')
                           finally:

@@ -9,11 +9,12 @@ from pathlib import Path
 ROOT = Path(os.environ['RUNNER_TEMP'])
 APP = ROOT / 'LinearMouse.app/Contents/MacOS/LinearMouse'
 CONFIG = Path.home() / 'Library/Application Support/linearmouse/linearmouse.json'
-# The screenshot shows a slider near 30% of 128 px, with no numeric readout.
+# The scrolling block in #17756 comment 7936767550, applied to all runner
+# input because CI has neither of the two USB devices in the attachment.
 SCROLLING = {
-    'distance': {'vertical': '38px'},
-    'acceleration': {'horizontal': 1},
-    'speed': {'horizontal': 0},
+    'distance': '36px',
+    'acceleration': 1,
+    'speed': 0,
     'modifiers': {'vertical': {'shift': {'type': 'alterOrientation'}}},
 }
 STARTUP = 4
@@ -103,6 +104,19 @@ def capture(label):
     if not any(line.startswith('shift false ') for line in rows):
         raise RuntimeError('Missing Flutter Shift release')
     (ROOT / f'{label}.events').write_text('\n'.join(rows) + '\n')
+
+
+def observe_session(client, trace):
+    deadline = time.monotonic() + 70
+    while not (trace / 'enable-linear').exists():
+        if client.poll() is not None:
+            return
+        if time.monotonic() > deadline:
+            raise TimeoutError('Receiver-off measurements did not complete')
+        time.sleep(0.1)
+    with linear():
+        (trace / 'linear-active').touch()
+        client.wait(timeout=70)
 
 
 if __name__ == '__main__':
