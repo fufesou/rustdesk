@@ -1,12 +1,13 @@
 . "$PSScriptRoot/localpeer.ps1"
 
 function New-LocalFixture {
-    $secret = [Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(16))
+    $secret = [Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(16)) + '!aA1'
     $service = Join-Path $env:WINDIR 'ServiceProfiles\LocalService\AppData\Roaming'
     $config = @"
 [options]
 custom-rendezvous-server = '127.0.0.1'
 enable-lan-discovery = 'N'
+enable-check-update = 'N'
 direct-server = 'Y'
 whitelist = '127.0.0.1/32'
 approve-mode = 'password'
@@ -17,7 +18,6 @@ enable-file-transfer = 'Y'
     foreach ($parent in $env:APPDATA, $service) {
         $folder = Join-Path $parent 'RustDesk\config'
         if (!(Test-Path -LiteralPath $folder)) { $null = New-Item -ItemType Directory -Path $folder }
-        Set-Content -LiteralPath "$folder/RustDesk.toml" -Value "password = '$secret'"
         Set-Content -LiteralPath "$folder/RustDesk2.toml" -Value $config
     }
     $transfer = $env:VARIANT.StartsWith('transfer-')
@@ -31,6 +31,24 @@ enable-file-transfer = 'Y'
     $fileSize = 48MB
     [IO.File]::WriteAllBytes($source, [Security.Cryptography.RandomNumberGenerator]::GetBytes($fileSize))
     return $fixture + @{ From = $source; To = $destination; Pipe = [LocalSession]::PaceUpload() }
+}
+
+function Initialize-TestHost($Fixture) {
+    $deadline = [DateTime]::UtcNow.AddSeconds(30)
+    $tcp = [Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties()
+    while ([LocalSession]::HostPort -notin $tcp.GetActiveTcpListeners().Port) {
+        if ([DateTime]::UtcNow -ge $deadline) { throw 'Direct test listener did not start' }
+        Start-Sleep -Milliseconds 250
+    }
+    # Let the installed daemon confirm configuration, without printing the generated value or CLI output.
+    $ack = Join-Path $env:RUNNER_TEMP 'local-host-setup.txt'
+    $setup = Start-Process $installedExe -ArgumentList @('--password', $Fixture.Secret) -WindowStyle Hidden -PassThru -RedirectStandardOutput $ack
+    $timeout = [TimeSpan]::FromSeconds(30)
+    if (!$setup.WaitForExit([int]$timeout.TotalMilliseconds) -or $setup.ExitCode -or
+        !(Select-String -LiteralPath $ack -Pattern '^Done!$' -Quiet)) {
+        throw 'Installed service did not acknowledge local test setup'
+    }
+    Write-Result 'The installed service acknowledged the disposable local host configuration'
 }
 
 function Set-PeerOptions($Fixture, $Folder) {
@@ -86,6 +104,26 @@ function Get-ReceivedBytes($Fixture) {
     return 0
 }
 
+function Write-PeerSetupStatus($Fixture, $Settings) {
+    $folder = Split-Path $Settings
+    $other = Join-Path $env:APPDATA 'RustDesk/config/peers'
+    foreach ($dir in $folder, $other) {
+        $controller = $dir -eq $folder
+        if (!(Test-Path $dir)) { continue }
+        $profiles = @(Get-ChildItem $dir -File -Filter '*.toml')
+        $info = @($profiles | Where-Object { Select-String -LiteralPath $_.FullName -Pattern 'platform\s*=\s*["'']Windows' -Quiet })
+        Write-Result "Test profiles. Controller $controller, count $($profiles.Count), saved Windows peer $($info.Count)"
+    }
+    $logDir = Join-Path $folder '../../log'
+    if (Test-Path $logDir) {
+        $logs = @(Get-ChildItem $logDir -File -Recurse -Filter '*.log')
+        $seen = @($logs | Where-Object { Select-String -LiteralPath $_.FullName -Pattern 'peer info supported_encoding:' -Quiet })
+        $resume = @($logs | Where-Object { Select-String -LiteralPath $_.FullName -Pattern 'restore read_job' -Quiet })
+        Write-Result "Controller logs with peer info $($seen.Count), resumed uploads $($resume.Count)"
+    }
+    if ($Fixture.Transfer) { Write-Result "Local test file bytes received $(Get-ReceivedBytes $Fixture)" }
+}
+
 function Wait-ForLocalPeer($Fixture, $Settings) {
     $deadline = [DateTime]::UtcNow.AddSeconds(60)
     do {
@@ -103,6 +141,7 @@ function Wait-ForLocalPeer($Fixture, $Settings) {
         if ($Fixture.Transfer -and (Get-ReceivedBytes $Fixture) -gt 0) { return }
     } while ([DateTime]::UtcNow -lt $deadline)
     Write-Result "Local setup status. Connected $live, authenticated $authorized, connection manager $manager"
+    Write-PeerSetupStatus $Fixture $Settings
     $active = [Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpListeners()
     $listening = [LocalSession]::HostPort -in $active.Port
     $cmCount = @(Get-LocalManager).Count
@@ -187,6 +226,7 @@ function Test-PeerCancellation($File) {
     if ($old.UpgradeCode -ne $new.UpgradeCode -or $old.ProductCode -eq $new.ProductCode) { throw 'Invalid upgrade family' }
     $null = Invoke-Install $old quiet setup
     Assert-Installed $old
+    Initialize-TestHost $fixture
     $service = Get-CimInstance Win32_Service -Filter "Name='RustDesk'"
     $before = @{ Hash = (Get-FileHash $installedExe).Hash; ServiceId = $service.ProcessId; State = $service.State }
     $run = Start-ManagedUpgrade $new $fixture
