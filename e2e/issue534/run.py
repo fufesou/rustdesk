@@ -76,6 +76,8 @@ def suite(name, source, affected):
     render = (HERE / "render.rs").read_text()
     if name in ("master", "candidate"):
         render += (HERE / "scenarios.rs").read_text()
+    if name in ("master", "candidate", "initial_fix"):
+        render += (HERE / "timing.rs").read_text()
     return f"""
     #[cfg(test)]
     mod issue534_{name} {{
@@ -154,8 +156,11 @@ def main():
         print("\nThe pre-16095 control exercises only the populated queue.", file=report)
         binary = build()
         metrics = run(binary, "issue534_", "--skip", "wall_clock_recovery",
-                      "--skip", "ten_minutes_of_uninterrupted_media")
+                      "--skip", "ten_minutes_of_uninterrupted_media", "--skip", "periodic_opus_delivery")
         report_stalls(report, manifest, metrics)
+        for name in ("master", "initial_fix", "candidate"):
+            if name in manifest:
+                metrics.extend(run(binary, f"issue534_{name}::periodic_opus_delivery"))
         for name in ("master", "candidate"):
             if name in manifest:
                 run(binary, f"issue534_{name}::ten_minutes_of_uninterrupted_media")
