@@ -110,7 +110,14 @@ function Invoke-Install($Product, $Mode, $Stage) {
     $lowSpace = $Stage -eq 'target' -and $env:SCENARIO -eq 'low'
     if ($lowSpace) { $argsMsi += ' INSTALLFOLDER=V:\RustDesk' }
     $style = if ($Mode -eq 'quiet') { 'Hidden' } else { 'Normal' }
-    if ($Stage -eq 'target' -and $env:SCENARIO -eq 'client') {
+    $managed = $Stage -eq 'target' -and $env:SCENARIO -eq 'managed'
+    if ($managed) {
+        . "$PSScriptRoot/managed.ps1"
+        $engine = 'msiexec'
+        $run = Start-ManagedUpgrade $Product
+        $process = $run.Process
+        $log = $run.Log
+    } elseif ($Stage -eq 'target' -and $env:SCENARIO -eq 'client') {
         $engine = 'MsiInstallProduct'
         Write-Result 'Running native MsiInstallProduct with full UI, REBOOT=ReallySuppress and an open read handle'
         $arguments = "-NoProfile -STA -File ""$PSScriptRoot\client.ps1"""
@@ -127,7 +134,9 @@ function Invoke-Install($Product, $Mode, $Stage) {
         throw
     } finally {
         Write-Trace $log
+        if ($managed) { $policy = Get-ManagedPolicy $log }
     }
+    if ($managed -and !$policy) { throw 'Restricted installer did not receive the wizard policy' }
     if ($lowSpace) {
         Assert-SpaceRejection $log $exitCode $Mode
         return $log
@@ -177,7 +186,7 @@ function Initialize-Upgrade($Old, $New) {
     Write-Result "Distinct ProductCodes, matching UpgradeCode, same three-field version $same"
     $null = Invoke-Install $Old quiet setup
     Assert-Installed $Old
-    if ($env:SCENARIO -in 'low','service') { return }
+    if ($env:SCENARIO -in 'low','service','managed') { return }
     if ($env:SCENARIO -eq 'stopped') {
         Stop-Service -Name RustDesk
         $deadline = [DateTime]::UtcNow.AddSeconds(30)

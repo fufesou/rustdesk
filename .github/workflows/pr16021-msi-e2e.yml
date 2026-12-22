@@ -22,7 +22,11 @@ defaults:
 jobs:
   candidate:
     name: ${{ matrix.host.arch }} / ${{ matrix.scenario }} / ${{ matrix.ui }}
-    if: github.repository == 'fufesou/rustdesk' && !contains(github.event.head_commit.message, '[screenshots]') && !contains(github.event.head_commit.message, '[review]')
+    if: >-
+      github.repository == 'fufesou/rustdesk' &&
+      !contains(github.event.head_commit.message, '[screenshots]') &&
+      !contains(github.event.head_commit.message, '[review]') &&
+      !contains(github.event.head_commit.message, '[managed]')
     runs-on: ${{ matrix.host.image }}
     timeout-minutes: 15
     strategy:
@@ -91,6 +95,22 @@ jobs:
           path: ${{ runner.temp }}/pr16021-evidence
           if-no-files-found: error
           retention-days: 7
+
+  managed:
+    name: ${{ matrix.host.arch }} / standard user / managed
+    if: github.repository == 'fufesou/rustdesk' && contains(github.event.head_commit.message, '[managed]')
+    runs-on: ${{ matrix.host.image }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        host: *hosts
+    env:
+      VARIANT: standard
+      ARCH: ${{ matrix.host.arch }}
+      SCENARIO: managed
+      MSI_UI: wizard
+    steps: *build-test
 
   review:
     name: ${{ matrix.host.arch }} / ${{ matrix.case.variant }} / review
