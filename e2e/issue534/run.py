@@ -33,7 +33,9 @@ fn open(pcm: &AudioBuffer, _: Format) -> Writer {
 
 impl Writer {
     fn write_output(&mut self, output: &mut [f32]) {
-        assert_eq!(self.0.lock().unwrap().pop_slice(output), output.len());
+        let mut queue = self.0.lock().unwrap();
+        assert!(queue.occupied_len() >= output.len());
+        queue.pop_slice(output);
     }
 }
 """
