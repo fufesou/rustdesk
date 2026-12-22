@@ -12,7 +12,10 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  MSI_SOURCE: '838e9fe8c26c8e2ff4e297914cef692e7f0e2b2f'
+  # Use [on-pr] to build the correction on the original PR head instead of the master fix.
+  MSI_SOURCE: >-
+    ${{ contains(github.event.head_commit.message, '[on-pr]') &&
+        '00be7a20a59bec24741047f22724ca03020dcf64' || '838e9fe8c26c8e2ff4e297914cef692e7f0e2b2f' }}
 
 defaults:
   run:
@@ -21,17 +24,21 @@ defaults:
 jobs:
   candidate:
     name: ${{ matrix.host.arch }} / ${{ matrix.scenario }} / ${{ matrix.ui }}
-    if: github.repository == 'fufesou/rustdesk' && !contains(github.event.head_commit.message, '[client]')
+    if: github.repository == 'fufesou/rustdesk'
     runs-on: ${{ matrix.host.image }}
     timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
         host: &hosts
-          - { image: windows-2022, arch: x86_64 }
-          - { image: windows-11-arm, arch: aarch64 }
+          - &x64 { image: windows-2022, arch: x86_64 }
+          - &arm64 { image: windows-11-arm, arch: aarch64 }
         scenario: [fresh, active, service, stopped, same, low]
         ui: [wizard, quiet]
+        # A file held by the installer client reproduces the screenshot's MSI warning 1610.
+        include:
+          - { host: *x64, scenario: client, ui: wizard }
+          - { host: *arm64, scenario: client, ui: wizard }
     env:
       ARCH: ${{ matrix.host.arch }}
       SCENARIO: ${{ matrix.scenario }}
@@ -75,26 +82,6 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  client:
-    name: ${{ matrix.case.variant }} / ${{ matrix.host.arch }} / installer client / wizard
-    if: github.repository == 'fufesou/rustdesk' && contains(github.event.head_commit.message, '[client]')
-    runs-on: ${{ matrix.host.image }}
-    timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        host: [{ image: windows-11-arm, arch: aarch64 }]
-        case:
-          - { variant: master, source: 'a43ac7886bedd48222df67e86431adf0f838ec29' }
-          - { variant: candidate, source: '838e9fe8c26c8e2ff4e297914cef692e7f0e2b2f' }
-    env:
-      VARIANT: ${{ matrix.case.variant }}
-      ARCH: ${{ matrix.host.arch }}
-      SCENARIO: client
-      MSI_UI: wizard
-      MSI_SOURCE: ${{ matrix.case.source }}
-    steps: *build-test
-
   # Optional negative controls use the same acceptance criteria and should fail on the bug.
   compare:
     name: ${{ matrix.case.variant }} / ${{ matrix.host.arch }} / ${{ matrix.case.scenario }} / ${{ matrix.case.ui }}
@@ -107,6 +94,7 @@ jobs:
         host: *hosts
         case:
           - { variant: master, source: 'a43ac7886bedd48222df67e86431adf0f838ec29', scenario: active, ui: wizard }
+          - { variant: master, source: 'a43ac7886bedd48222df67e86431adf0f838ec29', scenario: client, ui: wizard }
           - { variant: pr, source: 'a940387866c86f0fbfd55eea7d95121a493c2dbd', scenario: low, ui: quiet }
     env:
       VARIANT: ${{ matrix.case.variant }}
