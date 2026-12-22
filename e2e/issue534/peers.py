@@ -21,6 +21,7 @@ SAMPLES = RATE // 10
 TIMEOUT = 60
 SILENCE = 0.003
 TONE = 0.03
+CONSECUTIVE_WINDOWS = 6
 INT16 = 32768
 PHASE = math.tau * FREQUENCY / RATE
 SINE = [math.sin(i * PHASE) for i in range(SAMPLES)]
@@ -149,6 +150,14 @@ def sample_level(recording):
     return 2 * math.hypot(x, y) / (INT16 * SAMPLES)
 
 
+def report_level(label, level):
+    line = f"PASS {label} · {FREQUENCY} Hz amplitude {level:.5f}"
+    print(line, flush=True)
+    if len(sys.argv) == 1:
+        with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a") as summary:
+            print(f"- {line}", file=summary)
+
+
 def measure(label, present):
     args = ["parec", "--device=rd534.monitor", "--channels=1", "--format=s16le",
             "--rate=48000", "--latency-msec=20"]
@@ -159,8 +168,8 @@ def measure(label, present):
             level = sample_level(recorder.stdout)
             matched = level > TONE if present else level < SILENCE
             matches = matches + 1 if matched else 0
-            if matches == 6:
-                print(f"PASS {label} · 997 Hz amplitude {level:.5f}", flush=True)
+            if matches == CONSECUTIVE_WINDOWS:
+                report_level(label, level)
                 return
     raise AssertionError(f"{label} failed, last measured amplitude {level:.5f}")
 

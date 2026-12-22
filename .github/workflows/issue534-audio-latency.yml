@@ -11,7 +11,7 @@ permissions:
   actions: read
 
 concurrency:
-  group: issue534-audio-latency-${{ contains(github.event.head_commit.message, '[peers]') && 'peers' || 'native' }}
+  group: issue534-audio-latency-${{ contains(github.event.head_commit.message, '[peers]') && 'peers' || contains(github.event.head_commit.message, '[playback]') && 'playback' || 'full' }}
   cancel-in-progress: true
 
 env:

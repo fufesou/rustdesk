@@ -122,6 +122,24 @@ def run(binary, pattern, *extra):
     return [line[line.index("issue534 "):] for line in result.stdout.splitlines() if "issue534 " in line]
 
 
+def report_stalls(report, manifest, metrics):
+    rows = {name: {} for name in manifest}
+    for line in metrics:
+        match = re.fullmatch(r"issue534 (\w+) stall_ms=(\d+) lag_after_2s_ms=(\d+)", line)
+        if match:
+            name, stall, lag = match.groups()
+            rows[name][int(stall)] = lag
+    stalls = sorted(rows["master"])
+    if len(stalls) != 3 or any(sorted(row) != stalls for row in rows.values()):
+        raise RuntimeError("Incomplete playback comparison")
+    print("\n### Extra playback lag after two seconds of resumed output (ms)\n", file=report)
+    print("| Source | " + " | ".join(f"{s} ms stall" for s in stalls) + " |", file=report)
+    print("| --- |" + " ---: |" * len(stalls), file=report)
+    for name, row in rows.items():
+        print(f"| {name} | " + " | ".join(row[s] for s in stalls) + " |", file=report)
+    print("\nSequence numbers measure the rendered PCM at the callback, before hardware output.", file=report)
+
+
 def main():
     if os.environ.get("GITHUB_ACTIONS") != "true" or Path.cwd().name != "app":
         raise RuntimeError("Run only inside the workflow's disposable app checkout")
@@ -134,15 +152,16 @@ def main():
         binary = build()
         metrics = run(binary, "issue534_", "--skip", "wall_clock_recovery",
                       "--skip", "ten_minutes_of_uninterrupted_media")
-        for name in manifest:
-            if sum(line.startswith(f"issue534 {name} stall_ms=") for line in metrics) != 3:
-                raise RuntimeError(f"Missing stall measurements for {name}")
+        report_stalls(report, manifest, metrics)
         for name in ("master", "candidate"):
             if name in manifest:
                 run(binary, f"issue534_{name}::ten_minutes_of_uninterrupted_media")
                 metrics.extend(run(binary, f"issue534_{name}::wall_clock_recovery"))
-        print("\n" + "\n".join(f"    {line}" for line in metrics), file=report)
         run(binary, "audio_")
+        print("\nPassed the accelerated ten-minute streams and 38-second real-time checks.", file=report)
+        print("\n<details><summary>Detailed playback measurements</summary>\n", file=report)
+        print("\n".join(f"    {line}" for line in metrics), file=report)
+        print("\n</details>", file=report)
 
 
 if __name__ == "__main__":
