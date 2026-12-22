@@ -5,7 +5,8 @@ on:
 permissions:
   contents: read
 jobs:
-  viewer:
+  windows:
+    name: ${{ contains(github.event.head_commit.message, '[receiver]') && 'receiver' || 'viewer' }} (${{ matrix.runner }}, ${{ matrix.release }})
     if: github.repository == 'fufesou/rustdesk' && contains(github.event.head_commit.message, '[win-motion]')
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 15
@@ -75,6 +76,12 @@ jobs:
           }
           "PYTHONPATH=$((Resolve-Path e2e/pr80).Path)" >> $env:GITHUB_ENV
       - name: Drive the native Flutter viewer on the isolated Windows desktop
+        if: "!contains(github.event.head_commit.message, '[receiver]')"
         env:
           MOTION_RUNNER: ${{ runner.environment }}
         run: python -u e2e/win_viewer.py
+      - name: Drive and measure a real window on the isolated Windows receiver
+        if: contains(github.event.head_commit.message, '[receiver]')
+        env:
+          MOTION_RUNNER: ${{ runner.environment }}
+        run: python -u e2e/win_receiver.py
