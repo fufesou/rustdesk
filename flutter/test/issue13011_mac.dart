@@ -211,7 +211,13 @@ class _Click {
   final _start = _macLog.readAsLinesSync().length;
   final _traceStart = _cursorLog.readAsLinesSync().length;
 
-  List<String> get events => _macLog.readAsLinesSync().skip(_start).toList();
+  // A pinch sends a standalone up that can reach AppKit after the next hover.
+  // Keep the full trace, but start matching this click at its first down.
+  List<String> get events => _macLog
+      .readAsLinesSync()
+      .skip(_start)
+      .skipWhile((s) => s.startsWith('up '))
+      .toList();
   Iterable<String> get edges => _cursorLog
       .readAsLinesSync()
       .skip(_traceStart)

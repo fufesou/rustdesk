@@ -99,7 +99,7 @@ Future<void> _capture(WidgetTester tester, String name) async {
   });
 }
 
-Future<void> _checkTrackpad(WidgetTester tester, _Sender sender) async {
+Future<double> _checkTrackpad(WidgetTester tester, _Sender sender) async {
   final pad = TestPointer(trackpadDevice, PointerDeviceKind.trackpad);
   canvas.update(0, 0, initialScale);
   await tester.pump();
@@ -114,16 +114,20 @@ Future<void> _checkTrackpad(WidgetTester tester, _Sender sender) async {
       () => _macLog.readAsLinesSync().any((s) => s.startsWith('scroll '))));
   record('Trackpad scroll: local=(${canvas.x}, ${canvas.y})');
   expect(Offset(canvas.x, canvas.y), Offset.zero);
+  expect(canvas.scale, initialScale);
   sender.scales.clear();
   await tester.sendEventToBinding(pad.panZoomStart(center));
-  await tester
-      .sendEventToBinding(pad.panZoomUpdate(center, scale: trackpadScale));
+  const halfway = (initialScale + trackpadScale) / 2;
+  for (final scale in [halfway, trackpadScale]) {
+    await tester.sendEventToBinding(pad.panZoomUpdate(center, scale: scale));
+    await tester.pump(frame);
+  }
   await tester.sendEventToBinding(pad.panZoomEnd());
   await tester.pump(kDoubleTapTimeout);
   record(
       'Trackpad scale=$trackpadScale local=${canvas.scale} sent=${sender.scales}');
-  expect(sender.scales, [greaterThan(0), 0]);
-  expect(canvas.scale, initialScale);
+  expect(sender.scales, [greaterThan(0), greaterThan(0), 0]);
+  return canvas.scale;
 }
 
 Future<void> _resizeTo(WidgetTester tester, Size size) async {
@@ -241,7 +245,7 @@ Future<void> _exercise(WidgetTester tester, _Sender sender) async {
   final zooms = await _resizeSequence(tester, mouse);
   await mouse.moveTo(center);
   await _resizeTo(tester, viewport + resize);
-  await _checkTrackpad(tester, sender);
+  final trackpadZoom = await _checkTrackpad(tester, sender);
   await _resizeTo(tester, viewport);
   canvas.update(0, 0, initialScale);
   await tester.pump();
@@ -255,6 +259,8 @@ Future<void> _exercise(WidgetTester tester, _Sender sender) async {
   await mouse.removePointer();
   expect(positions, [0, 0], reason: 'Hover must not move the viewport');
   expect(zooms, everyElement(greaterThan(initialScale)));
+  expect(trackpadZoom, trackpadScale,
+      reason: 'Trackpad pinch must zoom locally');
 }
 
 void main() {
