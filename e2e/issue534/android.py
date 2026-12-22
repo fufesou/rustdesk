@@ -24,6 +24,7 @@ INSTALL_TIMEOUT = 120
 POLL = 0.35
 STALL_MS = 300
 MONITOR_LATENCY_MS = 120
+VOLUME_TIMEOUT = 5
 SCREEN_SIZE = "720x1280"
 SCREEN_DENSITY = "240"
 
@@ -90,18 +91,24 @@ def install(*, host=False):
     adb("forward" if host else "reverse", PORT, PORT)
 
 
-def media_volume(*options):
-    response = shell("cmd", "media_session", "volume", *options, "--get")
+def media_volume():
+    response = shell("cmd", "media_session", "volume", "--get")
     match = re.search(r"volume is (\d+) in range \[\d+\.\.(\d+)\]", response)
     if not match:
         raise RuntimeError("Cannot read Android's media volume")
-    return match.groups()
+    return tuple(map(int, match.groups()))
 
 
 def check_playback(label):
     # Android keeps a separate volume for the output selected by REMOTE_SUBMIX.
     initial, maximum = media_volume()
-    current, _ = media_volume("--set", maximum)
+    if initial < maximum:
+        shell("input", "keyevent", *(["KEYCODE_VOLUME_UP"] * maximum))
+    deadline = time.monotonic() + VOLUME_TIMEOUT
+    current, _ = media_volume()
+    while current != maximum and time.monotonic() < deadline:
+        time.sleep(POLL)
+        current, _ = media_volume()
     print(f"Android media volume {initial} -> {current}/{maximum}", flush=True)
     if current != maximum:
         raise RuntimeError("Android did not apply the requested media volume")

@@ -20,8 +20,8 @@ AUDIO_PERIODS = 120
 PLAYBACK_SINK = "rd534_incoming"
 
 
-def wait_for_command(expected):
-    if not select.select([sys.stdin], [], [], UI_TIMEOUT)[0]:
+def wait_for_command(expected, *, timeout=UI_TIMEOUT):
+    if not select.select([sys.stdin], [], [], timeout)[0]:
         raise TimeoutError(f"Timed out waiting for {expected}")
     if sys.stdin.readline().strip() != expected:
         raise RuntimeError(f"Expected {expected} from the Android test")
@@ -70,7 +70,7 @@ def caller():
             try:
                 wait_for_command("call")
                 start_call()
-                wait_for_command("hangup")
+                wait_for_command("hangup", timeout=UI_TIMEOUT + peers.TIMEOUT)
                 shortcut()
                 wait_for_command("exit")
             except Exception:
