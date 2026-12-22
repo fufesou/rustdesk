@@ -111,6 +111,9 @@ function Initialize-Upgrade($Old, $New) {
     if ($Old.ProductCode -eq $New.ProductCode -or $Old.UpgradeCode -ne $New.UpgradeCode) {
         throw 'Test requires distinct products in the same upgrade family'
     }
+    $same = ([version]$Old.ProductVersion).ToString(3) -eq ([version]$New.ProductVersion).ToString(3)
+    if ($same -ne ($env:SCENARIO -eq 'same')) { throw 'Unexpected source and target version relationship' }
+    Write-Result "Distinct ProductCodes, matching UpgradeCode, same three-field version $same"
     $null = Invoke-Install $Old quiet setup
     Assert-Installed $Old
     if ($env:SCENARIO -eq 'stopped') {
@@ -139,7 +142,8 @@ function Test-Upgrade($File) {
     Initialize-Loopback
     $new = Read-Product $File
     if ($env:SCENARIO -ne 'fresh') {
-        $old = Read-Product "$env:RUNNER_TEMP/1.4.8.msi"
+        $previous = if ($env:SCENARIO -eq 'same') { '1.4.9' } else { '1.4.8' }
+        $old = Read-Product "$env:RUNNER_TEMP/$previous.msi"
         Initialize-Upgrade $old $new
     }
     $log = Invoke-Install $new $env:MSI_UI target
@@ -152,5 +156,14 @@ function Test-Upgrade($File) {
         if ($msi.ProductState($old.ProductCode) -ne -1) { throw 'Old product still registered' }
     }
     Assert-Installed $new
+    if ($env:MSI_SOURCE) {
+        $payload = Get-ChildItem -LiteralPath "$env:RUNNER_TEMP/application" -Recurse -File -Filter RustDesk.exe
+        foreach ($binary in 'RustDesk.exe','librustdesk.dll') {
+            $expected = Get-FileHash -LiteralPath (Join-Path $payload.DirectoryName $binary)
+            $actual = Get-FileHash -LiteralPath (Join-Path (Split-Path $installedExe) $binary)
+            if ($actual.Hash -ne $expected.Hash) { throw "Installed $binary differs from the target payload" }
+        }
+        Write-Result 'Verified installed RustDesk.exe and librustdesk.dll against the target payload'
+    }
     Write-Result 'PASS validation, user interaction, exit code and installed state'
 }

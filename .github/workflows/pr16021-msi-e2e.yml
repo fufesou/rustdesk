@@ -8,7 +8,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: pr16021-msi-reboot
+  group: pr16021-msi-packages
   cancel-in-progress: true
 
 defaults:
@@ -18,13 +18,13 @@ defaults:
 jobs:
   reference:
     name: Official ${{ matrix.host.arch }} / ${{ matrix.scenario }} / ${{ matrix.ui }}
-    if: github.repository == 'fufesou/rustdesk'
+    if: github.repository == 'fufesou/rustdesk' && contains(github.event.head_commit.message, '[official]')
     runs-on: ${{ matrix.host.image }}
     timeout-minutes: 12
     strategy:
       fail-fast: false
       matrix:
-        host:
+        host: &hosts
           - { image: windows-2022, arch: x86_64 }
           - { image: windows-11-arm, arch: aarch64 }
         scenario: [fresh, active, stopped]
@@ -34,26 +34,71 @@ jobs:
       SCENARIO: ${{ matrix.scenario }}
       MSI_UI: ${{ matrix.ui }}
     steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+      - &scripts
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
         with:
           sparse-checkout: e2e/pr16021
           persist-credentials: false
-      - name: Fetch signed installers and verify release digests
+      - &releases
+        name: Fetch signed installers and verify release digests
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           . ./e2e/pr16021/install.ps1
           Get-ReleaseMsi '1.4.9'
-          if ($env:SCENARIO -ne 'fresh') { Get-ReleaseMsi '1.4.8' }
+          if ($env:SCENARIO -notin 'fresh','same') { Get-ReleaseMsi '1.4.8' }
       - name: Exercise the PR command and check the native result
         run: |
           . ./e2e/pr16021/install.ps1
           Test-Upgrade "$env:RUNNER_TEMP/1.4.9.msi"
-      - name: Retain sanitized observations
+      - &evidence
+        name: Retain sanitized observations
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: reference-${{ env.ARCH }}-${{ env.SCENARIO }}-${{ env.MSI_UI }}-${{ github.run_attempt }}
+          name: ${{ env.VARIANT || 'official' }}-${{ env.ARCH }}-${{ env.SCENARIO }}-${{ env.MSI_UI }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/pr16021-evidence
           if-no-files-found: error
           retention-days: 7
+
+  compare:
+    name: ${{ matrix.case.variant }} / ${{ matrix.host.arch }} / ${{ matrix.case.scenario }} / ${{ matrix.case.ui }}
+    if: github.repository == 'fufesou/rustdesk'
+    runs-on: ${{ matrix.host.image }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        host: *hosts
+        case:
+          - { variant: prior, source: '1fe451c2e819e95cb09a00b36b3efdc132df3cb7', scenario: active, ui: wizard }
+          - { variant: pr, source: 'a940387866c86f0fbfd55eea7d95121a493c2dbd', scenario: active, ui: wizard }
+          - { variant: master, source: &master 'a43ac7886bedd48222df67e86431adf0f838ec29', scenario: active, ui: wizard }
+          - { variant: master, source: *master, scenario: same, ui: quiet }
+    env:
+      VARIANT: ${{ matrix.case.variant }}
+      ARCH: ${{ matrix.host.arch }}
+      SCENARIO: ${{ matrix.case.scenario }}
+      MSI_UI: ${{ matrix.case.ui }}
+      MSI_SOURCE: ${{ matrix.case.source }}
+    steps: &build-test
+      - *scripts
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          ref: ${{ env.MSI_SOURCE }}
+          path: app
+          sparse-checkout: res/msi
+          persist-credentials: false
+      - uses: microsoft/setup-msbuild@6fb02220983dee41ce7ae257b6f4d8f9bf5ed4ce # v2
+        with:
+          msbuild-architecture: ${{ matrix.host.arch == 'aarch64' && 'arm64' || 'x86' }}
+      - *releases
+      - name: Build the selected installer around the verified 1.4.9 payload
+        run: |
+          . ./e2e/pr16021/build.ps1
+          New-TestPackage
+      - name: Check dialogs, validation, exit and installed state
+        run: |
+          . ./e2e/pr16021/install.ps1
+          Test-Upgrade "$env:RUNNER_TEMP/test.msi"
+      - *evidence
