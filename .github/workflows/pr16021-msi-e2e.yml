@@ -8,7 +8,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: pr16021-msi-packages
+  group: pr16021-msi-${{ contains(github.event.head_commit.message, '[disk]') && 'space' || 'packages' }}
   cancel-in-progress: true
 
 defaults:
@@ -63,7 +63,7 @@ jobs:
 
   compare:
     name: ${{ matrix.case.variant }} / ${{ matrix.host.arch }} / ${{ matrix.case.scenario }} / ${{ matrix.case.ui }}
-    if: github.repository == 'fufesou/rustdesk'
+    if: github.repository == 'fufesou/rustdesk' && contains(github.event.head_commit.message, '[compare]')
     runs-on: ${{ matrix.host.image }}
     timeout-minutes: 15
     strategy:
@@ -102,3 +102,24 @@ jobs:
           . ./e2e/pr16021/install.ps1
           Test-Upgrade "$env:RUNNER_TEMP/test.msi"
       - *evidence
+
+  disk:
+    name: ${{ matrix.case.variant }} / ${{ matrix.host.arch }} / low / ${{ matrix.case.ui }}
+    if: github.repository == 'fufesou/rustdesk' && contains(github.event.head_commit.message, '[disk]')
+    runs-on: ${{ matrix.host.image }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        host: *hosts
+        case:
+          - { variant: master, source: *master, ui: wizard }
+          - { variant: master, source: *master, ui: quiet }
+          - { variant: pr, source: 'a940387866c86f0fbfd55eea7d95121a493c2dbd', ui: quiet }
+    env:
+      VARIANT: ${{ matrix.case.variant }}
+      ARCH: ${{ matrix.host.arch }}
+      SCENARIO: low
+      MSI_UI: ${{ matrix.case.ui }}
+      MSI_SOURCE: ${{ matrix.case.source }}
+    steps: *build-test
