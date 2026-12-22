@@ -170,9 +170,6 @@ TAP_SEQUENCE = ("fresh touch tap", "mouse control", "touch tap", "repeated touch
 
 def selected_groups(version):
     profile = os.environ["PEER_SUITE"]
-    individual = ("tap", "motion", "stop", "primary", "drag", "rest", "release", "hold")
-    if profile in individual:
-        return (GROUPS[individual.index(profile)],)
     if profile == "full":
         return GROUPS
     if profile != "tap-and-release":
@@ -184,28 +181,12 @@ def selected_groups(version):
     return groups
 
 
-def focus_kind():
-    lines = peer.shell("dumpsys", "window").splitlines()
-    focus = next((s for s in lines if "mCurrentFocus=" in s), "")
-    # Do not print arbitrary window titles from the receiver.
-    classes = {
-        "NotificationShade": "shade",
-        "com.android.systemui": "system UI",
-        "org.rustdesk.test": "touch target",
-        ime.APP: "receiver",
-        "Launcher": "home",
-        "PermissionController": "permissions",
-        "null": "no focus",
-    }
-    return next((kind for key, kind in classes.items() if key in focus), "other window")
-
-
 def observe(suite, group):
     probes = {name: (sequence, expected) for name, sequence, expected in gestures()}
     order = group if group == TAP_SEQUENCE else ("mouse control", *group)
     for name in order:
         if not peer.target_focused():
-            raise AssertionError(f"Target lost focus before {name} to {focus_kind()}")
+            raise AssertionError("Target lost focus before " + name)
         before = peer.events()
         sequence, expected = probes[name]
         dispatch(sequence)
@@ -213,7 +194,7 @@ def observe(suite, group):
         if after[:len(before)] != before:
             raise AssertionError("Target events lost during " + name)
         if not peer.target_focused():
-            raise AssertionError(f"Target lost focus during {name} to {focus_kind()}")
+            raise AssertionError("Target lost focus during " + name)
         observed = after[len(before):]
         valid = matches(expected, observed)
         if name == "mouse control":
@@ -245,8 +226,7 @@ def compare(resources, version):
     port = peer.share(version)
     suite = Comparison("17431", CONTROLLER_API, ime.DENSITY)
     device = run.setup_device(resources, suite)
-    # Use the same controller order as in the earlier isolated jobs.
-    for label in reversed(run.BUILDS):
+    for label in run.BUILDS:
         suite.label = label
         for group in selected_groups(version):
             isolated(suite, group, port)
