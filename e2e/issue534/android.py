@@ -23,6 +23,7 @@ WAIT = 60
 INSTALL_TIMEOUT = 120
 POLL = 0.35
 STALL_MS = 300
+CANDIDATE_PAUSES = 3
 MONITOR_LATENCY_MS = 120
 SCREEN_SIZE = "720x1280"
 SCREEN_DENSITY = "240"
@@ -194,6 +195,11 @@ def pause():
         raise AssertionError("Process or connection changed during playback pause")
 
 
+def verify_recoveries(role):
+    for _ in range(CANDIDATE_PAUSES if role == "candidate" else 1):
+        markers.verify_recovery(pause, baseline=role == "master")
+
+
 def diagnostics():
     log = shell("logcat", "-d", "-t", "2000")
     flags = ("recved audio format", "Failed to start audio playback", "AudioTrack",
@@ -216,7 +222,7 @@ def main():
         try:
             connect(password)
             pid = app_pid()
-            markers.verify_recovery(pause, baseline=os.environ["RECEIVER"] == "master")
+            verify_recoveries(os.environ["RECEIVER"])
             peers.measure("Android after pause", True)
             if app_pid() != pid or not peers.connected():
                 raise AssertionError("The session restarted during recovery")
