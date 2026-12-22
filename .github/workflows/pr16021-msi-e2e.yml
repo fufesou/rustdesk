@@ -10,7 +10,8 @@ permissions:
 
 concurrency:
   group: >-
-    pr16021-msi-${{ contains(github.event.head_commit.message, '[exit]') && 'exit' ||
+    pr16021-msi-${{ contains(github.event.head_commit.message, '[peers]') && 'peers' ||
+    contains(github.event.head_commit.message, '[exit]') && 'exit' ||
     contains(github.event.head_commit.message, '[consent]') && 'consent' ||
     contains(github.event.head_commit.message, '[marker]') && 'marker' ||
     contains(github.event.head_commit.message, '[screenshots]') && 'captures' ||
@@ -35,6 +36,7 @@ jobs:
       !contains(github.event.head_commit.message, '[marker]') &&
       !contains(github.event.head_commit.message, '[consent]') &&
       !contains(github.event.head_commit.message, '[exit]') &&
+      !contains(github.event.head_commit.message, '[peers]') &&
       !contains(github.event.head_commit.message, '[managed]')
     runs-on: ${{ matrix.host.image }}
     timeout-minutes: 15
@@ -97,6 +99,9 @@ jobs:
               Test-AdministratorConsent $package
           } elseif ($env:VARIANT -in 'exit','exit-same') {
               Test-ClassicExit $package
+          } elseif ($env:VARIANT -match '^(transfer|lock)-(before|fixed)$') {
+              . ./e2e/pr16021/peers.ps1
+              Test-PeerCancellation $package
           } elseif ($env:REVIEW_POLICY -cin 'disable','DISABLE') {
               Test-AlternateSpelling $package
           } elseif ($env:CAPTURE_MSI) {
@@ -183,6 +188,24 @@ jobs:
       ARCH: ${{ matrix.host.arch }}
       SCENARIO: managed
       MSI_UI: wizard
+    steps: *build-test
+
+  peers:
+    name: ${{ matrix.host.arch }} / ${{ matrix.case.variant }} / loopback
+    if: github.repository == 'fufesou/rustdesk' && contains(github.event.head_commit.message, '[peers]')
+    runs-on: ${{ matrix.host.image }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        host: *hosts
+        case:
+          - { variant: transfer-before, source: &broad 'c9a62b0c2a9b76c6b8f609006893cd6eed0cc068' }
+          - { variant: transfer-fixed, source: *pr }
+          - { variant: lock-before, source: *broad }
+          - { variant: lock-fixed, source: *pr }
+    env: { VARIANT: "${{ matrix.case.variant }}", MSI_SOURCE: "${{ matrix.case.source }}",
+           ARCH: "${{ matrix.host.arch }}", SCENARIO: managed, MSI_UI: wizard }
     steps: *build-test
 
   managed:

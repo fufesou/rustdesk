@@ -24,7 +24,7 @@ function Invoke-ClassicPrompt($Buttons, $Actions) {
     $windows = @(Get-DisplayedRustDeskMain)
     if ($windows.Count -ne 1) { throw "Expected a visible installed main window at FilesInUse, found $($windows.Count)" }
     Write-Result 'Classic FilesInUse displayed with the installed RustDesk main window still visible'
-    if ($env:VARIANT -in 'exit','exit-same','transfer-fixed','lock-fixed') {
+    if ($env:VARIANT -in 'exit','exit-same' -or $env:VARIANT -match '^(transfer|lock)-(before|fixed)$') {
         $exitButton[0].Press()
         return 'FilesInUse Exit'
     }
