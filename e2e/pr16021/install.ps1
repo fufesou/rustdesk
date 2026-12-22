@@ -150,7 +150,7 @@ function Invoke-Install($Product, $Mode, $Stage) {
         Write-Trace $log
         if ($managed) { $policy = Get-ManagedPolicy $log }
     }
-    if ($managed -and !$policy) { throw 'Restricted installer did not receive the wizard policy' }
+    if ($managed -and $env:VARIANT -ne 'master-stopped' -and !$policy) { throw 'Restricted installer did not receive the wizard policy' }
     if ($Stage -eq 'target') { Assert-RestartScope $log }
     if ($lowSpace) {
         Assert-SpaceRejection $log $exitCode $Mode
@@ -199,10 +199,14 @@ function Initialize-Upgrade($Old, $New) {
     $same = ([version]$Old.ProductVersion).ToString(3) -eq ([version]$New.ProductVersion).ToString(3)
     if ($same -ne ($env:SCENARIO -eq 'same')) { throw 'Unexpected source and target version relationship' }
     Write-Result "Distinct ProductCodes, matching UpgradeCode, same three-field version $same"
-    $null = Invoke-Install $Old quiet setup
+    $setup = if ($env:VARIANT -eq 'both-assigned') {
+        . "$PSScriptRoot/managed.ps1"
+        Read-Product (Publish-TestMsi $Old 'previous')
+    } else { $Old }
+    $null = Invoke-Install $setup quiet setup
     Assert-Installed $Old
-    if ($env:SCENARIO -in 'low','service','managed') { return }
-    if ($env:SCENARIO -eq 'stopped') {
+    if ($env:SCENARIO -in 'low','service') { return }
+    if ($env:SCENARIO -eq 'stopped' -or $env:VARIANT -in 'pr-stopped','master-stopped') {
         Stop-Service -Name RustDesk
         $deadline = [DateTime]::UtcNow.AddSeconds(30)
         while ([Diagnostics.Process]::GetProcessesByName('rustdesk').Count -gt 0) {
@@ -212,6 +216,7 @@ function Initialize-Upgrade($Old, $New) {
         Write-Result 'Old service stopped and RustDesk processes exited'
         return
     }
+    if ($env:SCENARIO -eq 'managed') { return }
     $app = Start-Process -FilePath $installedExe -WindowStyle Normal -PassThru
     $deadline = [DateTime]::UtcNow.AddSeconds(30)
     while ($app.MainWindowHandle -eq [IntPtr]::Zero) {
