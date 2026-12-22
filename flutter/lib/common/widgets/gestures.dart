@@ -21,6 +21,12 @@ class CustomTouchGestureRecognizer extends ScaleGestureRecognizer {
     _init();
   }
 
+  // ScaleGestureRecognizer accepts trackpad events even for touch-only devices.
+  @override
+  bool isPointerPanZoomAllowed(PointerPanZoomStartEvent event) =>
+      (supportedDevices?.contains(event.kind) ?? true) &&
+      super.isPointerPanZoomAllowed(event);
+
   // oneFingerPan
   GestureDragStartCallback? onOneFingerPanStart;
   GestureDragUpdateCallback? onOneFingerPanUpdate;
