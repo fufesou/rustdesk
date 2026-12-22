@@ -1920,8 +1920,14 @@ class InputModel {
       // In relative mouse mode, send button events without position.
       // Use _relativeMouse.enabled.value consistently with the guard above.
       if (_relativeMouse.enabled.value) {
-        _relativeMouse
-            .sendRelativeMouseButton(_getMouseEvent(e, _kMouseEventDown));
+        final event = _getMouseEvent(e, _kMouseEventDown);
+        final buttons = event['buttons'] as int;
+        if (isAndroid &&
+            keyboardPerm &&
+            mouseButtonsToPeer(buttons).isNotEmpty) {
+          _pressedMouseButtons |= buttons;
+        }
+        _relativeMouse.sendRelativeMouseButton(event);
       } else {
         final canvasPosition = _pointerPositionForRemoteCanvas(e);
         handleMouse(_getMouseEvent(e, _kMouseEventDown), canvasPosition);
@@ -1929,8 +1935,36 @@ class InputModel {
     }
   }
 
-  void onPointUpImage(PointerUpEvent e) {
+  void onPointCancelImage(PointerCancelEvent e) {
+    if (e.kind != ui.PointerDeviceKind.mouse) return;
+    _lastButtons = 0;
+    _releasePressedMouseButtons(_pressedMouseButtons);
+  }
+
+  void _releasePressedMouseButtons(int buttons) {
+    // Button-up has no position. It must finish a forwarded down even if
+    // the pointer left the canvas or the peer took cursor control.
+    while (buttons != 0) {
+      final button = buttons & -buttons;
+      _pressedMouseButtons &= ~button;
+      buttons &= ~button;
+      bind.sessionSendMouse(
+          sessionId: sessionId,
+          msg: json.encode(modify({
+            'type': kMouseEventTypeUp,
+            'buttons': mouseButtonsToPeer(button),
+          })));
+    }
+  }
+
+  void onPointUpImage(PointerEvent e) {
     if (isDesktop) _queryOtherWindowCoords = false;
+    if (isAndroid && e.kind == ui.PointerDeviceKind.mouse) {
+      // An Android touchpad up can still report other held buttons.
+      _lastButtons = e.buttons;
+      _releasePressedMouseButtons(_pressedMouseButtons & ~e.buttons);
+      return;
+    }
     if (isViewOnly && !showMyCursor) return;
     if (isViewCamera) return;
 
@@ -2316,7 +2350,7 @@ class InputModel {
 
     if (buttons is int) {
       evt['buttons'] = mouseButtonsToPeer(buttons);
-      if ((isDesktop || isWebDesktop) &&
+      if ((isDesktop || isWebDesktop || isAndroid) &&
           type == kMouseEventTypeDown &&
           evt['buttons'] != '') {
         _pressedMouseButtons |= buttons;
@@ -2340,6 +2374,10 @@ class InputModel {
     bool moveCanvas = true,
     bool edgeScroll = false,
   }) {
+    if (isAndroid && evt['type'] == _kMouseEventUp) {
+      _releasePressedMouseButtons(_pressedMouseButtons & ~_lastButtons);
+      return null;
+    }
     final evtToPeer = processEventToPeer(evt, offset,
         onExit: onExit, moveCanvas: moveCanvas, edgeScroll: edgeScroll);
     if (evtToPeer != null) {
