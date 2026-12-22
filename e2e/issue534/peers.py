@@ -81,8 +81,26 @@ def binary(version):
     return (BUNDLE / version / "peer").resolve(strict=True)
 
 
+def desktop_status():
+    logs = Path.home() / ".local/share/logs/RustDesk"
+    flags = ("handle_peer_info :", "pa monitor:", "recved audio format",
+             "Failed to start audio playback", "Could not create simple pulse")
+    counts = dict.fromkeys(flags, 0)
+    for path in logs.rglob("*.log"):
+        data = path.read_text(errors="replace")
+        for flag in flags:
+            counts[flag] += data.count(flag)
+    streams = {kind: len(command("pactl", "list", "short", kind).splitlines())
+               for kind in ("sink-inputs", "source-outputs")}
+    print(f"Desktop status direct={connected()} {streams} {counts}", flush=True)
+
+
 def host(version):
     configure(True)
+    sessions = command("loginctl", "list-sessions", "--no-legend").splitlines()
+    if not any("rdhost" in row.split() and command("loginctl", "show-session", row.split()[0],
+               "-p", "State", "--value") == "active" for row in sessions):
+        raise RuntimeError("The audio host needs an active login session")
     password = sys.stdin.readline().strip()
     if not password:
         raise ValueError("Missing temporary password")
@@ -94,11 +112,13 @@ def host(version):
             block.tofile(data)
     audio = ["paplay", "--raw", "--channels=1", "--format=s16le", "--rate=48000", str(signal)]
     with running(audio, stdin=subprocess.DEVNULL) as tone:
+        measure("isolated host", True)
         with running([binary(version), "--server"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                      stderr=subprocess.DEVNULL) as server:
             while sys.stdin.read(1):
                 if tone.poll() is not None or server.poll() is not None:
                     raise RuntimeError("The test host or tone generator exited")
+                desktop_status()
 
 
 def sample_level(recording):
@@ -176,7 +196,9 @@ def controller():
     sender = os.environ["HOST_VERSION"]
     viewer = os.environ["VIEWER_VERSION"]
     password = secrets.token_hex(16)
-    args = ["sudo", "-H", "-u", "rdhost", "--", "env", "-i", "HOME=/home/rdhost",
+    # RustDesk waits for a logged-in desktop before opening the capture IPC.
+    args = ["sudo", "systemd-run", "--uid=rdhost", "--property=PAMName=login", "--quiet",
+            "--wait", "--pipe", "--collect", "/usr/bin/env", "-i", "HOME=/home/rdhost",
             "USER=rdhost", "LOGNAME=rdhost", "PATH=/usr/bin:/bin", "LANG=C.UTF-8",
             "XDG_RUNTIME_DIR=/home/rdhost/.rd534-runtime", "dbus-run-session", "--", "xvfb-run", "-n",
             "92", *DISPLAY_ARGS, sys.executable, __file__, sender]
@@ -189,11 +211,17 @@ def controller():
                 raise TimeoutError("RustDesk host did not start the direct listener")
             time.sleep(0.25)
         measure("isolated controller", False)
-        for number in (1, 2):
-            verify_session(viewer, password, number)
-        server.stdin.close()
-        if server.wait(timeout=25) != 0:
-            raise RuntimeError("Host did not shut down cleanly")
+        try:
+            for number in (1, 2):
+                verify_session(viewer, password, number)
+        except Exception:
+            desktop_status()
+            server.stdin.write("?")
+            raise
+        finally:
+            server.stdin.close()
+            if server.wait(timeout=25) != 0:
+                raise RuntimeError("Host did not shut down cleanly")
     with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a") as summary:
         print(f"\nVerified {sender} to {viewer} with isolated audio and reconnect.", file=summary)
         if viewer == "source":
