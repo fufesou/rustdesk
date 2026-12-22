@@ -532,12 +532,14 @@ class _RawTouchGestureDetectorRegionState
         };
 
   makeGestures(BuildContext context) {
+    final devices = isIOS && !widget.isCamera ? kTouchBasedDeviceKinds : null;
     return <Type, GestureRecognizerFactory>{
       // Official
       TapGestureRecognizer:
           GestureRecognizerFactoryWithHandlers<TapGestureRecognizer>(
               () => TapGestureRecognizer(), (instance) {
         instance
+          ..supportedDevices = devices
           ..onTapDown = onTapDown
           ..onTapUp = onTapUp
           ..onTap = onTap;
@@ -546,6 +548,7 @@ class _RawTouchGestureDetectorRegionState
           GestureRecognizerFactoryWithHandlers<DoubleTapGestureRecognizer>(
               () => DoubleTapGestureRecognizer(), (instance) {
         instance
+          ..supportedDevices = devices
           ..onDoubleTapDown = onDoubleTapDown
           ..onDoubleTap = onDoubleTap;
       }),
@@ -553,6 +556,7 @@ class _RawTouchGestureDetectorRegionState
           GestureRecognizerFactoryWithHandlers<LongPressGestureRecognizer>(
               () => LongPressGestureRecognizer(), (instance) {
         instance
+          ..supportedDevices = devices
           ..onLongPressDown = onLongPressDown
           ..onLongPressUp = onLongPressUp
           ..onLongPress = onLongPress
@@ -563,6 +567,7 @@ class _RawTouchGestureDetectorRegionState
           GestureRecognizerFactoryWithHandlers<HoldTapMoveGestureRecognizer>(
               () => HoldTapMoveGestureRecognizer(),
               (instance) => instance
+                ..supportedDevices = devices
                 ..onHoldDragStart = onHoldDragStart
                 ..onHoldDragUpdate = onHoldDragUpdate
                 ..onHoldDragCancel = onHoldDragEnd
@@ -571,6 +576,7 @@ class _RawTouchGestureDetectorRegionState
           GestureRecognizerFactoryWithHandlers<DoubleFinerTapGestureRecognizer>(
               () => DoubleFinerTapGestureRecognizer(), (instance) {
         instance
+          ..supportedDevices = devices
           ..onDoubleFinerTap = onDoubleFinerTap
           ..onDoubleFinerTapDown = onDoubleFinerTapDown;
       }),
@@ -580,6 +586,7 @@ class _RawTouchGestureDetectorRegionState
         instance.onOneFingerPanStart =
             (DragStartDetails d) => onOneFingerPanStart(context, d);
         instance
+          ..supportedDevices = devices
           ..onOneFingerPanUpdate = onOneFingerPanUpdate
           ..onOneFingerPanEnd = onOneFingerPanEnd
           ..onOneFingerPanCancel = onOneFingerPanCancel

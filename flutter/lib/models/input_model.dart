@@ -2338,7 +2338,8 @@ class InputModel {
       type,
       onExit: onExit,
       buttons: evt['buttons'],
-      moveCanvas: moveCanvas,
+      // A click uses the last hover position. Keep the iOS canvas under it.
+      moveCanvas: moveCanvas && !isIOS,
       edgeScroll: edgeScroll,
     );
     if (pos == null) {
