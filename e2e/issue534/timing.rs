@@ -21,6 +21,7 @@ const DELIVERY_CASES: [(usize, usize, bool); 6] = [
 ];
 const FIRST_FIX: &str = "initial_fix";
 const PREVIOUS_FIX: &str = "previous_fix";
+const THRESHOLD_FIX: &str = "threshold_fix";
 
 fn callbacks(frames: usize) -> Stream {
     let mut stream = Stream::new(STEREO);
@@ -29,28 +30,29 @@ fn callbacks(frames: usize) -> Stream {
 }
 
 #[test]
-fn interrupted_restart_after_a_large_delay() {
-    const STALL: usize = 300 / BLOCK_MS;
-    const FIRST_BURSTS_MS: [usize; 2] = [20, 200];
-    for first in FIRST_BURSTS_MS {
+fn interrupted_restart_after_delayed_packets() {
+    const RESTARTS_MS: [(usize, usize); 4] = [(120, 20), (120, 200), (300, 20), (300, 200)];
+    for (stall, first) in RESTARTS_MS {
         let mut stream = Stream::new(STEREO);
         stream.advance(SECOND);
-        for _ in 0..STALL {
+        for _ in 0..stall / BLOCK_MS {
             stream.consume();
         }
         stream.advance(first / BLOCK_MS);
         // Half a packet without input interrupts playback inside one 20 ms marker.
         stream.output.resize(PACKET / 2 * STEREO.channels, 0.0);
         stream.consume();
-        for _ in 0..STALL {
+        for _ in 0..stall / BLOCK_MS {
             stream.submit();
         }
         stream.advance(1);
         stream.output.resize(PACKET * STEREO.channels, 0.0);
         stream.advance(RECOVERY_BLOCKS - first / BLOCK_MS - 1);
         let lag = stream.lag_ms();
-        println!("issue534 {LABEL} staged first_ms={first} lag_after_2s_ms={lag}");
-        let late = AFFECTED || matches!(LABEL, PREVIOUS_FIX | "before_deadline_fix");
+        println!("issue534 {LABEL} staged stall_ms={stall} first_ms={first} lag_after_2s_ms={lag}");
+        let late = AFFECTED
+            || matches!(LABEL, PREVIOUS_FIX | "before_deadline_fix")
+            || (LABEL == THRESHOLD_FIX && stall == 120);
         assert_eq!(lag > MAX_LAG_MS, late);
     }
 }
@@ -263,9 +265,9 @@ fn verify_gaps((delay, period, early): (usize, usize, bool), gaps: [usize; EVENT
     assert!(gaps[0] >= delay - BLOCK_MS);
     if LABEL == FIRST_FIX || (early && LABEL == PREVIOUS_FIX) {
         assert!(gaps[1..].iter().all(|&gap| gap >= BLOCK_MS));
-    } else if (!AFFECTED && (delay, period, early) == OVER_BUDGET)
-        || (LABEL == "candidate" && (delay, period, early) == LARGE_REPEATED_DELAY)
-    {
+    } else if LABEL == THRESHOLD_FIX && (delay, period, early) == LARGE_REPEATED_DELAY {
+        assert!(gaps[1..].iter().all(|&gap| gap + HEADROOM_MS == gaps[0]));
+    } else if !AFFECTED && (delay, period, early) == OVER_BUDGET {
         // After catch-up, the next late delivery can use only the retained audio.
         assert!(gaps[1..].iter().all(|&gap| gap + HEADROOM_MS <= gaps[0]));
     } else {

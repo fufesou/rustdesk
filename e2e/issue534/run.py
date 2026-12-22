@@ -15,8 +15,9 @@ CONTROLS = {
     "initial_fix": "851e2560b2d254d52dad5bc166fbb979eb05bfae",
     "previous_fix": "edd8b424cc0ea100970a432a773828d716960698",
     "before_deadline_fix": "347d1024e0d0e350a1f3fa490ffcfeeffdc2c575",
+    "threshold_fix": "fbb2702efca649c60182440c0756933e9c944efb",
 }
-EARLIER_FIXES = ("initial_fix", "previous_fix", "before_deadline_fix")
+EARLIER_FIXES = ("initial_fix", "previous_fix", "before_deadline_fix", "threshold_fix")
 TIMING_CASES = ("master", *EARLIER_FIXES, "candidate")
 STALLS_MS = [100, 120, 200, 300, 1000]
 TIMEOUT = 60
