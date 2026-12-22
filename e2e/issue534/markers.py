@@ -37,10 +37,15 @@ def marked_tone():
                             * math.sin(peers.PHASE * i)) for i in range(length)))
 
 
-def phase(levels, start):
+def phase(levels, start, device):
     segment = levels[start:start + PERIOD]
-    if len(segment) != PERIOD or min(segment) < peers.SILENCE:
-        raise AssertionError("Incomplete or silent marker period")
+    if len(segment) != PERIOD:
+        raise AssertionError(f"{device} at {start} has {len(segment)} of {PERIOD} windows")
+    silent = sum(level < peers.SILENCE for level in segment)
+    print(f"{device} at {start} · range {min(segment):.5f} to {max(segment):.5f} · "
+          f"{silent} silent windows · longest gap {longest_gap(segment)} ms", flush=True)
+    if silent:
+        raise AssertionError(f"Silent marker period on {device} at {start}")
     component = sum(level * cmath.exp(1j * math.tau * i / PERIOD)
                     for i, level in enumerate(segment, start))
     depth = 2 * abs(component) / sum(segment)
@@ -54,10 +59,10 @@ def compare(host, viewer, interval, *, baseline=False):
     gap = longest_gap(viewer[before:after])
     if not MIN_GAP_MS <= gap < PERIOD_MS // 2 or min(host[before:after]) < peers.SILENCE:
         raise AssertionError(f"Expected an output-only gap, measured {gap} ms")
-    original = phase(viewer, before - PERIOD) / phase(host, before - PERIOD)
+    original = phase(viewer, before - PERIOD, "Android") / phase(host, before - PERIOD, "Linux")
     measurements = []
     for start in (after, after + PERIOD):
-        resumed = phase(viewer, start) / phase(host, start)
+        resumed = phase(viewer, start, "Android") / phase(host, start, "Linux")
         measurements.append(cmath.phase(resumed / original) * PERIOD_MS / math.tau)
     print(f"Output gap {gap} ms, change in audio delay {measurements} ms", flush=True)
     if baseline and not all(delta > MAX_EXTRA_MS for delta in measurements):

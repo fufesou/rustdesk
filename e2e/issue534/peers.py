@@ -167,15 +167,20 @@ def measure(label, present):
             "--rate=48000", "--latency-msec=20"]
     deadline = time.monotonic() + TIMEOUT
     matches = 0
+    longest = 0
+    peak = 0.0
     with running(args, stdout=subprocess.PIPE) as recorder:
         while time.monotonic() < deadline:
             level = sample_level(recorder.stdout)
+            peak = max(peak, level)
             matched = level > TONE if present else level < SILENCE
             matches = matches + 1 if matched else 0
+            longest = max(longest, matches)
             if matches == CONSECUTIVE_WINDOWS:
                 report_level(label, level)
                 return
-    raise AssertionError(f"{label} failed, last measured amplitude {level:.5f}")
+    raise AssertionError(f"{label} failed, peak {peak:.5f}, longest match "
+                         f"{longest} of {CONSECUTIVE_WINDOWS} windows")
 
 
 def session_window():
