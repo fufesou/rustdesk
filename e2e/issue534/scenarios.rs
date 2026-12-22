@@ -8,6 +8,7 @@ const SHORT_STALL: usize = 3;
 const MEDIA_MINUTES: usize = 10;
 const SECONDS_PER_MINUTE: usize = 60;
 const CLOCK_SECONDS: usize = 38;
+const DESKTOP_CALLBACK_FRAMES: usize = 64;
 
 fn verify_lag(stream: &Stream, event: &str, excess: usize) {
     let lag = stream.lag_ms();
@@ -18,6 +19,41 @@ fn verify_lag(stream: &Stream, event: &str, excess: usize) {
     } else {
         assert!(lag <= MAX_LAG_MS, "stale audio after {event}: {lag} ms");
     }
+}
+
+#[test]
+fn desktop_callbacks_with_unaligned_packets() {
+    for hz in REPRESENTATIVE_RATES {
+        for channels in CHANNEL_COUNTS {
+            check_desktop_callbacks(Format { hz, channels });
+        }
+    }
+}
+
+fn check_desktop_callbacks(format: Format) {
+    let mut stream = Stream::new(format);
+    let packet = stream.input.len() / format.channels;
+    stream
+        .output
+        .resize(DESKTOP_CALLBACK_FRAMES * format.channels, 0.0);
+    let warmup = (format.hz as usize).div_ceil(DESKTOP_CALLBACK_FRAMES);
+    let recovery = (RECOVERY_BLOCKS * packet).div_ceil(DESKTOP_CALLBACK_FRAMES);
+    let mut remainder = 0;
+    for index in 0..warmup + recovery {
+        if index == warmup {
+            assert_eq!(stream.lag_ms(), 0);
+            for _ in 0..BURST {
+                stream.submit();
+            }
+        }
+        if remainder < DESKTOP_CALLBACK_FRAMES {
+            stream.submit();
+            remainder += packet;
+        }
+        remainder -= DESKTOP_CALLBACK_FRAMES;
+        crate::audio_resampler::allocation_tests::assert_no_allocations(|| stream.consume());
+    }
+    verify_lag(&stream, "desktop_callback", BURST);
 }
 
 #[test]
