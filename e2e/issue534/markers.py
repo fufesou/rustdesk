@@ -19,10 +19,11 @@ SAMPLES = peers.RATE * WINDOW_MS // SECOND_MS
 BYTES = SAMPLES * array("h").itemsize
 PERIOD = PERIOD_MS // WINDOW_MS
 AMPLITUDE = 0.25
-MODULATION = 0.6
+MODULATION = 0.75
 MIN_MODULATION = 0.2
 CARRIER_COUNT = 3
-SPACING_HZ = 500
+# The 20 ms window spans seven cycles of separation between adjacent tones.
+SPACING_HZ = 350
 AXES = tuple(cmath.exp(1j * math.tau * i / CARRIER_COUNT) for i in range(CARRIER_COUNT))
 STEPS = tuple(math.tau * (peers.FREQUENCY + i * SPACING_HZ) / peers.RATE
               for i in range(CARRIER_COUNT))
