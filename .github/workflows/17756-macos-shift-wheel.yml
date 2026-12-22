@@ -102,7 +102,7 @@ jobs:
 
   linear:
     if: github.repository == 'fufesou/rustdesk' && (contains(github.event.head_commit.message, '[linear]') || contains(github.event.head_commit.message, '[session]'))
-    runs-on: ${{ contains(github.event.head_commit.message, '[intel]') && 'macos-15-intel' || contains(github.event.head_commit.message, '[sequoia]') && 'macos-15' || 'macos-26' }}
+    runs-on: &mac-image ${{ contains(github.event.head_commit.message, '[intel]') && 'macos-15-intel' || contains(github.event.head_commit.message, '[sequoia]') && 'macos-15' || 'macos-26' }}
     timeout-minutes: 16
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
@@ -146,7 +146,7 @@ jobs:
   scroll:
     needs: linear
     if: ${{ !cancelled() && (needs.linear.result == 'success' || (needs.linear.result == 'skipped' && !contains(github.event.head_commit.message, '[session]'))) && github.repository == 'fufesou/rustdesk' && !contains(github.event.head_commit.message, '[build]') && !contains(github.event.head_commit.message, '[linear]') }}
-    runs-on: ${{ matrix.case == 'release' && contains(github.event.head_commit.message, '[intel]') && 'macos-15-intel' || contains(github.event.head_commit.message, '[sequoia]') && 'macos-15' || 'macos-26' }}
+    runs-on: *mac-image
     timeout-minutes: 25
     strategy:
       fail-fast: false
@@ -213,26 +213,26 @@ jobs:
         if: matrix.case != 'release'
         with:
           github-token: ${{ github.token }}
-          run-id: ${{ matrix.case == 'master' && '50745866907' || '50748014625' }}
+          run-id: ${{ runner.arch == 'X64' && '50977742928' || matrix.case == 'master' && '50745866907' || '50748014625' }}
           name: wheel-app-${{ env.SOURCE }}
           path: ${{ runner.temp }}
       - name: Check the receiver bundle
         if: matrix.case != 'release'
         run: |
           cd "$RUNNER_TEMP"
-          if [[ "$CASE" == master ]]; then
-            sha=fa33898c90ed35317a61b885f5fafb1bd9fe91bd6afa68f66ef6d83d84d9b897
-          else
-            sha=b63616f1831add581feb57857e9852d85a21b769f588f33b5fe070c7452724a1
-          fi
+          case "$RUNNER_ARCH-$CASE" in
+            ARM64-master) sha=fa33898c90ed35317a61b885f5fafb1bd9fe91bd6afa68f66ef6d83d84d9b897 ;;
+            ARM64-fix) sha=b63616f1831add581feb57857e9852d85a21b769f588f33b5fe070c7452724a1 ;;
+            X64-master) sha=189d426b3e97789c5effb847e33381bf16b7cabe9e630fc5f930779027bc90af ;;
+            X64-fix) sha=074a3d8b077677ecf4b0ac49bb66e57a177550937d154ece2b50733db0a47db7 ;;
+            *) exit 1 ;;
+          esac
           echo "$sha  RustDesk.zip" | shasum -a 256 -c -
           echo "$sha  RustDesk.zip" >> "$RESULTS"
           ditto -x -k RustDesk.zip .
           echo "HOST=$PWD/RustDesk.app/Contents/MacOS/RustDesk" >> "$GITHUB_ENV"
       - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2
-        with:
-          channel: stable
-          flutter-version: '3.44.9'
+        with: {channel: stable, flutter-version: '3.44.9'}
       - name: Prepare the production Flutter controller and direct-session fixture
         run: |
           cp fixture/e2e/mouse_test.dart app/flutter/test/runner_mouse_test.dart
