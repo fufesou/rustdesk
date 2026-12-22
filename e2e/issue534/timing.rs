@@ -5,11 +5,9 @@ const RATE: usize = STEREO.hz as usize;
 const PACKET: usize = RATE / SECOND;
 const CALLBACKS: [usize; 2] = [64, PACKET];
 const MILLIS: usize = 1_000;
-const PERIOD: usize = 2;
 const EVENTS: usize = 5;
-const DURATION: usize = 1 + EVENTS * PERIOD;
 const CODEC_RATES: [u32; 2] = [48_000, 24_000];
-const DELAYS_MS: [usize; 2] = [100, 120];
+const DELAY_MS_AND_PERIOD_S: [(usize, usize); 3] = [(100, 2), (120, 2), (100, 3)];
 const FIRST_FIX: &str = "initial_fix";
 
 fn callbacks(frames: usize) -> Stream {
@@ -45,6 +43,7 @@ fn jitter_after_catch_up_preserves_audio() {
 #[test]
 fn catch_up_after_the_last_late_burst() {
     const DELAY_MS: usize = 120;
+    const PERIOD: usize = 2;
     const BURST_BLOCKS: usize = DELAY_MS / BLOCK_MS;
     let mut stream = Stream::new(STEREO);
     stream.advance(SECOND);
@@ -77,6 +76,7 @@ fn mixed_delivery(frames: usize, stall: usize, jitter: usize) {
     const INTERVAL_MS: usize = 500;
     const START_MS: usize = 200;
     const CHECKS: [usize; 2] = [2, 10];
+    const DURATION: usize = 1 + CHECKS[1];
     let mut stream = callbacks(frames);
     let per_second = RATE / frames;
     for tick in 0..DURATION * per_second {
@@ -105,7 +105,7 @@ fn mixed_delivery(frames: usize, stall: usize, jitter: usize) {
     assert_eq!(stream.sent, DURATION * SECOND + stall / BLOCK_MS);
 }
 
-fn encode_tone(hz: u32) -> Vec<Vec<u8>> {
+fn encode_tone(hz: u32, period: usize) -> Vec<Vec<u8>> {
     const FREQ: f32 = 1_000.0;
     const AMPLITUDE: f32 = 0.5;
     const PACKET_BYTES: usize = 4_096;
@@ -114,7 +114,7 @@ fn encode_tone(hz: u32) -> Vec<Vec<u8>> {
     let tone = (0..hz as usize / SECOND)
         .flat_map(|n| [AMPLITUDE * (phase * n as f32).sin(); STEREO.channels])
         .collect::<Vec<_>>();
-    (0..DURATION * SECOND)
+    (0..(1 + EVENTS * period) * SECOND)
         .map(|_| encoder.encode_vec_float(&tone, PACKET_BYTES).unwrap())
         .collect()
 }
@@ -163,10 +163,10 @@ impl Gaps {
         }
     }
 
-    fn milliseconds(self) -> [usize; EVENTS] {
+    fn milliseconds(self, period: usize) -> [usize; EVENTS] {
         const MIN_RMS: f64 = 0.2;
         for energy in self.energy {
-            assert!((energy / (PERIOD * RATE) as f64).sqrt() > MIN_RMS);
+            assert!((energy / (period * RATE) as f64).sqrt() > MIN_RMS);
         }
         self.longest
             .map(|frames| (frames * MILLIS + RATE / 2) / RATE)
@@ -175,15 +175,16 @@ impl Gaps {
 
 fn late_packets(
     frames: usize,
-    delay: usize,
+    (delay, period): (usize, usize),
     mut submit: impl FnMut(&mut Stream),
 ) -> [usize; EVENTS] {
     let mut stream = callbacks(frames);
     let mut gaps = Gaps::default();
     assert_eq!(RATE % frames, 0);
-    for tick in 0..DURATION * RATE / frames {
+    let duration = 1 + EVENTS * period;
+    for tick in 0..duration * RATE / frames {
         let pos = tick * frames;
-        let phase = pos * MILLIS / RATE % (PERIOD * MILLIS);
+        let phase = pos * MILLIS / RATE % (period * MILLIS);
         if !(MILLIS..MILLIS + delay).contains(&phase) {
             let due = (pos + frames).div_ceil(PACKET);
             while stream.sent < due {
@@ -192,21 +193,21 @@ fn late_packets(
         }
         stream.consume();
         if pos >= RATE {
-            gaps.observe((pos - RATE) / (PERIOD * RATE), &stream.output);
+            gaps.observe((pos - RATE) / (period * RATE), &stream.output);
         }
     }
-    assert_eq!(stream.sent, DURATION * SECOND, "lost or duplicated packet");
-    gaps.milliseconds()
+    assert_eq!(stream.sent, duration * SECOND, "lost or duplicated packet");
+    gaps.milliseconds(period)
 }
 
 #[test]
 fn periodic_opus_delivery() {
     for hz in CODEC_RATES {
-        let packets = encode_tone(hz);
-        for frames in CALLBACKS {
-            for delay in DELAYS_MS {
-                let gaps = late_packets(frames, delay, receiver(hz, &packets));
-                println!("issue534 {LABEL} opus_hz={hz} frames={frames} delay_ms={delay} gaps_ms={gaps:?}");
+        for (delay, period) in DELAY_MS_AND_PERIOD_S {
+            let packets = encode_tone(hz, period);
+            for frames in CALLBACKS {
+                let gaps = late_packets(frames, (delay, period), receiver(hz, &packets));
+                println!("issue534 {LABEL} opus_hz={hz} frames={frames} delay_ms={delay} period_s={period} gaps_ms={gaps:?}");
                 verify_gaps(delay, gaps);
             }
         }
