@@ -7,7 +7,9 @@ const CALLBACKS: [usize; 2] = [64, PACKET];
 const MILLIS: usize = 1_000;
 const EVENTS: usize = 5;
 const CODEC_RATES: [u32; 2] = [48_000, 24_000];
-const DELAY_MS_AND_PERIOD_S: [(usize, usize); 3] = [(100, 2), (120, 2), (100, 3)];
+const HEADROOM_MS: usize = 40;
+const OVER_BUDGET: (usize, usize) = (120, 3);
+const DELAY_MS_AND_PERIOD_S: [(usize, usize); 4] = [(100, 2), (120, 2), (100, 3), OVER_BUDGET];
 const FIRST_FIX: &str = "initial_fix";
 
 fn callbacks(frames: usize) -> Stream {
@@ -18,7 +20,6 @@ fn callbacks(frames: usize) -> Stream {
 
 #[test]
 fn jitter_after_catch_up_preserves_audio() {
-    const EXTRA_MS: usize = 40;
     const STALL_MS: usize = 300;
     let mut stream = Stream::new(STEREO);
     stream.advance(SECOND);
@@ -28,16 +29,16 @@ fn jitter_after_catch_up_preserves_audio() {
     stream.advance(RECOVERY_BLOCKS);
     let lag = stream.lag_ms();
     assert_eq!(lag > MAX_LAG_MS, AFFECTED);
-    for block in 1..=EXTRA_MS / BLOCK_MS {
+    for block in 1..=HEADROOM_MS / BLOCK_MS {
         stream.consume();
         assert_eq!(stream.lag_ms() + block * BLOCK_MS, lag);
     }
-    for _ in 0..EXTRA_MS / BLOCK_MS {
+    for _ in 0..HEADROOM_MS / BLOCK_MS {
         stream.submit();
     }
     stream.advance(SECOND);
     assert_eq!(stream.lag_ms(), lag);
-    println!("issue534 {LABEL} after_catch_up delay_ms={EXTRA_MS} lag_ms={lag}");
+    println!("issue534 {LABEL} after_catch_up delay_ms={HEADROOM_MS} lag_ms={lag}");
 }
 
 #[test]
@@ -208,16 +209,19 @@ fn periodic_opus_delivery() {
             for frames in CALLBACKS {
                 let gaps = late_packets(frames, (delay, period), receiver(hz, &packets));
                 println!("issue534 {LABEL} opus_hz={hz} frames={frames} delay_ms={delay} period_s={period} gaps_ms={gaps:?}");
-                verify_gaps(delay, gaps);
+                verify_gaps((delay, period), gaps);
             }
         }
     }
 }
 
-fn verify_gaps(delay: usize, gaps: [usize; EVENTS]) {
+fn verify_gaps((delay, period): (usize, usize), gaps: [usize; EVENTS]) {
     assert!(gaps[0] >= delay - BLOCK_MS);
     if LABEL == FIRST_FIX {
         assert!(gaps[1..].iter().all(|&gap| gap >= BLOCK_MS));
+    } else if !AFFECTED && (delay, period) == OVER_BUDGET {
+        // After catch-up, the next late delivery can use only the retained audio.
+        assert!(gaps[1..].iter().all(|&gap| gap + HEADROOM_MS <= gaps[0]));
     } else {
         assert!(gaps[1..].iter().all(|&gap| gap == 0));
     }
