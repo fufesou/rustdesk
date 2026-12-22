@@ -22,7 +22,7 @@
 		<Icon Id="AppIcon" SourceFile="Resources\icon.ico" />
 		<CustomAction Id="BlockSelfInstalledApp" Error="!(loc.AnotherAppDialogDescription)" />
 		<util:CloseApplication Id="CloseAppForUpgrade" Target="$(var.Product).exe" CloseMessage="yes" EndSessionMessage="yes" RebootPrompt="no"
-			Condition="NOT Installed AND WIX_UPGRADE_DETECTED AND UILevel=5 AND NOT (OutOfDiskSpace=1 OR OutOfNoRbDiskSpace=1)" />
+			Condition="NOT Installed AND WIX_UPGRADE_DETECTED AND UILevel=5 AND REBOOT ~&lt;&lt; &quot;R&quot; AND NOT (OutOfDiskSpace=1 OR OutOfNoRbDiskSpace=1)" />
 
 		<!-- User Interface -->
 		<WixVariable Id="WixUILicenseRtf" Value="License.rtf" />
