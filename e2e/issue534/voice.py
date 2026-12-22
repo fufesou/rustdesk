@@ -130,8 +130,11 @@ def exercise(client):
     send(client, "call")
     tap(*find_control("accept", title="voice call"))
     android.check_playback("Android playing the incoming voice call")
-    markers.verify_recovery(android.pause, baseline=False)
+    pid = android.app_pid()
+    android.verify_recoveries("voice")
     peers.measure("Voice audio after the pause", True)
+    if android.app_pid() != pid or not peers.connected():
+        raise AssertionError("The session restarted during voice recovery")
     send(client, "hangup")
     peers.measure("Voice call ended", False)
     if not peers.connected():

@@ -196,7 +196,7 @@ def pause():
 
 
 def verify_recoveries(role):
-    for _ in range(CANDIDATE_PAUSES if role == "candidate" else 1):
+    for _ in range(CANDIDATE_PAUSES if role in ("candidate", "voice") else 1):
         markers.verify_recovery(pause, baseline=role == "master")
 
 
