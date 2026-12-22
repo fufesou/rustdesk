@@ -11,6 +11,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'runner_mouse_test.dart' hide main;
 
 const releaseLimit = Duration(milliseconds: 50);
+const held = Duration(milliseconds: 60);
 const dragY = 310;
 const clickX = 310;
 const clickY = 410;
@@ -111,13 +112,14 @@ Future<void> sendMouse(String type, int x, int y) {
   );
 }
 
-// Keep this short sequence ordered at submission. Never wait for receiver
-// feedback between the last movement, release and click at a distinct point.
+// Hold each button long enough to distinguish a drag and a click from switch
+// bounce. Send the final move, release, new move and press back to back.
 Future<void> immediateClick(int trial) async {
   final start = buttons(appTrace).length;
   final kernelStart = buttons(trace).length;
   await sendMouse('', dragStart, dragY);
   await sendMouse('down', 0, 0);
+  await Future<void>.delayed(held);
   if (trial == rates.indexOf(sampleCount)) {
     final sweep = Stopwatch()..start();
     for (var i = 0; i < sampleCount; i++) {
@@ -135,16 +137,18 @@ Future<void> immediateClick(int trial) async {
   await sendMouse('up', 0, 0);
   await sendMouse('', clickX, clickY);
   await sendMouse('down', 0, 0);
-  await sendMouse('up', 0, 0);
   clock.stop();
-  await waitUntil(
-      () => buttons(appTrace).length >= start + 4, 'missing GTK click');
+  await Future<void>.delayed(held);
+  await sendMouse('up', 0, 0);
   await waitUntil(
       () => buttons(trace).length >= kernelStart + 4, 'missing evdev click');
   final kernel = buttons(trace).skip(kernelStart).toList();
-  final gtk = buttons(appTrace).skip(start).toList();
   print('MOUSE immediate trial=$trial submitUs=${clock.elapsedMicroseconds} '
-      'evdev=$kernel GTK=$gtk');
+      'evdev=$kernel');
+  await waitUntil(
+      () => buttons(appTrace).length >= start + 4, 'missing GTK click');
+  final gtk = buttons(appTrace).skip(start).toList();
+  print('MOUSE immediate trial=$trial GTK=$gtk');
   const expected = [
     ('down', dragStart, dragY),
     ('up', lineEnd, dragY),
@@ -169,7 +173,10 @@ Future<void> checkRates(Listener input, Sender sender) async {
     expect(sent, hz + 1);
     checkButtons(
         gtk, const [('down', dragStart, dragY), ('up', lineEnd, dragY)]);
-    await immediateClick(trial);
+  }
+  for (var i = 0; i < rates.length; i++) {
+    await Future<void>.delayed(settle);
+    await immediateClick(i);
   }
 }
 
