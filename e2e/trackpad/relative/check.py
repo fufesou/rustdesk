@@ -34,6 +34,12 @@ def run_probe(label):
     until = time.monotonic() + TIMEOUT
     while time.monotonic() < until:
         lines = adb("logcat", "-d", "--pid=" + pid, "-v", "raw", "-s", "flutter:I").splitlines()
+        for line in lines:
+            missing = re.search(r"UnimplementedError: ([a-zA-Z_]+)", line)
+            if missing:
+                raise AssertionError(f"Missing test binding for {missing[1]}")
+            if "Unhandled Exception:" in line:
+                raise AssertionError(f"{label} emitted an unhandled Flutter exception")
         if "RD_BUTTON done" in lines:
             return digest, read_results(lines)
         time.sleep(1)
@@ -50,6 +56,8 @@ def read_results(lines):
         key = mode, terminal
         if key in results or not isinstance(events, list) or not set(events) <= set(EXPECTED):
             raise AssertionError("Unexpected or repeated mouse trace")
+        if events[:1] != EXPECTED[:1]:
+            raise AssertionError(f"No initial left press in {mode} {terminal}")
         results[key] = events
     if results.keys() != SEQUENCES:
         raise AssertionError("Incomplete pointer matrix")
