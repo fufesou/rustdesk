@@ -80,7 +80,7 @@ function Get-DialogKind($Text) {
     if ($Text -match 'cannot be updated while|reboot will be required') { return 'RebootWarning' }
     if ($Text -match 'restart (the |your )?(system|computer|machine)|reboot') { return 'RestartPrompt' }
     if ($Text -match 'disk space|out of space|insufficient space') { return 'DiskSpace' }
-    if ($Text -match 'prematurely|ended in error|error occurred|installation failed') { return 'Failure' }
+    if ($Text -match 'prematurely|ended in error|error occurred|installation failed|installation package could not be opened') { return 'Failure' }
 }
 
 function Invoke-WizardStep($Dialog) {
@@ -106,10 +106,15 @@ function Wait-Installer($Process, $Mode) {
     $deadline = [DateTime]::UtcNow.AddMinutes(3)
     $pollMilliseconds = 250
     $actions = @()
+    $lastClass = ''
     while (!$Process.WaitForExit($pollMilliseconds)) {
         if ([DateTime]::UtcNow -ge $deadline) { throw "Timed out awaiting $Mode msiexec" }
         $owners = [Diagnostics.Process]::GetProcessesByName('msiexec').Id
         foreach ($window in [InstallerWindow]::Find($owners)) {
+            if ($window.ClassName -ne $lastClass) {
+                $lastClass = $window.ClassName
+                Write-Result "Visible MSI window class $lastClass"
+            }
             if ($Mode -eq 'quiet') { throw 'Unexpected visible msiexec window in quiet mode' }
             $action = Invoke-WizardStep $window
             if ($action) {

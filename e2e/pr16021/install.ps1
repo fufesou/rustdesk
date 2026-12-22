@@ -35,10 +35,11 @@ function Get-ReleaseMsi($Version) {
 
 function Read-Product($File) {
     $msi = New-Object -ComObject WindowsInstaller.Installer
-    $db = $msi.OpenDatabase((Resolve-Path -LiteralPath $File).Path, 0)
+    $path = (Resolve-Path -LiteralPath $File).Path
+    $db = $msi.OpenDatabase($path, 0)
     $view = $db.OpenView('SELECT `Property`, `Value` FROM `Property`')
     $view.Execute()
-    $product = @{ File = $File }
+    $product = @{ File = $path }
     while ($row = $view.Fetch()) {
         if ($row.StringData(1) -in 'ProductCode','UpgradeCode','ProductVersion','ProductName') {
             $product[$row.StringData(1)] = $row.StringData(2)
