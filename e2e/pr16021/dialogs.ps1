@@ -85,6 +85,22 @@ public sealed class InstallerWindow {
         Text = buffer.ToString().Replace("&", "").Trim();
     }
 
+    // The tray receives clicks on a hidden top-level window. Find() filters it out.
+    public static IntPtr TrayCallback(int processId) {
+        var result = IntPtr.Zero;
+        var name = new StringBuilder(256);
+        bool ok = EnumWindows((handle, _) => {
+            int owner;
+            GetWindowThreadProcessId(handle, out owner);
+            if (owner == processId && GetClassName(handle, name, name.Capacity) > 0 &&
+                name.ToString() == "tray_icon_app")
+                result = handle;
+            return true;
+        }, IntPtr.Zero);
+        if (!ok) throw new InvalidOperationException("Could not enumerate desktop windows");
+        return result;
+    }
+
     public static List<InstallerWindow> Find(int[] processes) {
         var dialogs = new List<InstallerWindow>();
         EnumWindows((handle, _) => {

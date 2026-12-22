@@ -35,6 +35,34 @@ function Publish-TestMsi($Product, $Stage) {
     return $file
 }
 
+# Check the installed tray separately from the service PID. Allow a recreated
+# callback window, but check it before the separate administrator upgrade.
+function Get-RustDeskTrayCallback([string]$Stage) {
+    $deadline = [DateTime]::UtcNow.AddSeconds(10)
+    do {
+        $processes = Get-CimInstance Win32_Process -Filter "Name='RustDesk.exe'"
+        foreach ($item in $processes) {
+            if ($item.ExecutablePath -ine $installedExe -or $item.CommandLine -notmatch '(?:^|\s)--tray\b') { continue }
+            $handle = [InstallerWindow]::TrayCallback([int]$item.ProcessId)
+            if ($handle -ne [IntPtr]::Zero) {
+                Write-Result "$Stage installed tray_icon_app callback present"
+                return [int]$item.ProcessId
+            }
+        }
+        Start-Sleep -Milliseconds 250
+    } while ([DateTime]::UtcNow -lt $deadline)
+    return $null
+}
+
+function Assert-RustDeskTrayCallback([int]$OriginalId, [string]$Stage) {
+    $currentId = Get-RustDeskTrayCallback $Stage
+    if (!$currentId) {
+        $alive = $OriginalId -in [Diagnostics.Process]::GetProcessesByName('RustDesk').Id
+        Write-Result "$Stage missing RustDesk tray_icon_app window. Original tray process running = $alive"
+        throw "$Stage missing RustDesk tray_icon_app window"
+    }
+}
+
 function Start-ManagedUpgrade($Product) {
     $file = Publish-TestMsi $Product 'incoming'
     $user = New-TestUser
@@ -52,6 +80,7 @@ function Start-ManagedUpgrade($Product) {
     $config = Join-Path $homePath 'AppData/Roaming/RustDesk/config'
     $null = New-Item -Path $config -ItemType Directory
     Set-Content "$config/RustDesk2.toml" -Value "[options]$([Environment]::NewLine)custom-rendezvous-server = '127.0.0.1'"
+    $trayId = $null
     if ($env:VARIANT -notin 'pr-stopped','master-stopped') {
         $app = Start-Process -FilePath $installedExe -WindowStyle Normal @launch
         $deadline = [DateTime]::UtcNow.AddSeconds(30)
@@ -61,12 +90,14 @@ function Start-ManagedUpgrade($Product) {
             $app.Refresh()
         }
         Write-Result 'Standard user opened the old RustDesk main window'
+        $trayId = Get-RustDeskTrayCallback 'Before wizard'
+        if (!$trayId) { throw 'Test setup failed. No installed RustDesk tray callback before upgrade.' }
     }
     Write-Result 'Standard user is launching the assigned MSI with full UI'
     $log = Join-Path $homePath 'AppData/Local/upgrade.log'
     $options = "/i ""$file"" REBOOT=ReallySuppress /norestart /L*V! ""$log"""
     $process = Start-Process -FilePath msiexec.exe -ArgumentList $options -WindowStyle Normal @launch
-    return @{ Process = $process; Log = $log }
+    return @{ Process = $process; Log = $log; TrayId = $trayId }
 }
 
 function Write-RemovalEvidence($Text) {
@@ -118,6 +149,11 @@ function Test-ManagedCancellation($Old, $New) {
     $run = Start-ManagedUpgrade $New
     try {
         $exitCode = Wait-Installer $run.Process wizard msiexec
+    } catch {
+        if ($env:VARIANT -eq 'master-active' -and $_.Exception.Message -eq 'Visible installer dialog RebootWarning') {
+            Assert-RustDeskTrayCallback $run.TrayId 'At master warning'
+        }
+        throw
     } finally {
         Write-Trace $run.Log
         $policy = Get-ManagedPolicy $run.Log
@@ -136,5 +172,6 @@ function Test-ManagedCancellation($Old, $New) {
     }
     Write-Result 'Standard-user attempt ended at the separate administrator prompt (1602).'
     Assert-PreviousVersion $Old $before
+    if ($run.TrayId) { Assert-RustDeskTrayCallback $run.TrayId 'After cancellation' }
     Write-Result 'Starting a separate installation as the runner administrator using the verified MSI.'
 }
