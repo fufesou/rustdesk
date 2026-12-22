@@ -9,7 +9,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: pr16021-msi-${{ contains(github.event.head_commit.message, '[screenshots]') && 'captures' || contains(github.event.head_commit.message, '[managed]') && 'managed' || 'matrix' }}
+  group: pr16021-msi-${{ contains(github.event.head_commit.message, '[marker]') && 'marker' || contains(github.event.head_commit.message, '[screenshots]') && 'captures' || contains(github.event.head_commit.message, '[managed]') && 'managed' || 'matrix' }}
   cancel-in-progress: true
 
 env:
@@ -27,6 +27,7 @@ jobs:
       !contains(github.event.head_commit.message, '[screenshots]') &&
       !contains(github.event.head_commit.message, '[review]') &&
       !contains(github.event.head_commit.message, '[reboot]') &&
+      !contains(github.event.head_commit.message, '[marker]') &&
       !contains(github.event.head_commit.message, '[managed]')
     runs-on: ${{ matrix.host.image }}
     timeout-minutes: 15
@@ -81,6 +82,9 @@ jobs:
           $package = "$env:RUNNER_TEMP/test.msi"
           if ($env:SCENARIO -eq 'template') {
               Test-TemplatePackage $package
+          } elseif ($env:VARIANT -like 'marker-*') {
+              . ./e2e/pr16021/marker.ps1
+              Test-RebootMarker $package
           } elseif ($env:REVIEW_POLICY -cin 'disable','DISABLE') {
               Test-AlternateSpelling $package
           } elseif ($env:CAPTURE_MSI) {
@@ -109,6 +113,28 @@ jobs:
         ui: [wizard, quiet]
     env:
       VARIANT: reboot
+      ARCH: ${{ matrix.host.arch }}
+      SCENARIO: fresh
+      MSI_UI: ${{ matrix.ui }}
+    steps: *build-test
+
+  marker:
+    name: ${{ matrix.host.arch }} / ${{ matrix.case.variant }} / ${{ matrix.ui }}
+    if: github.repository == 'fufesou/rustdesk' && contains(github.event.head_commit.message, '[marker]')
+    runs-on: ${{ matrix.host.image }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        host: *hosts
+        ui: [wizard, quiet]
+        case:
+          - { variant: marker-master, source: 'a43ac7886bedd48222df67e86431adf0f838ec29' }
+          - { variant: marker-previous, source: '4d7f6e58340dab01353a013fbfdbb73ff64ccb65' }
+          - { variant: marker-fixed, source: *pr }
+    env:
+      VARIANT: ${{ matrix.case.variant }}
+      MSI_SOURCE: ${{ matrix.case.source }}
       ARCH: ${{ matrix.host.arch }}
       SCENARIO: fresh
       MSI_UI: ${{ matrix.ui }}
