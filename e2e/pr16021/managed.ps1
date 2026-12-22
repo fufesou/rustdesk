@@ -93,3 +93,48 @@ function Get-ManagedPolicy($Log) {
     Write-Result "Restricted property list $restricted, override ignored $ignored, server received Disable $received, Restart Manager disabled $disabled"
     return $restricted -and !$ignored -and $received -and $disabled
 }
+
+function Assert-PreviousVersion($Old, $Before) {
+    $installer = New-Object -ComObject WindowsInstaller.Installer
+    $installed = 5
+    if ($installer.ProductState($Old.ProductCode) -ne $installed) { throw 'Previous product no longer registered' }
+    $service = Get-CimInstance Win32_Service -Filter "Name='RustDesk'"
+    if (!$service -or $service.ProcessId -ne $Before.ServiceId -or $service.State -ne $Before.State) {
+        throw 'Cancelling separate elevation changed service state'
+    }
+    if ((Get-FileHash -LiteralPath $installedExe).Hash -ne $Before.Hash) { throw 'Previous EXE changed' }
+    $output = Join-Path $env:RUNNER_TEMP 'previous-version.txt'
+    $check = Start-Process -FilePath $installedExe -ArgumentList '--version' -WindowStyle Hidden -PassThru -RedirectStandardOutput $output
+    $versionTimeout = [TimeSpan]::FromSeconds(30)
+    if (!$check.WaitForExit([int]$versionTimeout.TotalMilliseconds) -or $check.ExitCode -ne 0) { throw 'Old binary version check failed' }
+    if ((Get-Content $output -Raw).Trim() -notmatch '^1\.4\.8\b') { throw 'Previous executable did not report 1.4.8' }
+    Assert-NoPendingFiles
+    Write-Result 'After cancellation the old registration, service and EXE are intact. RustDesk reports 1.4.8.'
+}
+
+function Test-ManagedCancellation($Old, $New) {
+    $service = Get-CimInstance Win32_Service -Filter "Name='RustDesk'"
+    $before = @{ Hash = (Get-FileHash $installedExe).Hash; ServiceId = $service.ProcessId; State = $service.State }
+    $run = Start-ManagedUpgrade $New
+    try {
+        $exitCode = Wait-Installer $run.Process wizard msiexec
+    } finally {
+        Write-Trace $run.Log
+        $policy = Get-ManagedPolicy $run.Log
+    }
+    if ($policy -ne ($env:VARIANT -ne 'master-stopped')) { throw 'Unexpected installer service policy' }
+    $text = Get-Content -LiteralPath $run.Log -Raw
+    $cancelled = 1602
+    if ($exitCode -ne $cancelled -or $text -notmatch 'RemoveExistingProducts\. Return value 2') {
+        throw 'Expected cancellation during old product removal without administrator consent'
+    }
+    if ($text -notmatch 'InstallValidate\. Return value 1' -or $text -match 'Note: 1: 1610|FilesInUse\. Dialog created') {
+        throw 'The incoming MSI did not pass validation without a reboot or file prompt'
+    }
+    if ($text -notmatch 'MSI_LUA:.*Elevation.*required.*prompt.*credentials' -or $text -notmatch 'User cancelled') {
+        throw 'Missing Windows Installer evidence of a separate credential prompt and cancellation'
+    }
+    Write-Result 'Standard-user attempt ended at the separate administrator prompt (1602).'
+    Assert-PreviousVersion $Old $before
+    Write-Result 'Starting a separate installation as the runner administrator using the verified MSI.'
+}

@@ -4,6 +4,7 @@ if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:GITHUB_REPOSITORY -ne '
     $env:GITHUB_REF -ne 'refs/heads/e2e/pr16021-msi-reboot') { throw 'Requires the isolated MSI runner' }
 . "$PSScriptRoot/dialogs.ps1"
 . "$PSScriptRoot/disk.ps1"
+if ($env:SCENARIO -eq 'managed') { . "$PSScriptRoot/managed.ps1" }
 $evidence = Join-Path $env:RUNNER_TEMP 'pr16021-evidence'
 $null = New-Item -ItemType Directory -Path $evidence -Force
 $installedExe = Join-Path $env:ProgramFiles 'RustDesk\RustDesk.exe'
@@ -124,14 +125,7 @@ function Invoke-Install($Product, $Mode, $Stage) {
     $lowSpace = $Stage -eq 'target' -and $env:SCENARIO -eq 'low'
     if ($lowSpace) { $argsMsi += ' INSTALLFOLDER=V:\RustDesk' }
     $style = if ($Mode -eq 'quiet') { 'Hidden' } else { 'Normal' }
-    $managed = $Stage -eq 'target' -and $env:SCENARIO -eq 'managed'
-    if ($managed) {
-        . "$PSScriptRoot/managed.ps1"
-        $engine = 'msiexec'
-        $run = Start-ManagedUpgrade $Product
-        $process = $run.Process
-        $log = $run.Log
-    } elseif ($Stage -eq 'target' -and $env:SCENARIO -eq 'client') {
+    if ($Stage -eq 'target' -and $env:SCENARIO -eq 'client') {
         $engine = 'MsiInstallProduct'
         Write-Result 'Running native MsiInstallProduct with full UI, REBOOT=ReallySuppress and an open read handle'
         $arguments = "-NoProfile -STA -File ""$PSScriptRoot\client.ps1"""
@@ -148,9 +142,7 @@ function Invoke-Install($Product, $Mode, $Stage) {
         throw
     } finally {
         Write-Trace $log
-        if ($managed) { $policy = Get-ManagedPolicy $log }
     }
-    if ($managed -and $env:VARIANT -ne 'master-stopped' -and !$policy) { throw 'Restricted installer did not receive the wizard policy' }
     if ($Stage -eq 'target') { Assert-RestartScope $log }
     if ($lowSpace) {
         Assert-SpaceRejection $log $exitCode $Mode
@@ -200,7 +192,6 @@ function Initialize-Upgrade($Old, $New) {
     if ($same -ne ($env:SCENARIO -eq 'same')) { throw 'Unexpected source and target version relationship' }
     Write-Result "Distinct ProductCodes, matching UpgradeCode, same three-field version $same"
     $setup = if ($env:VARIANT -eq 'both-assigned') {
-        . "$PSScriptRoot/managed.ps1"
         Read-Product (Publish-TestMsi $Old 'previous')
     } else { $Old }
     $null = Invoke-Install $setup quiet setup
@@ -214,9 +205,12 @@ function Initialize-Upgrade($Old, $New) {
             Start-Sleep -Milliseconds 250
         }
         Write-Result 'Old service stopped and RustDesk processes exited'
+        if ($env:SCENARIO -ne 'managed') { return }
+    }
+    if ($env:SCENARIO -eq 'managed') {
+        Test-ManagedCancellation $Old $New
         return
     }
-    if ($env:SCENARIO -eq 'managed') { return }
     $app = Start-Process -FilePath $installedExe -WindowStyle Normal -PassThru
     $deadline = [DateTime]::UtcNow.AddSeconds(30)
     while ($app.MainWindowHandle -eq [IntPtr]::Zero) {
