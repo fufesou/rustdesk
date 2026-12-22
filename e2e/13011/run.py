@@ -221,7 +221,7 @@ def measure():
         raise RuntimeError(f"Flutter exited with {client.returncode}")
     # Successful pinches also emit standalone left-up events. Dart checks each
     # pair on its AppKit target, including the tap too short for state polling.
-    expected_presses = 3  # One finger tap, one stationary click and one pan.
+    expected_presses = 4  # Finger tap, stationary click and two clicks at the panned point.
     if sum(line.startswith("down ") for line in clicks) != expected_presses:
         raise AssertionError("Unexpected number of Mac presses")
 

@@ -232,7 +232,7 @@ class _Click {
 
   // The Mac host groups consecutive downs inside this interval even if
   // the pointer moved from one view to another.
-  Future<void> separateNextClick() async {
+  static Future<void> separateNextClick() async {
     final ready =
         _macLog.readAsLinesSync().singleWhere((s) => s.startsWith('ready '));
     final seconds = double.parse(ready.split(' ').last);
