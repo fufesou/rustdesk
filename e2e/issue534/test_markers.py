@@ -1,5 +1,6 @@
 """Calibrate the delay measurement against a known output and recorder lag."""
 
+from array import array
 import tempfile
 import unittest
 
@@ -15,6 +16,9 @@ CHECK = PAUSE + GAP + RECOVERY
 ALIGNMENTS = 20
 CAPTURE_PERIODS = 5
 MONITOR_DELAYS_MS = (0, 100, 120, 160, 240, 300, 400, 440, 460, 600)
+LATE_BY_MS = (markers.WINDOW_MS, 100, 200, 400, 600)
+SILENT = (0,) * markers.CARRIER_COUNT
+SAMPLES_PER_MS = markers.peers.RATE // markers.SECOND_MS
 
 
 class RecoveryTiming(unittest.TestCase):
@@ -26,27 +30,67 @@ class RecoveryTiming(unittest.TestCase):
     def delayed(self, windows):
         return self.reference[-windows:] + self.reference[:-windows]
 
+    def playback(self, latency, phase, late_by=0):
+        stop = PAUSE + latency // markers.WINDOW_MS
+        resume = stop + GAP
+        recovered = resume + RECOVERY + late_by // markers.WINDOW_MS
+        output = self.delayed(phase)[:stop] + [SILENT] * GAP
+        output += self.delayed(phase + GAP)[resume:recovered]
+        output += self.delayed(phase + RESIDUAL_MS // markers.WINDOW_MS)[recovered:]
+        return output
+
     def test_two_seconds_after_playback_resumes(self):
         for latency in MONITOR_DELAYS_MS:
-            stop = PAUSE + latency // markers.WINDOW_MS
-            resume = stop + GAP
-            recovered = resume + RECOVERY
             for index in range(ALIGNMENTS):
                 phase = index * markers.PERIOD // ALIGNMENTS
-                output = self.delayed(phase)[:stop] + [0] * GAP
-                output += self.delayed(phase + GAP)[resume:recovered]
-                output += self.delayed(phase + RESIDUAL_MS // markers.WINDOW_MS)[recovered:]
-                gap, changes, offset, from_process = markers.compare(
+                output = self.playback(latency, phase)
+                gap, changes, offset, from_process, deadline = markers.compare(
                     self.reference, output, (PAUSE, CHECK))
                 self.assertEqual(gap, STALL_MS)
                 self.assertEqual(offset, latency)
+                self.assertAlmostEqual(deadline, RESIDUAL_MS, delta=markers.WINDOW_MS / 2)
                 if not latency:
                     self.assertAlmostEqual(from_process, RESIDUAL_MS, delta=1)
                 for change in changes:
                     self.assertAlmostEqual(change, RESIDUAL_MS, delta=1)
 
+    def test_late_recovery_cannot_hide_in_the_window_average(self):
+        for latency in MONITOR_DELAYS_MS:
+            for index in range(ALIGNMENTS):
+                phase = index * markers.PERIOD // ALIGNMENTS
+                self.check_late_recovery(latency, phase)
+
+    def check_late_recovery(self, latency, phase):
+        for extra in LATE_BY_MS:
+            output = self.playback(latency, phase, extra)
+            with self.assertRaisesRegex(AssertionError, "pre-stall timing"):
+                markers.compare(self.reference, output, (PAUSE, CHECK))
+
+    def test_audio_resuming_between_windows(self):
+        source = markers.marked_tone() * CAPTURE_PERIODS
+        stop = PAUSE * markers.SAMPLES + markers.SAMPLES * 3 // 4
+        gap = GAP * markers.SAMPLES
+        delay = RESIDUAL_MS * SAMPLES_PER_MS
+        transition = stop + gap + RECOVERY * markers.SAMPLES
+        output = source[:stop] + array("h", [0]) * gap + source[stop:transition - gap]
+        output += source[transition - delay:-delay]
+        with tempfile.TemporaryFile(buffering=0) as host, tempfile.TemporaryFile(buffering=0) as viewer:
+            source.tofile(host)
+            output.tofile(viewer)
+            result = markers.compare_recordings(host, viewer, (PAUSE, CHECK))
+        self.assertAlmostEqual(result[-1], RESIDUAL_MS, delta=markers.WINDOW_MS / 2)
+
+    def test_unusable_audio_at_deadline_is_rejected(self):
+        output = self.playback(0, 0)
+        output[CHECK] = SILENT
+        with self.assertRaisesRegex(AssertionError, "Silent marker"):
+            markers.compare(self.reference, output, (PAUSE, CHECK))
+        output[CHECK] = (markers.AMPLITUDE,) * markers.CARRIER_COUNT
+        with self.assertRaisesRegex(AssertionError, "Unusable marker"):
+            markers.compare(self.reference, output, (PAUSE, CHECK))
+
     def test_backlog_is_detected_and_uninterrupted_output_is_rejected(self):
-        original = self.reference[:PAUSE] + [0] * GAP + self.reference[PAUSE:]
+        original = self.reference[:PAUSE] + [SILENT] * GAP + self.reference[PAUSE:]
         with self.assertRaisesRegex(AssertionError, "pre-stall timing"):
             markers.compare(self.reference, original, (PAUSE, CHECK))
         markers.compare(self.reference, original, (PAUSE, CHECK), baseline=True)
@@ -54,10 +98,16 @@ class RecoveryTiming(unittest.TestCase):
             markers.compare(self.reference, self.reference, (PAUSE, CHECK))
 
     def test_late_first_window_still_fails_when_the_second_is_current(self):
-        late = self.reference[:PAUSE] + [0] * GAP + self.reference[PAUSE:]
+        late = self.reference[:PAUSE] + [SILENT] * GAP + self.reference[PAUSE:]
         boundary = CHECK + markers.PERIOD
         with self.assertRaisesRegex(AssertionError, "pre-stall timing"):
             markers.compare(self.reference, late[:boundary] + self.reference[boundary:], (PAUSE, CHECK))
+
+    def test_late_second_window_fails_after_timely_recovery(self):
+        boundary = CHECK + markers.PERIOD
+        late = self.playback(0, 0)[:boundary] + self.delayed(GAP)[boundary:]
+        with self.assertRaisesRegex(AssertionError, "pre-stall timing"):
+            markers.compare(self.reference, late, (PAUSE, CHECK))
 
 
 if __name__ == "__main__":

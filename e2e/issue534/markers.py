@@ -21,6 +21,12 @@ PERIOD = PERIOD_MS // WINDOW_MS
 AMPLITUDE = 0.25
 MODULATION = 0.6
 MIN_MODULATION = 0.2
+CARRIER_COUNT = 3
+SPACING_HZ = 500
+AXES = tuple(cmath.exp(1j * math.tau * i / CARRIER_COUNT) for i in range(CARRIER_COUNT))
+STEPS = tuple(math.tau * (peers.FREQUENCY + i * SPACING_HZ) / peers.RATE
+              for i in range(CARRIER_COUNT))
+BASIS = tuple(tuple(cmath.exp(-1j * step * i) for i in range(SAMPLES)) for step in STEPS)
 MAX_EXTRA_MS = 100
 MIN_GAP_MS = 40
 RECOVERY_MS = 2_000
@@ -31,10 +37,26 @@ MONITOR = ["parec", "--device=rd534.monitor", "--channels=1", "--format=s16le",
 
 
 def marked_tone():
+    # Three envelopes 120 degrees apart encode time even in one short window.
+    # Their sum stays constant, so a shared volume change preserves the angle.
     length = PERIOD * SAMPLES
     peak = peers.INT16 * AMPLITUDE
-    return array("h", (int(peak * (1 + MODULATION * math.cos(math.tau * i / length))
-                            * math.sin(peers.PHASE * i)) for i in range(length)))
+
+    def sample(i):
+        point = cmath.exp(1j * math.tau * i / length)
+        return int(peak * sum((1 + MODULATION * (point * axis.conjugate()).real) * math.sin(step * i)
+                              for step, axis in zip(STEPS, AXES)))
+
+    return array("h", map(sample, range(length)))
+
+
+def position(amplitudes):
+    if min(amplitudes) < peers.SILENCE:
+        raise AssertionError("Silent marker at the recovery deadline")
+    vector = sum(level * axis for level, axis in zip(amplitudes, AXES))
+    if 2 * abs(vector) / sum(amplitudes) < MIN_MODULATION:
+        raise AssertionError("Unusable marker at the recovery deadline")
+    return vector / abs(vector)
 
 
 def phase(levels, start, device):
@@ -54,7 +76,9 @@ def phase(levels, start, device):
     return component / abs(component)
 
 
-def compare(host, viewer, interval, *, baseline=False):
+def compare(host_markers, viewer_markers, interval, *, baseline=False):
+    host = [row[0] for row in host_markers]
+    viewer = [row[0] for row in viewer_markers]
     before, after = interval
     gap, end = longest_gap(viewer[before:after])
     if not MIN_GAP_MS <= gap < PERIOD_MS // 2 or min(host[before:after]) < peers.SILENCE:
@@ -73,12 +97,16 @@ def compare(host, viewer, interval, *, baseline=False):
     print(f"Playback resume offset {offset} ms. "
           f"Change measured from process resume {from_process:+.1f} ms", flush=True)
     measurements = [shift(first), shift(first + PERIOD)]
+    instant = position(host_markers[first]) / position(viewer_markers[first])
+    deadline = cmath.phase(instant / original) * PERIOD_MS / math.tau
+    print(f"Deadline change {deadline:+.1f} ms in the first {WINDOW_MS} ms at {RECOVERY_MS} ms", flush=True)
     print(f"Output gap {gap} ms, change in audio delay {measurements} ms", flush=True)
-    if baseline and not all(delta > MAX_EXTRA_MS for delta in measurements):
+    readings = [deadline, *measurements]
+    if baseline and not all(delta > MAX_EXTRA_MS for delta in readings):
         raise AssertionError("The original receiver did not reproduce the backlog")
-    if not baseline and any(abs(delta) > MAX_EXTRA_MS for delta in measurements):
+    if not baseline and any(abs(delta) > MAX_EXTRA_MS for delta in readings):
         raise AssertionError("Output did not return to the pre-stall timing")
-    return gap, measurements, offset, from_process
+    return gap, measurements, offset, from_process, deadline
 
 
 def longest_gap(levels):
@@ -100,10 +128,35 @@ def windows(recording):
     return os.fstat(recording.fileno()).st_size // BYTES
 
 
-def levels(recording):
-    count = windows(recording)
-    recording.seek(0)
-    return [peers.sample_level(recording, SAMPLES) for _ in range(count)]
+def levels(recording, skip_samples=0):
+    start = skip_samples * array("h").itemsize
+    count = (os.fstat(recording.fileno()).st_size - start) // BYTES
+    recording.seek(start)
+    scale = 2 / (peers.INT16 * SAMPLES)
+    result = []
+    for _ in range(count):
+        pcm = array("h", recording.read(BYTES))
+        if len(pcm) != SAMPLES:
+            raise RuntimeError("Incomplete marker window")
+        result.append(tuple(scale * abs(sum(x * y for x, y in zip(pcm, basis))) for basis in BASIS))
+    return result
+
+
+def compare_recordings(host, viewer, interval, *, baseline=False):
+    before, after = interval
+    viewer.seek(before * BYTES)
+    segment = [peers.sample_level(viewer, SAMPLES) for _ in range(after - before)]
+    gap, end = longest_gap(segment)
+    if gap < MIN_GAP_MS or end == len(segment):
+        raise AssertionError("Missing output interruption or playback resume")
+    # Anchor both recordings to the first audible sample in the resume window.
+    # Otherwise the deadline can straddle the old and recovered audio.
+    viewer.seek((before + end) * BYTES)
+    resumed = array("h", viewer.read(BYTES))
+    offset = next((i for i, x in enumerate(resumed) if abs(x) >= peers.SILENCE * peers.INT16), None)
+    if offset is None:
+        raise AssertionError("Missing signal at playback resume")
+    return compare(levels(host, offset), levels(viewer, offset), interval, baseline=baseline)
 
 
 def verify_recovery(pause, *, baseline):
@@ -120,10 +173,12 @@ def verify_recovery(pause, *, baseline):
             pause()
             after = max(windows(host), windows(viewer)) + RECOVERY_MS // WINDOW_MS
             time.sleep(SETTLE_SECONDS + (RECOVERY_MS + 2 * PERIOD_MS) / SECOND_MS)
-        gap, shifts, offset, from_process = compare(
-            levels(host), levels(viewer), (before, after), baseline=baseline)
+        gap, shifts, offset, from_process, deadline = compare_recordings(
+            host, viewer, (before, after), baseline=baseline)
     values = ", ".join(f"{shift:+.1f}" for shift in shifts)
     with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a") as summary:
+        print(f"- At {RECOVERY_MS} ms after sound resumed, the first {WINDOW_MS} ms of output "
+              f"had {deadline:+.1f} ms of extra delay.", file=summary)
         print(f"- Output gap {gap} ms. Relative delay changes in two consecutive "
               f"{PERIOD_MS} ms windows starting {RECOVERY_MS} ms after sound resumed were {values} ms.",
               file=summary)
