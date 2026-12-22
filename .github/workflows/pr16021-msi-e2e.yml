@@ -98,7 +98,7 @@ jobs:
               . ./e2e/pr16021/consent.ps1
               Test-AdministratorConsent $package
           } elseif ($env:VARIANT -in 'exit','exit-same') {
-              Test-ClassicExit $package
+              Test-OpenWindowCancellation $package
           } elseif ($env:VARIANT -match '^(transfer|lock)-(before|fixed)$') {
               . ./e2e/pr16021/peers.ps1
               Test-PeerCancellation $package
@@ -174,7 +174,7 @@ jobs:
     steps: *build-test
 
   exit:
-    name: ${{ matrix.host.arch }} / ${{ matrix.variant }} / classic prompt
+    name: ${{ matrix.host.arch }} / ${{ matrix.variant }} / cancellation
     if: github.repository == 'fufesou/rustdesk' && contains(github.event.head_commit.message, '[exit]')
     runs-on: ${{ matrix.host.image }}
     timeout-minutes: 15
