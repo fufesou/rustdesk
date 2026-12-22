@@ -138,9 +138,10 @@ function Assert-PreviousVersion($Old, $Before) {
     $check = Start-Process -FilePath $installedExe -ArgumentList '--version' -WindowStyle Hidden -PassThru -RedirectStandardOutput $output
     $versionTimeout = [TimeSpan]::FromSeconds(30)
     if (!$check.WaitForExit([int]$versionTimeout.TotalMilliseconds) -or $check.ExitCode -ne 0) { throw 'Old binary version check failed' }
-    if ((Get-Content $output -Raw).Trim() -notmatch '^1\.4\.8\b') { throw 'Previous executable did not report 1.4.8' }
+    $expected = ([version]$Old.ProductVersion).ToString(3)
+    if ((Get-Content $output -Raw).Trim() -notmatch ('^' + [regex]::Escape($expected) + '\b')) { throw 'Previous executable version changed' }
     Assert-NoPendingFiles
-    Write-Result 'After cancellation the old registration, service and EXE are intact. RustDesk reports 1.4.8.'
+    Write-Result "After cancellation the old registration, service and EXE are intact. RustDesk reports $expected."
 }
 
 function Test-ManagedCancellation($Old, $New) {
@@ -164,9 +165,9 @@ function Test-ManagedCancellation($Old, $New) {
     if ($exitCode -ne $cancelled -or $text -notmatch 'RemoveExistingProducts\. Return value 2') {
         throw 'Expected cancellation during old product removal without administrator consent'
     }
-    if ($text -notmatch 'InstallValidate\. Return value 1' -or $text -match 'Note: 1: 1610|FilesInUse\. Dialog created') {
-        throw 'The incoming MSI did not pass validation without a reboot or file prompt'
-    }
+    Assert-RestartScope $run.Log
+    Assert-NoRestartPrompt $text
+    if ($text -notmatch 'InstallValidate\. Return value 1') { throw 'The incoming MSI did not pass validation' }
     if ($text -notmatch 'MSI_LUA:.*Elevation.*required.*prompt.*credentials' -or $text -notmatch 'User cancelled') {
         throw 'Missing Windows Installer evidence of a separate credential prompt and cancellation'
     }
@@ -174,4 +175,37 @@ function Test-ManagedCancellation($Old, $New) {
     Assert-PreviousVersion $Old $before
     if ($run.TrayId) { Assert-RustDeskTrayCallback $run.TrayId 'After cancellation' }
     Write-Result 'Starting a separate installation as the runner administrator using the verified MSI.'
+}
+
+function Test-ClassicExit($File) {
+    Write-Result "$env:GITHUB_SHA on $env:ImageOS $env:ImageVersion $env:ARCH $env:VARIANT wizard"
+    if (Test-Path -LiteralPath $installedExe) { throw 'Unexpected initial installation' }
+    Initialize-Loopback
+    $version = if ($env:VARIANT -eq 'exit-same') { '1.4.9' } else { '1.4.8' }
+    $old = Read-Product "$env:RUNNER_TEMP/$version.msi"
+    $new = Read-Product $File
+    if ($old.UpgradeCode -ne $new.UpgradeCode -or $old.ProductCode -eq $new.ProductCode) { throw 'Invalid upgrade family' }
+    $null = Invoke-Install $old quiet setup
+    Assert-Installed $old
+    $service = Get-CimInstance Win32_Service -Filter "Name='RustDesk'"
+    $before = @{ Hash = (Get-FileHash $installedExe).Hash; ServiceId = $service.ProcessId; State = $service.State }
+    $run = Start-ManagedUpgrade $new
+    try {
+        $code = Wait-Installer $run.Process wizard msiexec
+    } finally {
+        Write-Trace $run.Log
+        $policy = Get-ManagedPolicy $run.Log
+    }
+    $cancelled = 1602
+    $text = Get-Content -LiteralPath $run.Log -Raw
+    Assert-NoRestartPrompt $text
+    Assert-RestartScope $run.Log
+    if (!$policy -or $code -ne $cancelled -or $text -match 'Action start [\d:.]+: InstallInitialize\.') {
+        throw 'Expected user exit from classic validation before installation'
+    }
+    if ((Get-Content "$evidence/results.md" -Raw) -notmatch 'Wizard FilesInUse Exit') { throw 'Missing Exit selection' }
+    Assert-RustDeskTrayCallback $run.TrayId 'After cancellation'
+    if (@(Get-DisplayedRustDeskMain).Count -ne 1) { throw 'Missing main window after cancellation' }
+    Assert-PreviousVersion $old $before
+    Write-Result 'PASS classic Exit preserved the old main window, tray callback, executable and service'
 }

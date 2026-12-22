@@ -10,7 +10,8 @@ permissions:
 
 concurrency:
   group: >-
-    pr16021-msi-${{ contains(github.event.head_commit.message, '[consent]') && 'consent' ||
+    pr16021-msi-${{ contains(github.event.head_commit.message, '[exit]') && 'exit' ||
+    contains(github.event.head_commit.message, '[consent]') && 'consent' ||
     contains(github.event.head_commit.message, '[marker]') && 'marker' ||
     contains(github.event.head_commit.message, '[screenshots]') && 'captures' ||
     contains(github.event.head_commit.message, '[managed]') && 'managed' || 'matrix' }}
@@ -33,6 +34,7 @@ jobs:
       !contains(github.event.head_commit.message, '[reboot]') &&
       !contains(github.event.head_commit.message, '[marker]') &&
       !contains(github.event.head_commit.message, '[consent]') &&
+      !contains(github.event.head_commit.message, '[exit]') &&
       !contains(github.event.head_commit.message, '[managed]')
     runs-on: ${{ matrix.host.image }}
     timeout-minutes: 15
@@ -93,6 +95,8 @@ jobs:
           } elseif ($env:VARIANT -eq 'consent') {
               . ./e2e/pr16021/consent.ps1
               Test-AdministratorConsent $package
+          } elseif ($env:VARIANT -in 'exit','exit-same') {
+              Test-ClassicExit $package
           } elseif ($env:REVIEW_POLICY -cin 'disable','DISABLE') {
               Test-AlternateSpelling $package
           } elseif ($env:CAPTURE_MSI) {
@@ -159,6 +163,23 @@ jobs:
         host: *hosts
     env:
       VARIANT: consent
+      ARCH: ${{ matrix.host.arch }}
+      SCENARIO: managed
+      MSI_UI: wizard
+    steps: *build-test
+
+  exit:
+    name: ${{ matrix.host.arch }} / ${{ matrix.variant }} / classic prompt
+    if: github.repository == 'fufesou/rustdesk' && contains(github.event.head_commit.message, '[exit]')
+    runs-on: ${{ matrix.host.image }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        host: *hosts
+        variant: [exit, exit-same]
+    env:
+      VARIANT: ${{ matrix.variant }}
       ARCH: ${{ matrix.host.arch }}
       SCENARIO: managed
       MSI_UI: wizard
