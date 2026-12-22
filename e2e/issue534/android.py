@@ -151,7 +151,7 @@ def main():
     os.umask(0o077)
     install()
     password = secrets.token_hex(16)
-    with peers.host_session("source", password, markers=True):
+    with peers.host_session(os.environ["HOST_VERSION"], password, markers=True):
         try:
             connect(password)
             pid = app_pid()
