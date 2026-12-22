@@ -116,6 +116,80 @@ fn jitter_that_drains_preserves_every_block() {
 }
 
 #[test]
+fn recent_opus_tone_is_audible_after_a_stall() {
+    use magnum_opus::{Application::LowDelay, Channels::Stereo, Decoder, Encoder};
+
+    const TONE_HZ: f32 = 1_000.0;
+    const AMPLITUDE: f32 = 0.5;
+    const MAX_PACKET_BYTES: usize = 4_096;
+    const MIN_TONE_RMS: f32 = 0.1;
+    const END: usize = SECOND + BURST + RECOVERY_BLOCKS;
+    let mut stream = Stream::new(STEREO);
+    let mut encoder = Encoder::new(STEREO.hz, Stereo, LowDelay).unwrap();
+    let mut decoder = Decoder::new(STEREO.hz, Stereo).unwrap();
+    let silence = vec![0.0; stream.input.len()];
+    let mut tone = silence.clone();
+    for (frame, samples) in tone.chunks_exact_mut(STEREO.channels).enumerate() {
+        let phase = std::f32::consts::TAU * TONE_HZ * frame as f32 / STEREO.hz as f32;
+        samples.fill(AMPLITUDE * phase.sin());
+    }
+    for index in 0..END {
+        let input = if index < END - MAX_LAG_MS / BLOCK_MS {
+            &silence
+        } else {
+            &tone
+        };
+        let bytes = encoder.encode_vec_float(input, MAX_PACKET_BYTES).unwrap();
+        let frames = decoder
+            .decode_float(&bytes, &mut stream.input, false)
+            .unwrap();
+        assert_eq!(frames * STEREO.channels, stream.input.len());
+        stream.pcm.append_pcm(&stream.input);
+        if !(SECOND..SECOND + BURST).contains(&index) {
+            stream.consume();
+        }
+    }
+    let energy = stream
+        .output
+        .iter()
+        .map(|sample| sample * sample)
+        .sum::<f32>();
+    let rms = (energy / stream.output.len() as f32).sqrt();
+    println!("issue534 {LABEL} opus_tone_rms={rms:.5}");
+    assert_eq!(rms > MIN_TONE_RMS, !AFFECTED);
+}
+
+#[test]
+fn skipping_stale_pcm_preserves_the_output_fade() {
+    const AMPLITUDE: f32 = 0.8;
+    const MAX_SAMPLE_STEP: f32 = 0.01;
+    let mut stream = Stream::new(STEREO);
+    let mut previous = 0.0_f32;
+    let mut maximum_step = 0.0_f32;
+    // The skipped interval spans a polarity change. A hard jump would click.
+    for index in 0..SECOND + BURST {
+        let sign = if index < SECOND + BURST / 2 {
+            1.0
+        } else {
+            -1.0
+        };
+        stream.input.fill(sign * AMPLITUDE);
+        stream.pcm.append_pcm(&stream.input);
+        if index < BURST {
+            continue;
+        }
+        stream.consume();
+        for &sample in stream.output.iter().step_by(STEREO.channels) {
+            maximum_step = maximum_step.max((sample - previous).abs());
+            previous = sample;
+        }
+    }
+    println!("issue534 {LABEL} maximum_step={maximum_step:.5}");
+    assert_eq!(previous, if AFFECTED { AMPLITUDE } else { -AMPLITUDE });
+    assert!(maximum_step <= MAX_SAMPLE_STEP);
+}
+
+#[test]
 fn ten_minutes_of_uninterrupted_media() {
     let mut stream = Stream::new(STEREO);
     for _ in 0..MEDIA_MINUTES * SECONDS_PER_MINUTE * SECOND {
