@@ -33,6 +33,7 @@ const suiteLimit = Duration(seconds: 60);
 const initialScale = 1.0;
 const trackpadScale = 1.25;
 const trackpadDevice = 99;
+const scrollStep = Offset(0, 40);
 final env = Platform.environment;
 final results = File(env['RESULTS']!);
 final canvas = gFFI.canvasModel;
@@ -83,9 +84,36 @@ Future<double> pinch(WidgetTester tester, String label,
   return canvas.scale;
 }
 
+Future<void> _capture(WidgetTester tester, String name) async {
+  final boundary = tester.renderObject<RenderRepaintBoundary>(
+      find.byKey(const ValueKey('remote-image')));
+  await tester.runAsync(() async {
+    final image = await boundary.toImage();
+    try {
+      final bytes = (await image.toByteData(format: ui.ImageByteFormat.png))!;
+      File('${results.parent.path}/$name.png').writeAsBytesSync(
+          bytes.buffer.asUint8List(bytes.offsetInBytes, bytes.lengthInBytes));
+    } finally {
+      image.dispose();
+    }
+  });
+}
+
 Future<void> _checkTrackpad(WidgetTester tester, _Sender sender) async {
   final pad = TestPointer(trackpadDevice, PointerDeviceKind.trackpad);
   canvas.update(0, 0, initialScale);
+  await tester.pump();
+  await tester.sendEventToBinding(pad.panZoomStart(center));
+  for (final pan in [scrollStep, scrollStep * 2, scrollStep * 2]) {
+    await tester.sendEventToBinding(pad.panZoomUpdate(center, pan: pan));
+    await tester.pump(frame);
+  }
+  await tester.sendEventToBinding(pad.panZoomEnd());
+  await tester.pump(kDoubleTapTimeout);
+  await tester.runAsync(() => _waitForMac('AppKit vertical scroll',
+      () => _macLog.readAsLinesSync().any((s) => s.startsWith('scroll '))));
+  record('Trackpad scroll: local=(${canvas.x}, ${canvas.y})');
+  expect(Offset(canvas.x, canvas.y), Offset.zero);
   sender.scales.clear();
   await tester.sendEventToBinding(pad.panZoomStart(center));
   await tester
@@ -119,7 +147,7 @@ Future<void> _modeTap(WidgetTester tester, _Sender sender) async {
   });
   final tap = _Click();
   sender.buttons.clear();
-  final expected = gFFI.ffiModel.touchMode ? _finger : _cursor;
+  final expected = env['MODE'] == 'touch' ? _finger : _cursor;
   // Tap-up awaits the native mouse move and button press before releasing.
   await tester.runAsync(() async {
     await tester.tapAt(_finger.point);
@@ -130,7 +158,7 @@ Future<void> _modeTap(WidgetTester tester, _Sender sender) async {
   expect(sender.buttons, ['left:down', 'left:up']);
 }
 
-Future<void> _hover(WidgetTester tester, TestGesture mouse) async {
+Future<List<double>> _hover(WidgetTester tester, TestGesture mouse) async {
   canvas.update(0, 0, initialScale);
   await mouse.moveTo(center);
   await tester.pump();
@@ -138,25 +166,23 @@ Future<void> _hover(WidgetTester tester, TestGesture mouse) async {
   await mouse.moveTo(center + spread);
   await tester.pump();
   record('Hover with follow off: x=$offset -> ${canvas.x}');
-  expect(canvas.x, lessThan(offset));
+  final positions = [offset, canvas.x];
   expect(
       await pinch(tester, 'Hover without resize'), greaterThan(initialScale));
+  return positions;
 }
 
 Future<Stopwatch> _click(WidgetTester tester, TestGesture mouse, _Sender sender,
-    {required Offset at,
-    required _Marker painted,
-    required _Marker expectedHit}) async {
+    {required Offset at, required _Marker target}) async {
   final start = _cursorLog.readAsLinesSync().length;
   await mouse.moveTo(at);
   await tester.pump();
-  await _expectPaint(tester, at, painted);
+  if (target == _beforePan) await _capture(tester, 'hover');
+  await _expectPaint(tester, at, target);
   await tester.runAsync(() => _waitForMac(
       'Fresh hover at $at',
-      () => _cursorLog
-          .readAsLinesSync()
-          .skip(start)
-          .any((s) => s.startsWith('move '))));
+      () => _cursorLog.readAsLinesSync().skip(start).any((s) =>
+          s.startsWith('move ') && s.endsWith(' ${target.point.dx.round()}'))));
   final observed = _Click();
   sender.buttons.clear();
   final sinceDown = Stopwatch();
@@ -165,13 +191,7 @@ Future<Stopwatch> _click(WidgetTester tester, TestGesture mouse, _Sender sender,
     await mouse.down(at);
     await Future<void>.delayed(buttonHold);
     await mouse.up();
-    await observed.check(
-        'Mouse click at $at painted=${painted.name}', expectedHit,
-        held: true);
-    if (painted != expectedHit) {
-      record(
-          'Panning mismatch reproduced: painted=${painted.name}, hit=${expectedHit.name}');
-    }
+    await observed.check('Mouse click at $at', target, held: true);
   });
   await tester.pump();
   expect(sender.buttons, ['left:down', 'left:up']);
@@ -183,8 +203,8 @@ Future<void> _afterClick(
   final origin = center - _steady.point;
   canvas.update(origin.dx, origin.dy, initialScale);
   await tester.pump();
-  final elapsed = await _click(tester, mouse, sender,
-      at: center, painted: _steady, expectedHit: _steady);
+  final elapsed =
+      await _click(tester, mouse, sender, at: center, target: _steady);
   // Keep this pinch inside the iOS filter but outside Flutter's double-tap window.
   await tester.runAsync(() => Future<void>.delayed(kDoubleTapTimeout + frame));
   final early = await pinch(tester, 'Inside click filter',
@@ -196,16 +216,17 @@ Future<void> _afterClick(
   expect(delayed, greaterThan(initialScale));
 }
 
-Future<void> _resizeSequence(WidgetTester tester, TestGesture mouse) async {
+Future<List<double>> _resizeSequence(
+    WidgetTester tester, TestGesture mouse) async {
   await mouse.moveTo(center - spread);
   await _resizeTo(tester, viewport + resize);
   final first = await pinch(tester, 'Hover and resize, first pinch');
+  await _capture(tester, 'pinch');
   final repeat = await pinch(tester, 'Hover and resize, repeat pinch');
   await _resizeTo(tester, viewport);
   expect(await pinch(tester, 'Resize after returning to touch'),
       greaterThan(initialScale));
-  expect([first, repeat], [initialScale, initialScale],
-      reason: 'Expected to reproduce #13011 on the pinned source');
+  return [first, repeat];
 }
 
 Future<void> _exercise(WidgetTester tester, _Sender sender) async {
@@ -215,9 +236,9 @@ Future<void> _exercise(WidgetTester tester, _Sender sender) async {
   await mouse.moveTo(center + spread);
   await tester.pump();
   await _modeTap(tester, sender);
-  await _hover(tester, mouse);
+  final positions = await _hover(tester, mouse);
   await _afterClick(tester, mouse, sender);
-  await _resizeSequence(tester, mouse);
+  final zooms = await _resizeSequence(tester, mouse);
   await mouse.moveTo(center);
   await _resizeTo(tester, viewport + resize);
   await _checkTrackpad(tester, sender);
@@ -225,14 +246,15 @@ Future<void> _exercise(WidgetTester tester, _Sender sender) async {
   canvas.update(0, 0, initialScale);
   await tester.pump();
   await _expectPaint(tester, clickPoint, _beforePan);
-  // The pinned client sends the pre-pan position on the first hover.
-  // Repeat at the identical point after the view settles to prove recovery.
-  await _click(tester, mouse, sender,
-      at: clickPoint, painted: _afterPan, expectedHit: _beforePan);
+  await _click(tester, mouse, sender, at: clickPoint, target: _beforePan);
   await tester.runAsync(_Click.separateNextClick);
-  await _click(tester, mouse, sender,
-      at: clickPoint, painted: _afterPan, expectedHit: _afterPan);
+  final origin = clickPoint - _afterPan.point;
+  canvas.update(origin.dx, origin.dy, initialScale);
+  await tester.pump();
+  await _click(tester, mouse, sender, at: clickPoint, target: _afterPan);
   await mouse.removePointer();
+  expect(positions, [0, 0], reason: 'Hover must not move the viewport');
+  expect(zooms, everyElement(greaterThan(initialScale)));
 }
 
 void main() {

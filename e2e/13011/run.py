@@ -30,6 +30,9 @@ final class Target: NSView {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func mouseDown(with event: NSEvent) { report("down", event) }
     override func mouseUp(with event: NSEvent) { report("up", event) }
+    override func scrollWheel(with event: NSEvent) {
+        if event.scrollingDeltaY != 0 { record("scroll \(event.scrollingDeltaY)") }
+    }
 
     func report(_ edge: String, _ event: NSEvent) {
         guard let window = event.window, let screen = window.screen else {
