@@ -1,0 +1,106 @@
+name: Issue 13011 iPad pointer replay
+
+on:
+  push:
+    branches: [e2e/issue13011-ipad-pointer]
+
+permissions:
+  actions: read
+  contents: read
+
+concurrency:
+  group: issue13011-ipad-pointer
+  cancel-in-progress: true
+
+env:
+  SOURCE: a43ac7886bedd48222df67e86431adf0f838ec29
+  BRIDGE_SOURCE: 0d0ed8b3ebaffb79f996c24dd583f84fc1c8ce37
+  BRIDGE_RUN: '50647060481'
+  BRIDGE_SHA256: 8f096fa75c62bfafa846f0f90cde1aeb331c22c54f155da95eb0b893d350e47d
+  HOST_VERSION: '1.5.5'
+  DMG_SHA256: 9ba7e31579d205f8e45aa2701f476f0bd42800f816a98167adec51202c98eb0a
+
+jobs:
+  replay:
+    name: Flutter iOS input in ${{ matrix.mode }} mode to macOS
+    if: github.repository == 'fufesou/rustdesk'
+    runs-on: macos-26
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [mouse, touch]
+    env:
+      MODE: ${{ matrix.mode }}
+      RESULTS: ${{ github.workspace }}/measurements.txt
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            e2e/13011
+            flutter/test
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          ref: ${{ env.SOURCE }}
+          persist-credentials: false
+          path: app
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          ref: 8b38a38b528dd907af1fd671d748a4542ddea3a2
+          persist-credentials: false
+          sparse-checkout: e2e
+          path: fixture
+
+      - name: Verify the pinned Flutter bridge and Mac release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "$(git -C app rev-parse HEAD)" = "$SOURCE"
+          test "$(uname -m)" = arm64
+          echo "$MODE mode, $ImageOS $ImageVersion $RUNNER_ARCH" > "$RESULTS"
+          echo "Flutter source $SOURCE, bridge run $BRIDGE_RUN, macOS host and library $HOST_VERSION" >> "$RESULTS"
+          echo "Injected Flutter events with iOS platform flags and a display-sized test image. No physical iPad." >> "$RESULTS"
+          run="repos/$GITHUB_REPOSITORY/actions/runs/$BRIDGE_RUN"
+          test "$(gh api "$run" --jq '.head_sha')" = "$BRIDGE_SOURCE"
+          artifact=$(gh api "$run/artifacts?per_page=100" --jq '.artifacts[] | select(.name=="bridge-artifact" and .expired==false) | .id')
+          test -n "$artifact"
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$artifact/zip" > bridge.zip
+          echo "$BRIDGE_SHA256  bridge.zip" | shasum -a 256 -c -
+          unzip -q bridge.zip 'flutter/lib/generated_bridge*.dart' -d app
+          dmg="rustdesk-$HOST_VERSION-aarch64.dmg"
+          gh release download "$HOST_VERSION" -R rustdesk/rustdesk -p "$dmg"
+          echo "$DMG_SHA256  $dmg" | shasum -a 256 -c -
+          hdiutil attach "$dmg" -nobrowse -mountpoint "$RUNNER_TEMP/disk"
+          bundle="$RUNNER_TEMP/disk/RustDesk.app/Contents"
+          lib=$(find "$bundle" -name liblibrustdesk.dylib)
+          test -f "$lib"
+          echo "LIBRARY=$lib" >> "$GITHUB_ENV"
+          echo "HOST=$bundle/MacOS/RustDesk" >> "$GITHUB_ENV"
+
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
+        with:
+          channel: stable
+          flutter-version: '3.24.5'
+      - name: Resolve locked dependencies
+        working-directory: app/flutter
+        run: flutter pub get --enforce-lockfile
+
+      - name: Replay gestures and verify CoreGraphics button transitions
+        timeout-minutes: 4
+        run: python3 -u e2e/13011/run.py
+
+      - name: Summarize the measurements
+        if: always()
+        run: |
+          if [[ -s "$RESULTS" ]]; then
+            cat "$RESULTS"
+            { echo '~~~'; cat "$RESULTS"; echo '~~~'; } >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: always()
+        with:
+          name: issue13011-${{ matrix.mode }}-attempt-${{ github.run_attempt }}
+          path: ${{ env.RESULTS }}
+          if-no-files-found: warn
+          retention-days: 7

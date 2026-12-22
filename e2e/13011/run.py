@@ -1,0 +1,115 @@
+"""Run only on a disposable macOS host. No desktop images or session logs leave it."""
+
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+
+ROOT = Path(__file__).resolve().parents[2]
+FLUTTER = ROOT / "app/flutter"
+TEST = "issue13011_ipad_pointer_test.dart"
+SURFACE = """import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_hbb/common.dart';
+import 'package:flutter_hbb/common/widgets/remote_input.dart';
+import 'package:flutter_hbb/consts.dart';
+import 'package:flutter_hbb/models/input_model.dart';
+import 'package:flutter_hbb/models/model.dart';
+import 'package:get/get.dart';
+import 'package:provider/provider.dart';
+
+class ReplaySurface extends StatefulWidget {
+  const ReplaySurface({super.key});
+  @override
+  State<ReplaySurface> createState() => _SurfaceState();
+}
+
+class _SurfaceState extends State<ReplaySurface> {
+  InputModel get inputModel => gFFI.inputModel;
+  final _physicalFocusNode = FocusNode();
+  Orientation? _currentOrientation = Orientation.landscape;
+
+  @override
+  void dispose() {
+    _physicalFocusNode.dispose();
+    super.dispose();
+  }
+
+  Widget getBodyForDesktopWithListener() => throw StateError('Desktop route');
+  Widget withKeyHelpTools(Widget body) => body;
+  Widget getBodyForMobile() => ColoredBox(
+    color: Colors.black,
+    child: RawImage(image: gFFI.imageModel.image),
+  );
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+"""
+
+
+def replace_once(source, old, new):
+    if source.count(old) != 1:
+        raise ValueError(f"Expected one occurrence of {old!r}")
+    return source.replace(old, new)
+
+
+def surface(page):
+    # Use the production Overlay and OrientationBuilder verbatim. Wrapping just
+    # the mouse flag with another Obx would change when the detector disappears.
+    body = page.index("          body: Obx(")
+    end = page.index("\n    );", body)
+    listener = page.index("  Widget getRawPointerAndKeyBody(")
+    after = page.index("  Widget getBottomAppBar()", listener)
+    return SURFACE + page[body:end].removesuffix(",") + ";\n" + page[listener:after] + "}\n"
+
+
+def prepare():
+    # Only the test checkout selects iOS branches. The host library remains macOS.
+    native = FLUTTER / "lib/native/common.dart"
+    flags = native.read_text()
+    flags = replace_once(flags, "isIOS_ = Platform.isIOS;", "isIOS_ = true;")
+    flags = replace_once(flags, "isMacOS_ = Platform.isMacOS;", "isMacOS_ = false;")
+    flags = replace_once(flags, "isDesktop_ = Platform.isWindows || Platform.isMacOS || Platform.isLinux;",
+                         "isDesktop_ = false;")
+    native.write_text(flags)
+    page = (FLUTTER / "lib/mobile/pages/remote_page.dart").read_text()
+    (FLUTTER / "test/runner_surface.dart").write_text(surface(page))
+    test = (ROOT / "flutter/test" / TEST).read_text()
+    test = replace_once(test, "package:flutter_hbb/mobile/pages/remote_page.dart", "runner_surface.dart")
+    test = replace_once(test, "RemotePage(id: endpoint)", "const ReplaySurface()")
+    (FLUTTER / "test" / TEST).write_text(test)
+
+
+def measure():
+    sys.path.insert(0, str(ROOT / "fixture/e2e"))
+    from desktop import ROOT as temp, TRACE, host, observe
+
+    command = ["flutter", "--no-version-check", "test", "--no-pub", "--timeout", "60s",
+               "-r", "expanded", f"test/{TEST}"]
+    env = dict(os.environ, TRACE_DIR=str(TRACE), ISSUE13011="replay")
+    log = temp / "controller.log"
+    with host(), log.open("wb") as output:
+        with subprocess.Popen(command, cwd=FLUTTER, env=env, stdout=output, stderr=subprocess.STDOUT) as client:
+            observe(client)
+    if client.returncode:
+        for line in log.read_text(errors="replace").splitlines():
+            if any(tag in line for tag in ("Error:", "Expected:", "Actual:", "Which:", "Exception:",
+                                           "Bad state:", "MissingPlugin", "Failed to load", "Timeout",
+                                           "assertion", "was thrown", "runner_surface.dart:", TEST + ":")):
+                print(line[:300])
+        raise RuntimeError(f"Flutter exited with {client.returncode}")
+    edges = [line.split()[0] for line in (TRACE / "mouse-order.txt").read_text().splitlines()
+             if line.startswith(("down ", "up "))]
+    with Path(env["RESULTS"]).open("a") as output:
+        print(f"macOS CoreGraphics button transitions: {edges}", file=output)
+    if edges != ["down", "up"]:
+        raise AssertionError("Expected one observed left click on the Mac")
+
+
+if __name__ == "__main__":
+    if os.environ.get("GITHUB_ACTIONS") != "true" or sys.platform != "darwin":
+        raise RuntimeError("Requires a disposable GitHub macOS runner")
+    prepare()
+    measure()
