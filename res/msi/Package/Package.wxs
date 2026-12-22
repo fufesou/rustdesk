@@ -21,8 +21,7 @@
 		<!--$Media2End$-->
 		<Icon Id="AppIcon" SourceFile="Resources\icon.ico" />
 		<CustomAction Id="BlockSelfInstalledApp" Error="!(loc.AnotherAppDialogDescription)" />
-		<util:CloseApplication Id="CloseAppForUpgrade" Target="$(var.Product).exe" CloseMessage="yes" EndSessionMessage="yes" RebootPrompt="no"
-			Condition="NOT Installed AND WIX_UPGRADE_DETECTED AND UILevel=5 AND REBOOT ~&lt;&lt; &quot;R&quot; AND NOT (OutOfDiskSpace=1 OR OutOfNoRbDiskSpace=1)" />
+		<util:CloseApplication Id="CloseAppForUpgrade" Target="$(var.Product).exe" CloseMessage="yes" RebootPrompt="no" />
 
 		<!-- User Interface -->
 		<WixVariable Id="WixUILicenseRtf" Value="License.rtf" />
@@ -35,11 +34,8 @@
 		</InstallUISequence>
 
 		<InstallExecuteSequence>
-			<?if $(sys.BUILDARCH) = arm64 ?>
-				<Custom Action="Wix4CloseApplications_A64" Before="InstallValidate" />
-			<?else?>
-				<Custom Action="Wix4CloseApplications_X64" Before="InstallValidate" />
-			<?endif?>
+			<Custom Action="Wix4CloseApplications_$(sys.BUILDARCHSHORT)" Before="InstallValidate"
+				Condition="NOT Installed AND WIX_UPGRADE_DETECTED AND UILevel=5 AND REBOOT ~&lt;&lt; &quot;R&quot; AND MSIRESTARTMANAGERCONTROL=&quot;Disable&quot; AND NOT (OutOfDiskSpace=1 OR OutOfNoRbDiskSpace=1)" />
 			<Custom Action="BlockSelfInstalledApp" After="AppSearch" Condition="NOT Installed AND (APP_WINDOWS_INSTALLER=&quot;#0&quot; OR APP_WINDOWS_INSTALLER32=&quot;#0&quot;)" />
 			<InstallExecute After="RemoveExistingProducts" />
 
