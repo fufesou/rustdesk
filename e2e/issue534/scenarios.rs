@@ -92,12 +92,19 @@ fn repeated_short_stalls_do_not_affect_the_other_stream() {
         for _ in 0..SHORT_STALL {
             stalled.submit();
             other.advance(1);
+            assert_eq!(other.lag_ms(), 0);
         }
-        stalled.advance(SECOND / REPEATS);
-        other.advance(SECOND / REPEATS);
+        for _ in 0..SECOND / REPEATS {
+            stalled.advance(1);
+            other.advance(1);
+            assert_eq!(other.lag_ms(), 0);
+        }
+    }
+    for _ in 0..RECOVERY_BLOCKS {
+        stalled.advance(1);
+        other.advance(1);
         assert_eq!(other.lag_ms(), 0);
     }
-    stalled.advance(RECOVERY_BLOCKS);
     verify_lag(&stalled, "repeated_stalls", REPEATS * SHORT_STALL);
 }
 

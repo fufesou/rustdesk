@@ -12,7 +12,9 @@ CONTROLS = {
     "before_16095": "978e2e28b9d3e12b0d3589604bb6f04f13afdeda",
     "pr_16095": "c4221469d88c28545a33e5e81c4112ff375789f7",
     "pr_16146": "c297b9fbb000bf39858b58929f2fa1318d95a0b9",
+    "initial_fix": "851e2560b2d254d52dad5bc166fbb979eb05bfae",
 }
+STALLS_MS = [100, 120, 200, 300, 1000]
 TIMEOUT = 60
 WRITER = """
 use audio_playback::{AudioPlaybackConfig, AudioPlaybackWriter as Writer};
@@ -79,6 +81,7 @@ def suite(name, source, affected):
     mod issue534_{name} {{
         const LABEL: &str = "{name}";
         const AFFECTED: bool = {str(affected).lower()};
+        const STALLS_MS: &[usize] = &{STALLS_MS};
         {source}
         {render}
     }}
@@ -91,7 +94,7 @@ def prepare(sha, baseline):
     controls = dict(CONTROLS)
     if sha != baseline:
         controls["master"] = baseline
-    cases = [suite(name, historical(name, rev), True) for name, rev in controls.items()]
+    cases = [suite(name, historical(name, rev), name != "initial_fix") for name, rev in controls.items()]
     name = "master" if sha == baseline else "candidate"
     writer = native_writer(Path("src/client.rs").read_text())
     cases.append(suite(name, "use super::{audio_playback, AudioBuffer};\n" + writer, sha == baseline))
@@ -130,7 +133,7 @@ def report_stalls(report, manifest, metrics):
             name, stall, lag = match.groups()
             rows[name][int(stall)] = lag
     stalls = sorted(rows["master"])
-    if len(stalls) != 3 or any(sorted(row) != stalls for row in rows.values()):
+    if stalls != STALLS_MS or any(sorted(row) != stalls for row in rows.values()):
         raise RuntimeError("Incomplete playback comparison")
     print("\n### Extra playback lag after two seconds of resumed output (ms)\n", file=report)
     print("| Source | " + " | ".join(f"{s} ms stall" for s in stalls) + " |", file=report)

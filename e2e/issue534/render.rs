@@ -4,7 +4,6 @@ const SECOND: usize = 1000 / BLOCK_MS;
 const MARKER_SCALE: f32 = 65_536.0;
 const RECOVERY_BLOCKS: usize = 2 * SECOND;
 const MAX_LAG_MS: usize = 100;
-const STALLS_MS: [usize; 3] = [100, 300, 1000];
 
 #[derive(Clone, Copy)]
 struct Format {
@@ -80,7 +79,7 @@ impl Stream {
 
 #[test]
 fn playback_after_stall() {
-    for stall in STALLS_MS {
+    for &stall in STALLS_MS {
         let mut stream = Stream::new(STEREO);
         stream.advance(SECOND);
         assert_eq!(stream.lag_ms(), 0);
