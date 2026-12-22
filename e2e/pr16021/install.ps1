@@ -3,6 +3,7 @@ $PSNativeCommandUseErrorActionPreference = $true
 if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:GITHUB_REPOSITORY -ne 'fufesou/rustdesk' -or
     $env:GITHUB_REF -ne 'refs/heads/e2e/pr16021-msi-reboot') { throw 'Requires the isolated MSI runner' }
 . "$PSScriptRoot/dialogs.ps1"
+. "$PSScriptRoot/classic.ps1"
 . "$PSScriptRoot/disk.ps1"
 if ($env:SCENARIO -eq 'managed') { . "$PSScriptRoot/managed.ps1" }
 $evidence = Join-Path $env:RUNNER_TEMP 'pr16021-evidence'
@@ -253,9 +254,7 @@ function Test-Upgrade($File) {
     if ($preflight -notmatch 'Action ended [\d:.]+: InstallValidate\. Return value 1') {
         throw 'Incoming package did not complete InstallValidate before InstallInitialize'
     }
-    if ($text -match '(?:MsiRM)?FilesInUse\. Dialog created|(?:Info |Error |Note: 1: )(?:1610|1902|1903)\b') {
-        throw 'Unexpected prompt or delayed file operation'
-    }
+    Assert-NoRestartPrompt $text
     if ($old) {
         if ($text -notmatch 'WIX_UPGRADE_DETECTED.*' + [regex]::Escape($old.ProductCode)) { throw 'Old MSI was not detected' }
         $msi = New-Object -ComObject WindowsInstaller.Installer

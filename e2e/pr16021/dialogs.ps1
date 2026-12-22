@@ -129,6 +129,14 @@ public sealed class InstallerWindow {
         return result != IntPtr.Zero;
     }
 
+    public void CloseTestMain() {
+        const uint Close = 0x0010;
+        if (ClassName != "FLUTTER_RUNNER_WIN32_WINDOW" || Text != "RustDesk" || !IsWindowVisible(Handle))
+            throw new InvalidOperationException("Expected the visible test main window");
+        if (!PostMessage(Handle, Close, 0, 0))
+            throw new InvalidOperationException("Cannot simulate a user closing the main window");
+    }
+
     public void Press() {
         if (!Enabled || ClassName != "Button" || !PostMessage(Handle, Click, 0, 0))
             throw new InvalidOperationException("Cannot activate MSI button");
@@ -148,7 +156,10 @@ function Get-DialogKind($Text) {
 function Save-WizardImage($Dialog, $Kind, $Buttons) {
     $step = switch ($env:CAPTURE_MSI) {
         'before' { if ($Kind -eq 'RebootWarning') { 'warning' } }
-        'after'  { if (!$Kind -and 'Finish' -in $Buttons.Text) { 'finish' } }
+        'after'  {
+            if ($Kind -eq 'FilesInUse') { 'classic' }
+            if (!$Kind -and 'Finish' -in $Buttons.Text) { 'finish' }
+        }
         'space'  { if ($Kind -eq 'DiskSpace') { 'disk' } }
     }
     if (!$step) { return }
@@ -219,14 +230,19 @@ function Exit-DiskDialog($Kind, $Text, $Buttons) {
     }
 }
 
-function Invoke-WizardStep($Dialog, $SawDisk) {
+function Invoke-WizardStep($Dialog, $Actions) {
     $controls = $Dialog.Children()
     $labels = @($controls | Where-Object ClassName -in 'Static','Button' | ForEach-Object Text)
     $text = $labels -join ' '
     $kind = Get-DialogKind $text
     $buttons = @($controls | Where-Object { $_.ClassName -eq 'Button' -and $_.Enabled })
     if ($env:CAPTURE_MSI) { Save-WizardImage $Dialog $kind $buttons }
-    if ($env:SCENARIO -eq 'low' -and ($kind -eq 'DiskSpace' -or ($SawDisk -and (!$kind -or $kind -eq 'Failure')))) {
+    if ($kind -eq 'FilesInUse') { return Invoke-ClassicPrompt $buttons $Actions }
+    if ('FilesInUse Exit' -in $Actions -and $kind -eq 'Failure' -and 'Finish' -in $buttons.Text) {
+        ($buttons | Where-Object Text -eq 'Finish').Press()
+        return 'Finish after Exit'
+    }
+    if ($env:SCENARIO -eq 'low' -and ($kind -eq 'DiskSpace' -or ('DiskSpace' -in $Actions -and (!$kind -or $kind -eq 'Failure')))) {
         return Exit-DiskDialog $kind $text $buttons
     }
     if ($kind) { throw "Visible installer dialog $kind" }
@@ -262,7 +278,7 @@ function Wait-Installer($Process, $Mode, $Engine) {
                 Write-Result "Visible MSI window class $lastClass"
             }
             if ($Mode -eq 'quiet') { throw 'Unexpected visible msiexec window in quiet mode' }
-            $action = Invoke-WizardStep $window ('DiskSpace' -in $actions)
+            $action = Invoke-WizardStep $window $actions
             if ($action) {
                 Write-Result "Wizard $action"
                 $actions += $action
