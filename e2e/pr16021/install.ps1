@@ -98,6 +98,20 @@ function Assert-NoPendingFiles {
     Write-Result 'No RustDesk file replacements pending at reboot'
 }
 
+function Assert-RestartScope($Log) {
+    $defaultPolicy = $env:MSI_UI -eq 'quiet' -or $env:SCENARIO -eq 'fresh'
+    if (!$defaultPolicy -and $env:SCENARIO -ne 'low') { return }
+    $text = Get-Content -LiteralPath $Log -Raw
+    $incoming = ($text -split 'Action start [\d:.]+: InstallInitialize\.', 2)[0]
+    if ($incoming -match 'Action start [\d:.]+: Wix4CloseApplications_') {
+        throw 'The installer tried to close RustDesk outside the intended wizard upgrade'
+    }
+    if ($defaultPolicy -and $incoming -match "MSIRESTARTMANAGERCONTROL property\. Its value is 'Disable'") {
+        throw 'The package set a default Restart Manager policy for a fresh or silent install'
+    }
+    Write-Result 'No early window close outside the eligible upgrade path'
+}
+
 function Invoke-Install($Product, $Mode, $Stage) {
     $log = Join-Path $env:RUNNER_TEMP "$Stage.log"
     $argsMsi = "/i ""$($Product.File)"" REBOOT=ReallySuppress /norestart /L*V! ""$log"""
@@ -137,6 +151,7 @@ function Invoke-Install($Product, $Mode, $Stage) {
         if ($managed) { $policy = Get-ManagedPolicy $log }
     }
     if ($managed -and !$policy) { throw 'Restricted installer did not receive the wizard policy' }
+    if ($Stage -eq 'target') { Assert-RestartScope $log }
     if ($lowSpace) {
         Assert-SpaceRejection $log $exitCode $Mode
         return $log
