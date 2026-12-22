@@ -1,0 +1,207 @@
+"""Check actual RustDesk audio between two isolated desktops on a hosted runner."""
+
+from array import array
+from contextlib import contextmanager
+import json
+import math
+import os
+from pathlib import Path
+import secrets
+import select
+import subprocess
+import sys
+import time
+
+
+BUNDLE = Path(__file__).resolve().parent
+TARGET = "127.0.0.1:21118"
+RATE = 48_000
+FREQUENCY = 997
+SAMPLES = RATE // 10
+TIMEOUT = 60
+SILENCE = 0.003
+TONE = 0.03
+INT16 = 32768
+PHASE = math.tau * FREQUENCY / RATE
+SINE = [math.sin(i * PHASE) for i in range(SAMPLES)]
+COSINE = [math.cos(i * PHASE) for i in range(SAMPLES)]
+CONFIG = Path.home() / ".config/rustdesk"
+DISPLAY_ARGS = ["-s", "-screen 0 1280x800x24 -nolisten tcp"]
+
+
+def command(*args):
+    return subprocess.check_output(args, timeout=15, text=True).strip()
+
+
+@contextmanager
+def running(args, **kwargs):
+    with subprocess.Popen(args, **kwargs) as proc:
+        try:
+            yield proc
+        finally:
+            if proc.poll() is None:
+                proc.terminate()
+                try:
+                    proc.wait(timeout=15)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    raise TimeoutError("Test process did not terminate") from None
+
+
+def audio_desktop():
+    runtime = Path.home() / ".rd534-runtime"
+    runtime.mkdir(mode=0o700)
+    os.environ.update(XDG_RUNTIME_DIR=str(runtime), XDG_SESSION_TYPE="x11",
+                      RUSTDESK_FORCED_DISPLAY_SERVER="x11", GDK_BACKEND="x11",
+                      NO_AT_BRIDGE="1", LIBGL_ALWAYS_SOFTWARE="1", PULSE_LATENCY_MSEC="60")
+    command("pulseaudio", "-n", "--daemonize=yes", "--exit-idle-time=-1",
+            "--load=module-native-protocol-unix",
+            "--load=module-null-sink sink_name=rd534 rate=48000 channels=2")
+    if "rd534.monitor" not in command("pactl", "list", "short", "sources"):
+        raise RuntimeError("Missing isolated PulseAudio monitor")
+    CONFIG.mkdir(parents=True, exist_ok=True)
+    binding = {"action": "toggle_mute", "mods": ["ctrl", "alt", "shift"], "key": "s"}
+    shortcuts = json.dumps({"enabled": True, "bindings": [binding]})
+    (CONFIG / "RustDesk_local.toml").write_text(
+        "[options]\nshow-scam-warning = 'N'\ndisable-floating-window = 'Y'\n"
+        f"keyboard-shortcuts = '{shortcuts}'\n"
+    )
+
+
+def configure(host):
+    (CONFIG / "RustDesk2.toml").write_text(
+        "[options]\ncustom-rendezvous-server = '127.0.0.1'\nenable-lan-discovery = 'N'\n"
+        "enable-audio = 'Y'\napprove-mode = 'password'\nverification-method = 'use-permanent-password'\n"
+        f"direct-server = '{'Y' if host else 'N'}'\n"
+    )
+
+
+def binary(version):
+    return BUNDLE / version / "usr/share/rustdesk/rustdesk"
+
+
+def host(version):
+    configure(True)
+    password = sys.stdin.readline().strip()
+    if not password:
+        raise ValueError("Missing temporary password")
+    (CONFIG / "RustDesk.toml").write_text(f"password = '{password}'\n")
+    block = array("h", (int(INT16 / 4 * math.sin(i * PHASE)) for i in range(RATE)))
+    signal = Path.home() / "rd534.raw"
+    with signal.open("wb") as data:
+        for _ in range(4 * TIMEOUT):
+            block.tofile(data)
+    audio = ["paplay", "--raw", "--channels=1", "--format=s16le", "--rate=48000", str(signal)]
+    with running(audio, stdin=subprocess.DEVNULL) as tone:
+        with running([binary(version), "--server"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                     stderr=subprocess.DEVNULL) as server:
+            while sys.stdin.read(1):
+                if tone.poll() is not None or server.poll() is not None:
+                    raise RuntimeError("The test host or tone generator exited")
+
+
+def sample_level(recording):
+    size = SAMPLES * 2
+    data = bytearray()
+    while len(data) < size:
+        if not select.select([recording], [], [], 3)[0]:
+            raise TimeoutError("PulseAudio monitor stopped producing samples")
+        part = os.read(recording.fileno(), size - len(data))
+        if not part:
+            raise RuntimeError("PulseAudio monitor closed")
+        data.extend(part)
+    pcm = array("h", data)
+    x = sum(a * b for a, b in zip(pcm, SINE))
+    y = sum(a * b for a, b in zip(pcm, COSINE))
+    return 2 * math.hypot(x, y) / (INT16 * SAMPLES)
+
+
+def measure(label, present):
+    args = ["parec", "--device=rd534.monitor", "--channels=1", "--format=s16le",
+            "--rate=48000", "--latency-msec=20"]
+    deadline = time.monotonic() + TIMEOUT
+    matches = 0
+    with running(args, stdout=subprocess.PIPE) as recorder:
+        while time.monotonic() < deadline:
+            level = sample_level(recorder.stdout)
+            matched = level > TONE if present else level < SILENCE
+            matches = matches + 1 if matched else 0
+            if matches == 6:
+                print(f"PASS {label} · 997 Hz amplitude {level:.5f}", flush=True)
+                return
+    raise AssertionError(f"{label} failed, last measured amplitude {level:.5f}")
+
+
+def session_window():
+    windows = command("wmctrl", "-l").splitlines()
+    window, = [row.split()[0] for row in windows if "127.0.0.1" in row]
+    return window
+
+
+def connected():
+    return bool(command("ss", "-Htn", "state", "established", "( dst 127.0.0.1 and dport = :21118 )"))
+
+
+def verify_mute():
+    window = session_window()
+    command("wmctrl", "-ia", window)
+    command("xdotool", "mousemove", "--window", window, "250", "240")
+    for muted in (True, False):
+        command("xdotool", "key", "--delay", "80", "ctrl+alt+shift+s")
+        measure("muted" if muted else "unmuted", not muted)
+        if not connected():
+            raise AssertionError("Mute disconnected the session")
+
+
+def verify_session(viewer, password, round_number):
+    args = [binary(viewer), "--connect", TARGET, "--password", password]
+    with running(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL):
+        measure(f"session {round_number}", True)
+        if not connected():
+            raise AssertionError("No established direct connection")
+        if viewer == "source" and round_number == 1:
+            verify_mute()
+        command("wmctrl", "-ic", session_window())
+        deadline = time.monotonic() + TIMEOUT
+        while connected():
+            if time.monotonic() >= deadline:
+                raise TimeoutError("Peer did not disconnect")
+            time.sleep(0.2)
+    measure("disconnected", False)
+
+
+def controller():
+    configure(False)
+    sender = os.environ["HOST_VERSION"]
+    viewer = os.environ["VIEWER_VERSION"]
+    password = secrets.token_hex(16)
+    args = ["sudo", "-H", "-u", "rdhost", "--", "dbus-run-session", "--", "xvfb-run", "-n",
+            "92", *DISPLAY_ARGS, sys.executable, __file__, sender]
+    with running(args, stdin=subprocess.PIPE, text=True) as server:
+        server.stdin.write(password + "\n")
+        server.stdin.flush()
+        deadline = time.monotonic() + TIMEOUT
+        while not command("ss", "-Hltn", "sport = :21118"):
+            if server.poll() is not None or time.monotonic() >= deadline:
+                raise TimeoutError("RustDesk host did not start the direct listener")
+            time.sleep(0.25)
+        measure("isolated controller", False)
+        for number in (1, 2):
+            verify_session(viewer, password, number)
+        server.stdin.close()
+        if server.wait(timeout=25) != 0:
+            raise RuntimeError("Host did not shut down cleanly")
+    with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a") as summary:
+        print(f"\nVerified {sender} to {viewer} with isolated audio and reconnect.", file=summary)
+        if viewer == "source":
+            print("Verified mute and unmute in the same session.", file=summary)
+
+
+if __name__ == "__main__":
+    os.umask(0o077)
+    audio_desktop()
+    with running(["openbox"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL):
+        if len(sys.argv) == 2:
+            host(sys.argv[1])
+        else:
+            controller()

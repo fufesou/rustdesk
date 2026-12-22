@@ -9,12 +9,13 @@ permissions:
   actions: read
 
 concurrency:
-  group: issue534-audio-latency
+  group: issue534-audio-latency${{ contains(github.event.head_commit.message, '[peers]') && '-peers' || '' }}
   cancel-in-progress: true
 
 env:
   SOURCE: a43ac7886bedd48222df67e86431adf0f838ec29
   BASELINE: a43ac7886bedd48222df67e86431adf0f838ec29
+  LINUX_BUILD: '50963719151'
   VCPKG_COMMIT_ID: 9e593bb18ea69cc5095e012465dcd675a822ed0d
   CARGO_NET_GIT_FETCH_WITH_CLI: 'true'
 
@@ -25,7 +26,7 @@ defaults:
 jobs:
   playback:
     name: Playback timing on ${{ matrix.os }}
-    if: github.repository == 'fufesou/rustdesk'
+    if: github.repository == 'fufesou/rustdesk' && !contains(github.event.head_commit.message, '[peers]')
     runs-on: ${{ matrix.os }}
     timeout-minutes: 110
     strategy:
@@ -77,3 +78,38 @@ jobs:
       - name: Compare historical queues and the source build
         working-directory: app
         run: python3 ../harness/e2e/issue534/run.py
+
+  peers:
+    name: Audio from ${{ matrix.host }} to ${{ matrix.controller }}
+    if: github.repository == 'fufesou/rustdesk' && !contains(github.event.head_commit.message, '[playback]')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { host: source, controller: source }
+          - { host: '1.2.3', controller: source }
+          - { host: '1.4.2', controller: source }
+          - { host: '1.5.5', controller: source }
+          - { host: source, controller: '1.2.3' }
+          - { host: source, controller: '1.4.2' }
+          - { host: source, controller: '1.5.5' }
+    env:
+      HOST_VERSION: ${{ matrix.host }}
+      VIEWER_VERSION: ${{ matrix.controller }}
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          persist-credentials: false
+          sparse-checkout: e2e/issue534
+      - name: Verify the Linux build and pinned releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash e2e/issue534/packages.sh
+      - name: Measure native audio over authenticated local sessions
+        run: |
+          sudo useradd --create-home --shell /bin/bash rdhost
+          sudo install -m 0644 e2e/issue534/peers.py "$BUNDLE/peers.py"
+          dbus-run-session -- xvfb-run -n 91 -s '-screen 0 1280x800x24 -nolisten tcp' \
+            /usr/bin/python3 -u "$BUNDLE/peers.py"
