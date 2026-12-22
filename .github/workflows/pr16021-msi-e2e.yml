@@ -26,6 +26,7 @@ jobs:
       github.repository == 'fufesou/rustdesk' &&
       !contains(github.event.head_commit.message, '[screenshots]') &&
       !contains(github.event.head_commit.message, '[review]') &&
+      !contains(github.event.head_commit.message, '[reboot]') &&
       !contains(github.event.head_commit.message, '[managed]')
     runs-on: ${{ matrix.host.image }}
     timeout-minutes: 15
@@ -95,6 +96,23 @@ jobs:
           path: ${{ runner.temp }}/pr16021-evidence
           if-no-files-found: error
           retention-days: 7
+
+  reboot:
+    name: ${{ matrix.host.arch }} / fresh / ${{ matrix.ui }} / reboot
+    if: github.repository == 'fufesou/rustdesk' && contains(github.event.head_commit.message, '[reboot]')
+    runs-on: ${{ matrix.host.image }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        host: *hosts
+        ui: [wizard, quiet]
+    env:
+      VARIANT: reboot
+      ARCH: ${{ matrix.host.arch }}
+      SCENARIO: fresh
+      MSI_UI: ${{ matrix.ui }}
+    steps: *build-test
 
   managed:
     name: ${{ matrix.host.arch }} / ${{ matrix.case.variant }} / managed

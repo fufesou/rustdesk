@@ -65,9 +65,10 @@ function Initialize-Loopback {
 
 function Write-Trace($Log) {
     if (!(Test-Path -LiteralPath $Log)) { throw 'Missing MSI verbose log' }
-    $actions = 'CostFinalize|Wix4CloseApplications_(?:X64|A64)|InstallValidate|InstallInitialize|RemoveExistingProducts|TryStopDeleteService|TerminateProcesses|InstallFiles|InstallFinalize|LaunchApp(?:Tray)?'
+    $actions = 'CostFinalize|Wix4(?:CloseApplications|CheckRebootRequired)_(?:X64|A64)|InstallValidate|InstallInitialize|RemoveExistingProducts|TryStopDeleteService|TerminateProcesses|InstallFiles|InstallFinalize|LaunchApp(?:Tray)?'
     $events = "Action (?:start|ended) [\d:.]+: (?:$actions)\.(?: Return value \d+)?|Skipping action: InstallValidate|RESTART MANAGER: (?:Detected|Session opened|Failed|Will attempt)|(?:Info |Error |Note: 1: )(?:1307|1601|1603|1605|1702|1703|1732|1902|1903)\b|(?:MsiRM)?FilesInUse\. Dialog created|MainEngineThread is returning \d+"
     $events += '|MSIRESTARTMANAGERCONTROL (?:property\. Its value is .Disable.|= Disable)|RESTART MANAGER: (?:Disabled|Will not be used)'
+    $events += '|Skipping action: Wix4CheckRebootRequired_(?:X64|A64)|Reboot required by deferred CustomAction\.'
     $events += '|(?:Info |Error |Note: 1: )1610\b|RESTART MANAGER: Did detect (?:that the client process|that a critical application|that a critical service|that an application|that a process)'
     $matchesFound = Select-String -LiteralPath $Log -Pattern $events
     foreach ($event in $matchesFound) {
@@ -100,6 +101,16 @@ function Assert-NoPendingFiles {
 }
 
 function Assert-RestartScope($Log) {
+    if ($env:VARIANT -eq 'reboot') {
+        $events = Get-Content -LiteralPath $Log -Raw
+        if ($events -match 'Action start [\d:.]+: Wix4CheckRebootRequired_|Reboot required by deferred CustomAction') {
+            throw 'Unexpected WiX reboot check after installation'
+        }
+        if ($events -notmatch 'Skipping action: Wix4CheckRebootRequired_(X64|A64)') {
+            throw 'Missing evidence that Windows Installer skipped the WiX reboot check'
+        }
+        Write-Result 'Windows Installer skipped the WiX reboot check'
+    }
     $defaultPolicy = $env:MSI_UI -eq 'quiet' -or $env:SCENARIO -eq 'fresh'
     if (!$defaultPolicy -and $env:SCENARIO -ne 'low') { return }
     $text = Get-Content -LiteralPath $Log -Raw
