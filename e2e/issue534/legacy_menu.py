@@ -6,26 +6,32 @@ import subprocess
 import time
 
 
-BUTTON_SIZE = 32
-BUTTON_MARGIN = {"1.2.3": 3, "1.4.2": 2}
 BLUE = bytes.fromhex("2C8CFF")
-SOLID_SPAN = re.compile(b"(?:" + re.escape(BLUE) + b"){16,32}")
+WHITE = bytes.fromhex("FFFFFF")
+TOP_EDGE = re.compile(b"(?:" + WHITE + b"){14,22}")
+ICON_BORDER = ((-10, 8), (10, 8), (0, 16), (0, 20))
+ICON_CENTER = 10
+MENU_WORDS = {"mute", "quality", "monitor", "codec", "keyboard", "display", "settings",
+              "refresh", "scaled", "original", "adaptive", "control", "actions", "cursor"}
 SCALE = 2
 TIMEOUT = 15
 POLL_SECONDS = 0.25
 
 
-def display_button(pixels, width, margin):
-    # remote_toolbar.dart orders Pin, Control, Display and Keyboard on one screen.
-    stride = BUTTON_SIZE + 2 * margin
-    rows = {}
-    for span in SOLID_SPAN.finditer(pixels):
+def display_button(pixels, width):
+    # Both releases use the same 32px assets/display.svg. Match its white
+    # frame and stand on a blue background independently of toolbar position.
+    def color(index):
+        start = index * len(BLUE)
+        return pixels[start:start + len(BLUE)]
+
+    for span in TOP_EDGE.finditer(pixels):
         center = (span.start() + span.end()) // (2 * len(BLUE))
-        y, x = divmod(center, width)
-        row = rows.setdefault(y, set())
-        row.add(x)
-        if all(x - stride * index in row for index in range(1, 4)):
-            return x - stride, y + BUTTON_SIZE // 2
+        if color(center + ICON_CENTER * width) != BLUE:
+            continue
+        if all(color(center + dx + dy * width) == WHITE for dx, dy in ICON_BORDER):
+            y, x = divmod(center, width)
+            return x, y + ICON_CENTER
     return None
 
 
@@ -39,9 +45,11 @@ def mute_label():
         ["tesseract", "stdin", "stdout", "--psm", "11", "tsv"], input=frame,
         timeout=TIMEOUT, capture_output=True, check=True,
     )
-    rows = csv.DictReader(result.stdout.decode().splitlines(), delimiter="\t")
-    matches = [r for r in rows if r["text"].strip().casefold() == "mute"]
+    rows = list(csv.DictReader(result.stdout.decode().splitlines(), delimiter="\t"))
+    labels = [re.sub("[^a-z]", "", row["text"].casefold()) for row in rows]
+    matches = [row for row, label in zip(rows, labels) if label == "mute"]
     if not matches:
+        print("Menu markers", sorted(MENU_WORDS.intersection(labels)), flush=True)
         return None
     match, = matches
     x = int(match["left"]) + int(match["width"]) // 2
@@ -56,19 +64,21 @@ def wait_and_click(label, locate, command):
         point = locate()
         if point:
             x, y = point
-            command("xdotool", "mousemove", str(x), str(y), "click", "1")
+            command("xdotool", "mousemove", str(x), str(y))
+            time.sleep(POLL_SECONDS)
+            command("xdotool", "click", "1")
             return
     raise TimeoutError(f"Missing {label} in the legacy session")
 
 
-def toggle_mute(version, command):
+def toggle_mute(command):
     width, _ = map(int, command("xdotool", "getdisplaygeometry").split())
 
     def toolbar():
         pixels = subprocess.check_output(
             ["import", "-silent", "-window", "root", "-depth", "8", "rgb:-"], timeout=TIMEOUT,
         )
-        return display_button(pixels, width, BUTTON_MARGIN[version])
+        return display_button(pixels, width)
 
     wait_and_click("Display Settings", toolbar, command)
     wait_and_click("Mute", mute_label, command)

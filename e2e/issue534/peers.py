@@ -178,13 +178,15 @@ def connected():
 def verify_mute(viewer):
     window = session_window()
     command("xdotool", "windowactivate", "--sync", window)
+    if viewer not in MUTE_SHORTCUT_VIEWERS:
+        command("wmctrl", "-ir", window, "-b", "add,maximized_vert,maximized_horz")
     command("xdotool", "mousemove", "--window", window, "250", "240")
     for muted in (True, False):
         if viewer in MUTE_SHORTCUT_VIEWERS:
             command("xdotool", "key", "--delay", "80", "ctrl+alt+shift+s")
         else:
             from legacy_menu import toggle_mute
-            toggle_mute(viewer, command)
+            toggle_mute(command)
         measure("muted" if muted else "unmuted", not muted)
         if not connected():
             raise AssertionError("Mute disconnected the session")

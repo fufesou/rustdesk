@@ -39,12 +39,10 @@ jobs:
             rust: '1.75'
             target: x86_64-pc-windows-msvc
             triplet: x64-windows-static
-            vcpkg: 'C:\vcpkg'
           - os: macos-26-intel
             rust: '1.81'
             target: x86_64-apple-darwin
             triplet: x64-osx
-            vcpkg: '${{ github.workspace }}/vcpkg'
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
         with:
@@ -71,7 +69,7 @@ jobs:
           echo "$RUNNER_TEMP/nasm-2.16.03" >> "$GITHUB_PATH"
       - uses: lukka/run-vcpkg@b1a0dd252f06b9e25b3c022a9a03bd7a427fb6a2
         with:
-          vcpkgDirectory: ${{ matrix.vcpkg }}
+          vcpkgDirectory: ${{ runner.os == 'macOS' && format('{0}/vcpkg', github.workspace) || 'C:\vcpkg' }}
           vcpkgGitCommitId: ${{ env.VCPKG_COMMIT_ID }}
           runVcpkgInstall: false
       - uses: ./app/.github/actions/vcpkg-cache-restore
@@ -158,5 +156,5 @@ jobs:
           sudo install -d -o rdhost -m 0700 /home/rdhost/.rd534-runtime
           sudo install -m 0644 e2e/issue534/peers.py "$BUNDLE/peers.py"
           install -d -m 0700 "$HOME/.rd534-runtime"
-          XDG_RUNTIME_DIR="$HOME/.rd534-runtime" dbus-run-session -- xvfb-run -n 91 -s '-screen 0 1280x800x24 -nolisten tcp' \
+          XDG_RUNTIME_DIR="$HOME/.rd534-runtime" dbus-run-session -- xvfb-run -n 91 -s '-screen 0 1280x1200x24 -nolisten tcp' \
             /usr/bin/python3 -u "$BUNDLE/peers.py"
