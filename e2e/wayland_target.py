@@ -25,13 +25,15 @@ def run_target(position):
     import gi
 
     gi.require_versions({"Gtk": "3.0", "Gdk": "3.0"})
-    from gi.repository import Gdk, Gtk
+    from gi.repository import Gdk, GLib, Gtk
 
     window = Gtk.Window(title="Absolute mouse target")
     window.set_decorated(False)
     window.set_default_size(1280, 800)
-    window.fullscreen()
-    window.add_events(Gdk.EventMask.BUTTON_PRESS_MASK | Gdk.EventMask.BUTTON_RELEASE_MASK)
+    window.add(Gtk.Label(label="Drag and click target"))
+    window.add_events(Gdk.EventMask.BUTTON_PRESS_MASK | Gdk.EventMask.BUTTON_RELEASE_MASK
+                      | Gdk.EventMask.POINTER_MOTION_MASK | Gdk.EventMask.ENTER_NOTIFY_MASK
+                      | Gdk.EventMask.LEAVE_NOTIFY_MASK)
     buttons = position.with_name("app-order.txt")
     buttons.write_text("")
 
@@ -42,11 +44,33 @@ def run_target(position):
                 out.write(f"{kinds[event.type]} {event.time} {round(event.y)} {round(event.x)}\n")
         return True
 
+    def status(_widget, event):
+        print(f"TARGET event={event.type.value_nick} active={window.is_active()} "
+              f"width={window.get_allocated_width()} height={window.get_allocated_height()}",
+              flush=True)
+        return False
+
+    def start_after_login():
+        if not position.with_name("observe-mouse").exists():
+            return GLib.SOURCE_CONTINUE
+        window.fullscreen()
+        window.show_all()
+        window.present()
+        GLib.timeout_add(1500, ready)
+        return GLib.SOURCE_REMOVE
+
+    def ready():
+        position.with_name("target-ready").write_text(
+            f"active={window.is_active()} size={window.get_allocated_width()}x{window.get_allocated_height()}"
+        )
+        return GLib.SOURCE_REMOVE
+
+    for signal in ["enter-notify-event", "leave-notify-event", "window-state-event"]:
+        window.connect(signal, status)
     window.connect("button-press-event", record)
     window.connect("button-release-event", record)
     window.connect("destroy", Gtk.main_quit)
-    window.show_all()
-    window.present()
+    GLib.timeout_add(100, start_after_login)
     position.write_text(window.get_display().__gtype__.name)
     Gtk.main()
 
@@ -62,6 +86,14 @@ def observe_mouse(directory):
         time.sleep(POLL_SECONDS)
     check_service(directory)
     with closing(wait_for_device(evdev, MOUSE_NAME)) as mouse:
+        with open("/tmp/rd-mouse-15843.txt", "w") as details:
+            monitor = subprocess.Popen(
+                ["sudo", "stdbuf", "-oL", "libinput", "debug-events", "--device", mouse.path],
+                stdout=details, stderr=subprocess.STDOUT
+            )
+        time.sleep(0.2)
+        if monitor.poll() is not None:
+            raise RuntimeError("libinput could not open the guest's RustDesk mouse")
         with (directory / "mouse-order.txt").open("w") as output:
             read_mouse(mouse, evdev.ecodes, output)
 

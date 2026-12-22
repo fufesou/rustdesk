@@ -15,7 +15,7 @@ env:
   FLUTTER_SUPPRESS_ANALYTICS: 'true'
 jobs:
   build:
-    if: github.repository == 'fufesou/rustdesk' && contains(github.event.head_commit.message, '[uinput]')
+    if: github.repository == 'fufesou/rustdesk' && contains(github.event.head_commit.message, '[uinput]') && !contains(github.event.head_commit.message, '[reuse]')
     runs-on: ubuntu-24.04
     timeout-minutes: 70
     steps:
@@ -85,6 +85,10 @@ jobs:
           retention-days: 3
   guest:
     needs: build
+    if: >-
+      !cancelled() && github.repository == 'fufesou/rustdesk' &&
+      contains(github.event.head_commit.message, '[uinput]') &&
+      (needs.build.result == 'success' || (needs.build.result == 'skipped' && contains(github.event.head_commit.message, '[reuse]')))
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     strategy:
@@ -114,9 +118,18 @@ jobs:
           sparse-checkout: e2e/pr118
           persist-credentials: false
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        if: needs.build.result == 'success'
         with:
           name: linux-cores
           path: cores
+      - name: Reuse the two verified cores from comparison 51081979035
+        if: needs.build.result == 'skipped'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api repos/fufesou/rustdesk/actions/artifacts/17558562067/zip > cores.zip
+          echo "5565db93a8491392ad5a06a337e114b763cdd5c1c2b0256e678e0fcf4a19be3c  cores.zip" | sha256sum -c -
+          unzip -q cores.zip -d cores
       - name: Verify identical controller and select the receiver
         env:
           GH_TOKEN: ${{ github.token }}
@@ -177,6 +190,15 @@ jobs:
           if [[ -f guest.log ]]; then
             grep -E '^(guest[_a-z]*=|backend=|E:|The dedicated guest |The installed RustDesk guest |The Wayland session |dpkg: error)' guest.log | tail -12 || true
           fi
+          if [[ -s guest/share/guest-target.log ]]; then
+            grep '^TARGET ' guest/share/guest-target.log | tail -12 || true
+          fi
+          for events in guest/share/{mouse,app}-order.txt; do
+            if [[ -f "$events" ]]; then
+              echo "Trace $events"
+              awk '/^(up|down) [0-9]+ -?[0-9]+ -?[0-9]+$/' "$events" | tail -8
+            fi
+          done
           for file in guest/share/guest-{mouse,target}.log; do
             if [[ -s "$file" ]]; then
               grep -E 'Error:|Exception:|Timeout' "$file" | tail -5 || true
@@ -184,4 +206,8 @@ jobs:
           done
           if [[ -f controller.log ]]; then
             grep -aE 'MOUSE |^Expected:|^  Actual:|^.*\.dart:[0-9]+:[0-9]+: Error|^TimeoutException|^Bad state:|^Invalid argument|^#.*(runner_mouse|uinput)_test|All tests passed|Some tests failed|Failed to load dynamic library' controller.log | tail -100
+          fi
+          if [[ -s guest/key && -s guest/known_hosts ]]; then
+            ssh -i guest/key -p 2222 -o BatchMode=yes -o ConnectTimeout=4 -o UserKnownHostsFile=guest/known_hosts e2e@127.0.0.1 \
+              "awk '/POINTER_MOTION_ABSOLUTE/ {n++} /POINTER_BUTTON/ {b++} END {print \"libinput absolute=\" n+0, \"buttons=\" b+0}' /tmp/rd-mouse-15843.txt"
           fi

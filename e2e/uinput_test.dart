@@ -26,6 +26,9 @@ Future<void> startObservation() async {
   await Future<void>.delayed(deviceSetup);
   File('$directory/observe-mouse').writeAsStringSync('observe');
   await waitUntil(trace.existsSync, 'missing guest observer');
+  final ready = File('$directory/target-ready');
+  await waitUntil(ready.existsSync, 'target not mapped');
+  print('MOUSE target ${ready.readAsStringSync()}');
   final digest = File('$directory/loaded.sha256').readAsStringSync();
   expect(digest, Platform.environment['RECEIVER_SHA']);
   print('MOUSE GNOME Wayland loaded core=$digest');
@@ -49,12 +52,13 @@ Future<void> stress(Listener listener, Sender sender) async {
       () => trace.readAsStringSync().contains('up '), 'no evdev release');
   tail.stop();
   final elapsed = tail.elapsedMicroseconds;
-  await waitUntil(() => buttons(appTrace).length >= 2, 'no GTK release');
   final sent = sender.moves - before;
   final kernel = buttons(trace);
-  final gtk = buttons(appTrace);
   print('MOUSE stress hz=$sampleCount sent=$sent releaseUs=$elapsed '
-      'releaseCallUs=$callUs evdev=$kernel GTK=$gtk');
+      'releaseCallUs=$callUs evdev=$kernel');
+  await waitUntil(() => buttons(appTrace).length >= 2, 'no GTK release');
+  final gtk = buttons(appTrace);
+  print('MOUSE stress GTK=$gtk');
   expect(sent, sampleCount + 1);
   expect(sender.buttons, ['down', 'up']);
   const expected = [('down', dragStart, dragY), ('up', dragEnd, dragY)];
@@ -86,6 +90,17 @@ Future<void> immediateClick(int trial) async {
   final kernelStart = buttons(trace).length;
   await sendMouse('', dragStart, dragY);
   await sendMouse('down', 0, 0);
+  if (trial == rates.indexOf(sampleCount)) {
+    final sweep = Stopwatch()..start();
+    for (var i = 0; i < sampleCount; i++) {
+      while (sweep.elapsedMicroseconds < i * samplePeriodUs) {
+        await Future<void>.delayed(Duration.zero);
+      }
+      await sendMouse('', 150 + i % 200, dragY);
+    }
+    print(
+        'MOUSE pre-click reports=$sampleCount elapsedUs=${sweep.elapsedMicroseconds}');
+  }
   await sendMouse('', dragEnd, dragY);
   final clock = Stopwatch()..start();
   await sendMouse('', lineEnd, dragY);
