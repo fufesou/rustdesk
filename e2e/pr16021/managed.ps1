@@ -63,7 +63,7 @@ function Assert-RustDeskTrayCallback([int]$OriginalId, [string]$Stage) {
     }
 }
 
-function Start-ManagedUpgrade($Product) {
+function Start-ManagedUpgrade($Product, $Fixture) {
     $file = Publish-TestMsi $Product 'incoming'
     $user = New-TestUser
     $launch = @{
@@ -80,6 +80,10 @@ function Start-ManagedUpgrade($Product) {
     $config = Join-Path $homePath 'AppData/Roaming/RustDesk/config'
     $null = New-Item -Path $config -ItemType Directory
     Set-Content "$config/RustDesk2.toml" -Value "[options]$([Environment]::NewLine)custom-rendezvous-server = '127.0.0.1'"
+    if ($Fixture) {
+        Add-Content "$config/RustDesk2.toml" -Value "enable-lan-discovery = 'N'"
+        $settings = Set-PeerOptions $Fixture $config
+    }
     $trayId = $null
     if ($env:VARIANT -notin 'pr-stopped','master-stopped') {
         $app = Start-Process -FilePath $installedExe -WindowStyle Normal @launch
@@ -93,6 +97,7 @@ function Start-ManagedUpgrade($Product) {
         $trayId = Get-RustDeskTrayCallback 'Before wizard'
         if (!$trayId) { throw 'Test setup failed. No installed RustDesk tray callback before upgrade.' }
     }
+    if ($Fixture) { Start-LocalPeer $Fixture $launch $settings }
     Write-Result 'Standard user is launching the assigned MSI with full UI'
     $log = Join-Path $homePath 'AppData/Local/upgrade.log'
     $options = "/i ""$file"" REBOOT=ReallySuppress /norestart /L*V! ""$log"""
