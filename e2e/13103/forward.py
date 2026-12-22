@@ -2,17 +2,17 @@
 import base64
 import ctypes
 from ctypes import wintypes
-import hashlib
 import io
 import os
 from pathlib import Path
 import secrets
+import struct
 import subprocess
 import sys
 import time
 import tomllib
 
-from PIL import ImageGrab
+from PIL import Image, ImageGrab
 
 
 WINDOWS = sys.platform == "win32"
@@ -100,66 +100,93 @@ def wait_for(label, predicate, *running):
     raise AssertionError(f"Timed out waiting for {label}")
 
 
-def snapshot(name, bounds=None):
-    if WINDOWS_ARM and name != "failure" and privacy_screen_visible():
-        raise AssertionError("The first-run privacy screen obscures the RustDesk window")
-    if WINDOWS and name in ("prompt", "connected"):
-        # Keep the active tab and dialog, excluding the host's connection manager.
-        user = ctypes.windll.user32
-        width, height = user.GetSystemMetrics(0), user.GetSystemMetrics(1)
-        bounds = (0, 15, width // 2 + 165, height // 2 + 165)
+def session_window(gui):
+    user = ctypes.windll.user32
+    matches = []
+
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    def inspect(window, _):
+        pid = wintypes.DWORD()
+        user.GetWindowThreadProcessId(window, ctypes.byref(pid))
+        if pid.value == gui.pid and user.IsWindowVisible(window):
+            title = ctypes.create_unicode_buffer(256)
+            user.GetWindowTextW(window, title, len(title))
+            if SECOND in title.value:
+                matches.append(window)
+        return True
+
+    if not user.EnumWindows(inspect, 0) or len(matches) != 1:
+        raise AssertionError(f"Expected one active second session window, got {len(matches)}")
+    return matches[0]
+
+
+def capture_window(window):
+    # The Windows 11 runner has a first-run overlay. Request the app's own
+    # window contents without changing the desktop or its privacy settings.
+    user, gdi = ctypes.windll.user32, ctypes.windll.gdi32
+    rect = wintypes.RECT()
+    if not user.GetWindowRect(window, ctypes.byref(rect)):
+        raise RuntimeError("Could not size the RustDesk window")
+    width, height = rect.right - rect.left, rect.bottom - rect.top
+    header = struct.pack("<IiiHHIIiiII", 40, width, -height, 1, 32, 0, 0, 0, 0, 0, 0)
+    pixels = ctypes.c_void_p()
+    dc = gdi.CreateCompatibleDC(0)
+    bitmap = gdi.CreateDIBSection(dc, header, 0, ctypes.byref(pixels), None, 0)
+    if not dc or not bitmap or not pixels.value:
+        raise RuntimeError("Could not allocate the window capture")
+    original = gdi.SelectObject(dc, bitmap)
+    try:
+        render_full = 2
+        if not user.PrintWindow(window, dc, render_full) or not gdi.GdiFlush():
+            raise RuntimeError("RustDesk window capture failed")
+        data = ctypes.string_at(pixels, width * height * 4)
+        return Image.frombytes("RGB", (width, height), data, "raw", "BGRX")
+    finally:
+        gdi.SelectObject(dc, original)
+        gdi.DeleteObject(bitmap)
+        gdi.DeleteDC(dc)
+
+
+def snapshot(name, gui=None, bounds=None):
+    if WINDOWS_ARM and gui:
+        window = settings_window(gui) if name == "settings" else session_window(gui)
+        screen = capture_window(window)
+    else:
+        if WINDOWS and name in ("prompt", "connected"):
+            # Exclude the host's connection manager.
+            user = ctypes.windll.user32
+            width, height = user.GetSystemMetrics(0), user.GetSystemMetrics(1)
+            bounds = (0, 15, width // 2 + 165, height // 2 + 165)
+        screen = ImageGrab.grab(bbox=bounds)
+    if all(low == high for low, high in screen.getextrema()):
+        raise AssertionError(f"Blank capture of {name}")
     data = io.BytesIO()
-    ImageGrab.grab(bbox=bounds).save(data, "PNG")
+    screen.save(data, "PNG")
     subprocess.run(["openssl", "cms", "-encrypt", "-binary", "-aes-256-cbc", "-outform", "DER",
                     "-out", str(RESULT / f"{name}.p7m"), "recipient.pem"], input=data.getvalue(), check=True)
 
 
-def click(x, y):
+def click_settings(window, rect):
     user = ctypes.windll.user32
-    if not user.SetCursorPos(x, y):
-        raise RuntimeError("Could not move the cursor to the selected control")
+    size = 27 * user.GetDpiForWindow(window) / 96
+    offset, top = round(3.5 * size), round(size / 2)
+    if WINDOWS_ARM:
+        child = user.FindWindowExW(window, None, None, None)
+        client = wintypes.RECT()
+        if not child or not user.GetClientRect(child, ctypes.byref(client)):
+            raise RuntimeError("Could not locate the Flutter view")
+        move, down, up = 0x200, 0x201, 0x202
+        point = (top << 16) | (client.right - offset)
+        for message in (move, down, up):
+            if not user.PostMessageW(child, message, int(message == down), point):
+                raise RuntimeError("Could not click the Flutter Settings action")
+        return
+    user.SetForegroundWindow(window)
+    if user.GetForegroundWindow() != window or not user.SetCursorPos(rect.right - offset, rect.top + top):
+        raise RuntimeError("Could not target the Settings action")
     left_down, left_up = 2, 4
     user.mouse_event(left_down, 0, 0, 0, 0)
     user.mouse_event(left_up, 0, 0, 0, 0)
-
-
-def decline_firewall_prompt():
-    # Only click Cancel if both the RustDesk-specific text and button match
-    # the Windows 11 runner captures from runs 51098499845 and 51100061296.
-    prompt_text = (306, 269, 720, 321)
-    cancel = (562, 513, 662, 542)
-    expected = "453a54603b2a8ca91ebd8d8c493c19708e0721b58a4c420c45a98b2c2e1b62a7"
-
-    def is_prompt():
-        pixels = b"".join(ImageGrab.grab(bbox=box).tobytes() for box in (prompt_text, cancel))
-        return hashlib.sha256(pixels).hexdigest() == expected
-
-    wait_for("RustDesk firewall prompt and Cancel button", is_prompt)
-    message = ImageGrab.grab(bbox=prompt_text).tobytes()
-    click((cancel[0] + cancel[2]) // 2, (cancel[1] + cancel[3]) // 2)
-    wait_for("firewall prompt dismissal", lambda: ImageGrab.grab(bbox=prompt_text).tobytes() != message)
-    record("Clicked Cancel on the Windows 11 firewall prompt. Loopback needs no exception.")
-
-
-def privacy_screen_visible():
-    # The first-run heading is black on a translucent background.
-    heading = ImageGrab.grab(bbox=(533, 98, 926, 165))
-    text = bytes(red == 0 for red in heading.tobytes()[::3])
-    return hashlib.sha256(text).hexdigest() == "a1547ac026b7f42506d9a258f84f0ba1c6a3fb5b6247253ed7d95241b485f316"
-
-
-def minimize_privacy_screen():
-    time.sleep(2)
-    if not privacy_screen_visible():
-        record("No first-run privacy screen in front of the test desktop.")
-        return
-    user = ctypes.windll.user32
-    window = user.GetForegroundWindow()
-    minimize = 6
-    if not window or not user.ShowWindowAsync(window, minimize):
-        raise RuntimeError("Could not minimize the first-run privacy screen")
-    wait_for("unobscured desktop", lambda: not privacy_screen_visible())
-    record("Minimized the first-run screen without selecting any privacy options.")
 
 
 def settings_window(gui):
@@ -179,15 +206,10 @@ def open_settings(gui):
     rect = wintypes.RECT()
     if not window or not user.GetWindowRect(window, ctypes.byref(rect)):
         raise RuntimeError("Could not locate the main window")
-    user.SetForegroundWindow(window)
-    if user.GetForegroundWindow() != window:
-        raise RuntimeError("The main window is not in the foreground")
-    # The Settings action precedes the three 27-dip window controls.
-    size = 27 * user.GetDpiForWindow(window) / 96
-    click(rect.right - round(3.5 * size), rect.top + round(size / 2))
+    click_settings(window, rect)
     time.sleep(2)
     border = 10
-    snapshot("settings", (rect.left + border, rect.top + 1, rect.right - border, rect.bottom - border))
+    snapshot("settings", gui, (rect.left + border, rect.top + 1, rect.right - border, rect.bottom - border))
     record("Clicked Settings on the existing GUI and captured the active tab for inspection.")
 
 
@@ -226,23 +248,20 @@ def forward(host, gui, password):
 
 def run(host, password, *, revision, case):
     wait_for("direct listener", lambda: count("Direct server listening on:") > 0, host)
-    if WINDOWS_ARM:
-        decline_firewall_prompt()
-        minimize_privacy_screen()
     gui = first_window(host, password, case)
     try:
         previous = count(LOGIN)
         forward(host, gui, password)
         if revision == "master" and case != "plain":
             time.sleep(PROMPT_WAIT)
-            snapshot("prompt")
+            snapshot("prompt", gui)
             if count(LOGIN) != previous or has_peer(SECOND) or gui.poll() is not None or host.poll() is not None:
                 raise AssertionError("Expected a pending login in the original GUI")
             record("No login after forwarding. Inspect the encrypted capture for the password dialog.")
         else:
             authenticated(host, gui, target=SECOND, previous=previous)
             time.sleep(3)
-            snapshot("connected")
+            snapshot("connected", gui)
             record(f"First video frame events across both windows = {count(FRAME)}.")
     finally:
         gui.terminate()
