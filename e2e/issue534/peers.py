@@ -114,7 +114,11 @@ def host(version):
     if not password:
         raise ValueError("Missing temporary password")
     (CONFIG / "RustDesk.toml").write_text(f"password = '{password}'\n")
-    block = array("h", (int(INT16 / 4 * math.sin(i * PHASE)) for i in range(RATE)))
+    if "--markers" in sys.argv[2:]:
+        from markers import marked_tone
+        block = marked_tone()
+    else:
+        block = array("h", (int(INT16 / 4 * math.sin(i * PHASE)) for i in range(RATE)))
     signal = Path.home() / "rd534.raw"
     with signal.open("wb") as data:
         for _ in range(4 * TIMEOUT):
@@ -134,8 +138,8 @@ def monitor_host(tone, server):
         desktop_status()
 
 
-def sample_level(recording):
-    size = SAMPLES * 2
+def sample_level(recording, samples=SAMPLES):
+    size = samples * 2
     data = bytearray()
     while len(data) < size:
         if not select.select([recording], [], [], 3)[0]:
@@ -147,7 +151,7 @@ def sample_level(recording):
     pcm = array("h", data)
     x = sum(a * b for a, b in zip(pcm, SINE))
     y = sum(a * b for a, b in zip(pcm, COSINE))
-    return 2 * math.hypot(x, y) / (INT16 * SAMPLES)
+    return 2 * math.hypot(x, y) / (INT16 * samples)
 
 
 def report_level(label, level):
@@ -226,11 +230,8 @@ def exercise_viewer(viewer, round_number):
         time.sleep(0.2)
 
 
-def controller():
-    configure(False)
-    sender = os.environ["HOST_VERSION"]
-    viewer = os.environ["VIEWER_VERSION"]
-    password = secrets.token_hex(16)
+@contextmanager
+def host_session(sender, password, *, markers=False):
     # RustDesk waits for a logged-in desktop before opening the capture IPC.
     args = ["sudo", "systemd-run", "--uid=rdhost", "--property=PAMName=login", "--quiet",
             "--setenv=XDG_SESSION_TYPE=x11", "--wait", "--pipe", "--collect",
@@ -238,6 +239,8 @@ def controller():
             "USER=rdhost", "LOGNAME=rdhost", "PATH=/usr/bin:/bin", "LANG=C.UTF-8",
             "XDG_RUNTIME_DIR=/home/rdhost/.rd534-runtime", "dbus-run-session", "--", "xvfb-run", "-n",
             "92", *DISPLAY_ARGS, sys.executable, __file__, sender]
+    if markers:
+        args.append("--markers")
     with running(args, stdin=subprocess.PIPE, text=True, cwd=BUNDLE) as server:
         server.stdin.write(password + "\n")
         server.stdin.flush()
@@ -248,8 +251,7 @@ def controller():
             time.sleep(0.25)
         measure("isolated controller", False)
         try:
-            for number in (1, 2):
-                verify_session(viewer, password, number)
+            yield
         except Exception:
             server.stdin.write("?")
             raise
@@ -257,6 +259,16 @@ def controller():
             server.stdin.close()
             if server.wait(timeout=25) != 0:
                 raise RuntimeError("Host did not shut down cleanly")
+
+
+def controller():
+    configure(False)
+    sender = os.environ["HOST_VERSION"]
+    viewer = os.environ["VIEWER_VERSION"]
+    password = secrets.token_hex(16)
+    with host_session(sender, password):
+        for number in (1, 2):
+            verify_session(viewer, password, number)
     with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a") as summary:
         print(f"\nVerified {sender} to {viewer} with isolated audio and reconnect.", file=summary)
         print("Verified mute and unmute in the same session.", file=summary)
@@ -266,7 +278,7 @@ if __name__ == "__main__":
     os.umask(0o077)
     audio_desktop()
     with running(["openbox"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL):
-        if len(sys.argv) == 2:
+        if len(sys.argv) >= 2:
             host(sys.argv[1])
         else:
             controller()

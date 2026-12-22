@@ -1,0 +1,113 @@
+"""Measure a change in audio delay without relying on either device's clock."""
+
+from array import array
+import cmath
+from contextlib import ExitStack
+import math
+import os
+from pathlib import Path
+import tempfile
+import time
+
+import peers
+
+
+PERIOD_MS = 2_000
+WINDOW_MS = 20
+SECOND_MS = 1_000
+SAMPLES = peers.RATE * WINDOW_MS // SECOND_MS
+BYTES = SAMPLES * array("h").itemsize
+PERIOD = PERIOD_MS // WINDOW_MS
+AMPLITUDE = 0.25
+MODULATION = 0.6
+MIN_MODULATION = 0.2
+MAX_EXTRA_MS = 100
+MIN_GAP_MS = 40
+RECOVERY_MS = 2_000
+SETTLE_SECONDS = 1
+REFERENCE = "/home/rdhost/.rd534-runtime/pulse"
+MONITOR = ["parec", "--device=rd534.monitor", "--channels=1", "--format=s16le",
+           f"--rate={peers.RATE}", f"--latency-msec={WINDOW_MS}"]
+
+
+def marked_tone():
+    length = PERIOD * SAMPLES
+    peak = peers.INT16 * AMPLITUDE
+    return array("h", (int(peak * (1 + MODULATION * math.cos(math.tau * i / length))
+                            * math.sin(peers.PHASE * i)) for i in range(length)))
+
+
+def phase(levels, start):
+    segment = levels[start:start + PERIOD]
+    if len(segment) != PERIOD or min(segment) < peers.SILENCE:
+        raise AssertionError("Incomplete or silent marker period")
+    component = sum(level * cmath.exp(1j * math.tau * i / PERIOD)
+                    for i, level in enumerate(segment, start))
+    depth = 2 * abs(component) / sum(segment)
+    if depth < MIN_MODULATION:
+        raise AssertionError(f"Unusable modulation depth {depth:.3f}")
+    return component / abs(component)
+
+
+def compare(host, viewer, interval, *, baseline=False):
+    before, after = interval
+    gap = longest_gap(viewer[before:after])
+    if not MIN_GAP_MS <= gap < PERIOD_MS // 2 or min(host[before:after]) < peers.SILENCE:
+        raise AssertionError(f"Expected an output-only gap, measured {gap} ms")
+    original = phase(viewer, before - PERIOD) / phase(host, before - PERIOD)
+    measurements = []
+    for start in (after, after + PERIOD):
+        resumed = phase(viewer, start) / phase(host, start)
+        measurements.append(cmath.phase(resumed / original) * PERIOD_MS / math.tau)
+    print(f"Output gap {gap} ms, change in audio delay {measurements} ms", flush=True)
+    if baseline and not all(delta > MAX_EXTRA_MS for delta in measurements):
+        raise AssertionError("The original receiver did not reproduce the backlog")
+    if not baseline and any(abs(delta) > MAX_EXTRA_MS for delta in measurements):
+        raise AssertionError("Output did not return to the pre-stall timing")
+    return gap, measurements
+
+
+def longest_gap(levels):
+    longest = current = 0
+    for level in levels:
+        current = current + WINDOW_MS if level < peers.SILENCE else 0
+        longest = max(current, longest)
+    return longest
+
+
+def record(files, processes, args):
+    audio = files.enter_context(tempfile.TemporaryFile(buffering=0))
+    processes.enter_context(peers.running(args, stdout=audio))
+    return audio
+
+
+def windows(recording):
+    return os.fstat(recording.fileno()).st_size // BYTES
+
+
+def levels(recording):
+    count = windows(recording)
+    recording.seek(0)
+    return [peers.sample_level(recording, SAMPLES) for _ in range(count)]
+
+
+def verify_recovery(pause, *, baseline):
+    reference = ["sudo", "-n", "-Hu", "rdhost", "/usr/bin/env", "-i", "HOME=/home/rdhost",
+                 "PATH=/usr/bin:/bin", f"PULSE_SERVER=unix:{REFERENCE}/native", *MONITOR]
+    with ExitStack() as files:
+        with ExitStack() as processes:
+            host = record(files, processes, reference)
+            viewer = record(files, processes, MONITOR)
+            time.sleep(SETTLE_SECONDS + PERIOD_MS / SECOND_MS)
+            before = min(windows(host), windows(viewer))
+            if before < PERIOD:
+                raise RuntimeError("Insufficient reference audio before the pause")
+            pause()
+            after = max(windows(host), windows(viewer)) + RECOVERY_MS // WINDOW_MS
+            time.sleep(SETTLE_SECONDS + (RECOVERY_MS + 2 * PERIOD_MS) / SECOND_MS)
+        gap, shifts = compare(levels(host), levels(viewer), (before, after), baseline=baseline)
+    values = ", ".join(f"{shift:+.1f}" for shift in shifts)
+    with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a") as summary:
+        print(f"- Output gap {gap} ms. Relative delay changes in two consecutive "
+              f"{PERIOD_MS} ms windows starting {RECOVERY_MS} ms after resume were {values} ms.",
+              file=summary)

@@ -1,0 +1,142 @@
+"""Exercise audio on the unmodified Android app against an isolated Linux host."""
+
+import os
+from pathlib import Path
+import secrets
+import subprocess
+import time
+import xml.etree.ElementTree as ET
+
+import markers
+import peers
+
+
+TEMP = Path(os.environ["RUNNER_TEMP"])
+APP = "com.carriez.flutter_hbb"
+ACTIVITY = f"{APP}/.MainActivity"
+UI = "/data/local/tmp/rd534.xml"
+PORT = "tcp:21118"
+WAIT = 60
+INSTALL_TIMEOUT = 120
+POLL = 0.35
+STALL_MS = 300
+VOLUME_STEPS = 15
+
+
+def adb(*args, timeout=WAIT):
+    try:
+        result = subprocess.run(["adb", *args], capture_output=True, text=True,
+                                errors="replace", timeout=timeout)
+    except subprocess.TimeoutExpired:
+        raise TimeoutError(f"adb {args[0]} timed out") from None
+    if result.returncode:
+        raise RuntimeError(f"adb {args[0]} failed with exit code {result.returncode}")
+    return result.stdout.strip()
+
+
+def shell(*args):
+    return adb("shell", *args)
+
+
+def install():
+    adb("wait-for-device")
+    apk = TEMP / "rustdesk.apk"
+    adb("install", "--no-incremental", "-g", str(apk), timeout=INSTALL_TIMEOUT)
+    root = f"/data/user/0/{APP}"
+    config = f"{root}/app_flutter"
+    uid = int(shell("su", "0", "stat", "-c", "%u", root))
+    fixture = TEMP / "RustDesk2.toml"
+    fixture.write_text("[options]\ncustom-rendezvous-server = '127.0.0.1'\nenable-lan-discovery = 'N'\n")
+    staged = "/data/local/tmp/rd534-RustDesk2.toml"
+    adb("push", str(fixture), staged)
+    shell("su", "0", "mkdir", "-p", config)
+    shell("su", "0", "cp", staged, f"{config}/{fixture.name}")
+    shell("su", "0", "chown", "-R", f"{uid}:{uid}", config)
+    shell("su", "0", "restorecon", "-R", config)
+    shell("input", "keyevent", "KEYCODE_WAKEUP")
+    shell("wm", "dismiss-keyguard")
+    shell("input", "keyevent", *(["KEYCODE_VOLUME_UP"] * VOLUME_STEPS))
+    adb("reverse", PORT, PORT)
+
+
+def wait_for_home():
+    deadline = time.monotonic() + WAIT
+    while time.monotonic() < deadline:
+        result = shell(f": > {UI} && uiautomator dump {UI}")
+        if result.endswith(f"dumped to: {UI}"):
+            root = ET.fromstring(adb("exec-out", "cat", UI))
+            labels = (node.get("text", "") + "\n" + node.get("content-desc", "")
+                      for node in root.iter("node") if node.get("package") == APP)
+            if any("Connection" in text.splitlines() for text in labels):
+                return
+        time.sleep(POLL)
+    raise TimeoutError("RustDesk did not show the Connection page")
+
+
+def connect(password):
+    shell("am", "start", "-W", "-a", "android.intent.action.MAIN", "-n", ACTIVITY)
+    wait_for_home()
+    uri = f"rustdesk://connection/new/127.0.0.1?password={password}"
+    shell("am", "start", "-W", "-a", "android.intent.action.VIEW", "-d", uri, "-n", ACTIVITY)
+    peers.measure("Android playback", True)
+    if not peers.connected():
+        raise AssertionError("Android did not open a direct connection")
+
+
+def disconnect():
+    shell("am", "force-stop", APP)
+    peers.measure("Android disconnected", False)
+    deadline = time.monotonic() + WAIT
+    while peers.connected():
+        if time.monotonic() > deadline:
+            raise TimeoutError("Android session remained connected")
+        time.sleep(POLL)
+
+
+def app_pid():
+    return str(int(shell("pidof", APP)))
+
+
+def pause():
+    pid = app_pid()
+    shell("su", "0", "kill", "-STOP", pid)
+    try:
+        time.sleep(STALL_MS / markers.SECOND_MS)
+    finally:
+        shell("su", "0", "kill", "-CONT", pid)
+    if app_pid() != pid or not peers.connected():
+        raise AssertionError("Process or connection changed during playback pause")
+
+
+def diagnostics():
+    log = shell("logcat", "-d", "-t", "2000")
+    flags = ("recved audio format", "Failed to start audio playback", "AudioTrack",
+             "AAudioStream", "AudioFlinger", "FATAL EXCEPTION")
+    print("Android audio log counts", {flag: log.count(flag) for flag in flags})
+    peers.desktop_status()
+
+
+def main():
+    if os.environ.get("GITHUB_ACTIONS") != "true":
+        raise RuntimeError("Use the workflow's temporary emulator")
+    os.umask(0o077)
+    install()
+    password = secrets.token_hex(16)
+    with peers.host_session("source", password, markers=True):
+        try:
+            connect(password)
+            pid = app_pid()
+            markers.verify_recovery(pause, baseline=os.environ["RECEIVER"] == "master")
+            peers.measure("Android after pause", True)
+            if app_pid() != pid or not peers.connected():
+                raise AssertionError("The session restarted during recovery")
+            disconnect()
+            connect(password)
+            disconnect()
+        except Exception:
+            diagnostics()
+            raise
+
+
+if __name__ == "__main__":
+    main()
