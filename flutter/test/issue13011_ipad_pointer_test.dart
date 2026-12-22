@@ -69,6 +69,7 @@ class _Session {
 
   Future<void> connect() async {
     await bind.mainInit(appDir: env['RUNNER_TEMP']!, customClientConfig: '');
+    record('Native controller initialized');
     gFFI.id = endpoint;
     final error = bind.sessionAddSync(
         sessionId: id,
@@ -108,14 +109,24 @@ class _Session {
     }
     if (event is! EventToUI_Event || event.field0 == 'close') return;
     final msg = jsonDecode(event.field0) as Map<String, dynamic>;
-    if (msg['name'] == 'connection_ready') direct = msg['direct'] == 'true';
+    if (msg['name'] == 'connection_ready') {
+      direct = msg['direct'] == 'true';
+      record('Connection ready, direct=$direct');
+    }
     if (msg['name'] == 'msgbox' && msg['type'] == 'error') {
-      throw StateError('Mac session reported an error');
+      final error = StateError('Mac session reported an error');
+      if (ready.isCompleted) throw error;
+      ready.completeError(error);
     }
     if (msg['name'] == 'peer_info' && !ready.isCompleted) {
-      await gFFI.ffiModel.handlePeerInfo(msg, endpoint, false);
-      await gFFI.ffiModel.updateCurDisplay(id);
-      ready.complete();
+      record('Received peer info');
+      try {
+        await gFFI.ffiModel.handlePeerInfo(msg, endpoint, false);
+        await gFFI.ffiModel.updateCurDisplay(id);
+        ready.complete();
+      } catch (error, stack) {
+        ready.completeError(error, stack);
+      }
     }
   }
 
@@ -226,7 +237,12 @@ Future<void> _exercise(WidgetTester tester, _Sender sender) async {
   await pause(tester, afterClick);
   await pinch(tester, 'After click filter expires');
   await mouse.removePointer();
+  tester.view.physicalSize = viewport + resize;
+  await tester.pump();
+  canvas.updateSize();
+  final recovered = await pinch(tester, 'Resize after returning to touch');
   record('First zoomed=$first repeat zoomed=$repeat');
+  expect(recovered, isTrue, reason: 'Touch must still work after remounting');
   expect(first, isFalse,
       reason: 'Expected to reproduce #13011 on the pinned source');
 }
@@ -239,12 +255,13 @@ void main() {
     final sender = _Sender(DynamicLibrary.open(env['LIBRARY']!));
     platformFFI.setBindingForTesting(sender);
     await initGlobalFFI();
-    final session = _Session();
-    final connected = await tester.runAsync(() async {
-      await session.connect();
-      return true;
+    // The login completer must run on the same real event loop as the native stream.
+    final session = await tester.runAsync(() async {
+      final connection = _Session();
+      await connection.connect();
+      return connection;
     });
-    expect(connected, isTrue);
+    expect(session, isNotNull);
     try {
       final touch = env['MODE'] == 'touch';
       if (gFFI.ffiModel.touchMode != touch) gFFI.ffiModel.toggleTouchMode();
@@ -255,7 +272,7 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump(kDoubleTapTimeout);
       gFFI.imageModel.disposeImage();
-      await tester.runAsync(session.close);
+      await tester.runAsync(session!.close);
       tester.view.reset();
     }
   },
