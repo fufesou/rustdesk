@@ -61,7 +61,7 @@ def audio_desktop():
     if "rd534.monitor" not in command("pactl", "list", "short", "sources"):
         raise RuntimeError("Missing isolated PulseAudio monitor")
     CONFIG.mkdir(parents=True, exist_ok=True)
-    binding = {"action": "toggle_mute", "mods": ["ctrl", "alt", "shift"], "key": "s"}
+    binding = {"action": "toggle_mute", "mods": ["primary", "alt", "shift"], "key": "s"}
     shortcuts = json.dumps({"enabled": True, "bindings": [binding]})
     (CONFIG / "RustDesk_local.toml").write_text(
         "[options]\nshow-scam-warning = 'N'\ndisable-floating-window = 'Y'\n"
@@ -95,12 +95,17 @@ def desktop_status():
     print(f"Desktop status direct={connected()} {streams} {counts}", flush=True)
 
 
+def verify_login():
+    sessions = command("loginctl", "list-sessions", "--no-legend").splitlines()
+    session, = [row.split()[0] for row in sessions if "rdhost" in row.split()]
+    status = command("loginctl", "show-session", session, "-p", "State", "-p", "Type")
+    if "Type=x11" not in status or "State=active" not in status:
+        raise RuntimeError(f"Expected an active X11 login, got {status!r}")
+
+
 def host(version):
     configure(True)
-    sessions = command("loginctl", "list-sessions", "--no-legend").splitlines()
-    if not any("rdhost" in row.split() and command("loginctl", "show-session", row.split()[0],
-               "-p", "State", "--value") == "active" for row in sessions):
-        raise RuntimeError("The audio host needs an active login session")
+    verify_login()
     password = sys.stdin.readline().strip()
     if not password:
         raise ValueError("Missing temporary password")
@@ -115,10 +120,14 @@ def host(version):
         measure("isolated host", True)
         with running([binary(version), "--server"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                      stderr=subprocess.DEVNULL) as server:
-            while sys.stdin.read(1):
-                if tone.poll() is not None or server.poll() is not None:
-                    raise RuntimeError("The test host or tone generator exited")
-                desktop_status()
+            monitor_host(tone, server)
+
+
+def monitor_host(tone, server):
+    while sys.stdin.read(1):
+        if tone.poll() is not None or server.poll() is not None:
+            raise RuntimeError("The test host or tone generator exited")
+        desktop_status()
 
 
 def sample_level(recording):
@@ -165,7 +174,7 @@ def connected():
 
 def verify_mute():
     window = session_window()
-    command("wmctrl", "-ia", window)
+    command("xdotool", "windowactivate", "--sync", window)
     command("xdotool", "mousemove", "--window", window, "250", "240")
     for muted in (True, False):
         command("xdotool", "key", "--delay", "80", "ctrl+alt+shift+s")
@@ -177,18 +186,26 @@ def verify_mute():
 def verify_session(viewer, password, round_number):
     args = [binary(viewer), "--connect", TARGET, "--password", password]
     with running(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL):
-        measure(f"session {round_number}", True)
-        if not connected():
-            raise AssertionError("No established direct connection")
-        if viewer == "source" and round_number == 1:
-            verify_mute()
-        command("wmctrl", "-ic", session_window())
-        deadline = time.monotonic() + TIMEOUT
-        while connected():
-            if time.monotonic() >= deadline:
-                raise TimeoutError("Peer did not disconnect")
-            time.sleep(0.2)
+        try:
+            exercise_viewer(viewer, round_number)
+        except Exception:
+            desktop_status()
+            raise
     measure("disconnected", False)
+
+
+def exercise_viewer(viewer, round_number):
+    measure(f"session {round_number}", True)
+    if not connected():
+        raise AssertionError("No established direct connection")
+    if viewer == "source" and round_number == 1:
+        verify_mute()
+    command("wmctrl", "-ic", session_window())
+    deadline = time.monotonic() + TIMEOUT
+    while connected():
+        if time.monotonic() >= deadline:
+            raise TimeoutError("Peer did not disconnect")
+        time.sleep(0.2)
 
 
 def controller():
@@ -198,7 +215,8 @@ def controller():
     password = secrets.token_hex(16)
     # RustDesk waits for a logged-in desktop before opening the capture IPC.
     args = ["sudo", "systemd-run", "--uid=rdhost", "--property=PAMName=login", "--quiet",
-            "--wait", "--pipe", "--collect", "/usr/bin/env", "-i", "HOME=/home/rdhost",
+            "--setenv=XDG_SESSION_TYPE=x11", "--wait", "--pipe", "--collect",
+            "/usr/bin/env", "-i", "HOME=/home/rdhost",
             "USER=rdhost", "LOGNAME=rdhost", "PATH=/usr/bin:/bin", "LANG=C.UTF-8",
             "XDG_RUNTIME_DIR=/home/rdhost/.rd534-runtime", "dbus-run-session", "--", "xvfb-run", "-n",
             "92", *DISPLAY_ARGS, sys.executable, __file__, sender]
@@ -215,7 +233,6 @@ def controller():
             for number in (1, 2):
                 verify_session(viewer, password, number)
         except Exception:
-            desktop_status()
             server.stdin.write("?")
             raise
         finally:
