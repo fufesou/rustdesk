@@ -77,6 +77,48 @@ impl Stream {
     }
 }
 
+fn alternating_callback_silence(early: bool) -> usize {
+    const HZ: usize = 44_100;
+    const SIZES: [usize; 2] = [512, 64];
+    // Offset the stall so the packet boundary falls between the unequal callbacks.
+    const OFFSET_FRAMES: usize = 128;
+    const START: usize = HZ + OFFSET_FRAMES;
+    const PERIOD: usize = 3 * HZ;
+    const DELAY: usize = HZ / 10;
+    const EARLY_AT: usize = HZ / 2;
+    const EVENTS: usize = 4;
+    let mut stream = Stream::new(Format {
+        hz: HZ as u32,
+        channels: 1,
+    });
+    let mut silent = 0;
+    let mut position = 0;
+    let mut moved = 0;
+    for size in SIZES.into_iter().cycle() {
+        if position >= START + EVENTS * PERIOD {
+            break;
+        }
+        let phase = position.saturating_sub(START) % PERIOD;
+        if position < START || phase >= DELAY {
+            let advance = usize::from(early && phase < EARLY_AT && phase + size >= EARLY_AT);
+            let due = (position + size).div_ceil(HZ / SECOND) + advance;
+            moved += advance;
+            while stream.sent < due {
+                stream.submit();
+            }
+        }
+        stream.output.resize(size, 0.0);
+        stream.consume();
+        if position >= START + PERIOD {
+            silent += stream.output.iter().filter(|&&x| x == 0.0).count();
+        }
+        position += size;
+    }
+    assert_eq!(moved, if early { EVENTS } else { 0 });
+    assert_eq!(stream.sent, position.div_ceil(HZ / SECOND));
+    silent
+}
+
 #[test]
 fn playback_after_stall() {
     for &stall in STALLS_MS {

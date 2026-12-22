@@ -58,6 +58,18 @@ fn interrupted_restart_after_delayed_packets() {
 }
 
 #[test]
+fn alternating_callback_sizes() {
+    let normal = alternating_callback_silence(false);
+    let early = alternating_callback_silence(true);
+    println!("issue534 {LABEL} alternating silent_frames={normal} with_early={early}");
+    match LABEL {
+        "master" | "candidate" => assert_eq!((normal, early), (0, 0)),
+        FIRST_FIX => assert!(early > 0),
+        _ => assert!(early > normal),
+    }
+}
+
+#[test]
 fn jitter_after_catch_up_preserves_audio() {
     const STALL_MS: usize = 300;
     let mut stream = Stream::new(STEREO);
