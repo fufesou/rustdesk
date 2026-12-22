@@ -94,8 +94,8 @@ def wait_for(label, predicate, *running):
         for app in running:
             if app.poll() is not None:
                 raise AssertionError(f"{label} process exited with code {app.returncode}")
-        if predicate():
-            return
+        if result := predicate():
+            return result
         time.sleep(0.25)
     raise AssertionError(f"Timed out waiting for {label}")
 
@@ -140,7 +140,9 @@ def capture_window(window):
         if not user.PrintWindow(window, dc, render_full) or not gdi.GdiFlush():
             raise RuntimeError("RustDesk window capture failed")
         data = ctypes.string_at(pixels, width * height * 4)
-        return Image.frombytes("RGB", (width, height), data, "raw", "BGRX")
+        image = Image.frombytes("RGB", (width, height), data, "raw", "BGRX")
+        # The first print can be a black surface with a single border color.
+        return image if image.getcolors(maxcolors=2) is None else None
     finally:
         gdi.SelectObject(dc, original)
         gdi.DeleteObject(bitmap)
@@ -150,7 +152,7 @@ def capture_window(window):
 def snapshot(name, gui=None, bounds=None):
     if WINDOWS_ARM and gui:
         window = settings_window(gui) if name == "settings" else session_window(gui)
-        screen = capture_window(window)
+        screen = wait_for(f"rendered {name} window", lambda: capture_window(window), gui)
     else:
         if WINDOWS and name in ("prompt", "connected"):
             # Exclude the host's connection manager.
@@ -223,6 +225,8 @@ def authenticated(host, gui, *, target, previous):
     wait_for("server login", lambda: count(LOGIN) > previous, host, gui)
     wait_for("new peer profile", lambda: has_peer(target), host, gui)
     record("Host accepted the password and the client saved the new peer's platform.")
+    if not MAC:
+        wait_for("first video frame", lambda: count(FRAME) > previous, host, gui)
 
 
 def first_window(host, password, case):
