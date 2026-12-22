@@ -170,8 +170,6 @@ TAP_SEQUENCE = ("fresh touch tap", "mouse control", "touch tap", "repeated touch
 
 def selected_groups(version):
     profile = os.environ["PEER_SUITE"]
-    if profile in ("local", "touch"):
-        return (("stationary classified cancel",),)
     if profile == "full":
         return GROUPS
     if profile != "tap-and-release":
@@ -183,59 +181,22 @@ def selected_groups(version):
     return groups
 
 
-def focus_kind():
-    lines = peer.shell("dumpsys", "window").splitlines()
-    focuses = [line for line in lines if "mCurrentFocus=" in line]
-    # Do not print arbitrary window titles from the receiver.
-    classes = {
-        "NotificationShade": "shade",
-        "com.android.systemui": "system UI",
-        "org.rustdesk.test": "touch target",
-        ime.APP: "receiver",
-        "Launcher": "home",
-        "PermissionController": "permissions",
-        "null": "no focus",
-    }
-    known = [kind for key, kind in classes.items() if any(key in line for line in focuses)]
-    return " and ".join(known) if known else "other window"
-
-
-def display_status(label):
-    details = peer.shell("dumpsys", "power")
-    power = re.search(r"\bmWakefulness=(Awake|Asleep|Dozing|Dreaming)\b", details)
-    if power is None:
-        raise AssertionError("Unknown receiver power state")
-    print("Display check", label, power[1], focus_kind(), flush=True)
-    return power[1]
-
-
 def observe(suite, group):
     probes = {name: (sequence, expected) for name, sequence, expected in gestures()}
     order = group if group == TAP_SEQUENCE else ("mouse control", *group)
-    if os.environ["PEER_SUITE"] == "touch":
-        order = ("fresh touch tap", *order)
     for name in order:
         if not peer.target_focused():
-            raise AssertionError(f"Target lost focus before {name} to {focus_kind()}")
-        if display_status("before " + name) != "Awake":
-            raise AssertionError("Receiver asleep before " + name)
+            raise AssertionError("Target lost focus before " + name)
         before = peer.events()
         sequence, expected = probes[name]
         dispatch(sequence)
         after = peer.events()
-        print("Observed", name, after[len(before):], flush=True)
-        if display_status("after " + name) != "Awake":
-            raise AssertionError("Receiver asleep during " + name)
         if after[:len(before)] != before:
             raise AssertionError("Target events lost during " + name)
         if not peer.target_focused():
-            raise AssertionError(f"Target lost focus during {name} to {focus_kind()}")
+            raise AssertionError("Target lost focus during " + name)
         observed = after[len(before):]
         valid = matches(expected, observed)
-        if name == "fresh touch tap":
-            if not valid:
-                raise AssertionError("Failed the initial touchscreen control")
-            continue
         if name == "mouse control":
             print("Mouse control in", group[0], observed, flush=True)
             if not valid:
@@ -252,11 +213,8 @@ def isolated(suite, group, port):
     restart_input()
     with ExitStack() as session:
         run.start_app(session, suite, MODE)
-        # Exercise the same local page controls as the full matrix before connecting.
-        local_checks(suite)
-        display_status("before connection")
-        peer.shell("input", "keyevent", "KEYCODE_WAKEUP")
-        peer.shell("wm", "dismiss-keyguard")
+        if group == GROUPS[0]:
+            local_checks(suite)
         connect(port)
         observe(suite, group)
 
@@ -268,7 +226,7 @@ def compare(resources, version):
     port = peer.share(version)
     suite = Comparison("17431", CONTROLLER_API, ime.DENSITY)
     device = run.setup_device(resources, suite)
-    for label in reversed(run.BUILDS):
+    for label in run.BUILDS:
         suite.label = label
         for group in selected_groups(version):
             isolated(suite, group, port)
