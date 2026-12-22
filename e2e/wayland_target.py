@@ -51,7 +51,7 @@ def run_target(position):
         return False
 
     def start_after_login():
-        if not position.with_name("observe-mouse").exists():
+        if not position.with_name("show-target").exists():
             return GLib.SOURCE_CONTINUE
         window.fullscreen()
         window.show_all()

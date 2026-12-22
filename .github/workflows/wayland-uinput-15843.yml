@@ -162,6 +162,12 @@ jobs:
           sudo setfacl -m "u:$(id -u):rw" /dev/kvm
           ldd "$LIBRARY"
           fixture=guest/e2e/pr118
+          # The same fresh-user setup used in the GNOME Wayland 17744 fixture.
+          sed -i '/^    sudo systemctl enable gdm3/i\
+              mkdir -p "$HOME/.config"\
+              echo yes > "$HOME/.config/gnome-initial-setup-done"\
+              dbus-run-session -- gsettings set org.gnome.shell welcome-dialog-last-shown-version 100.0' "$fixture/guest_desktop.sh"
+          grep -q 'welcome-dialog-last-shown-version' "$fixture/guest_desktop.sh"
           cp e2e/wayland_target.py "$fixture/portable.py"
           sed -i 's|wheel_probe.py" observe-mouse|portable.py" observe-mouse|' "$fixture/guest_desktop.sh"
           grep -q 'portable.py" observe-mouse' "$fixture/guest_desktop.sh"

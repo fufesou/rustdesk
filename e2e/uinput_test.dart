@@ -24,11 +24,36 @@ Future<void> startObservation() async {
   expect(File('$directory/portal-approved').existsSync(), isTrue);
   expect(File('$directory/position').readAsStringSync(), 'GdkWaylandDisplay');
   await Future<void>.delayed(deviceSetup);
-  File('$directory/observe-mouse').writeAsStringSync('observe');
-  await waitUntil(trace.existsSync, 'missing guest observer');
+  // Leave GNOME's post-login overview before presenting the full-screen target.
+  await bind.sessionInputKey(
+    sessionId: gFFI.sessionId,
+    name: 'VK_ESCAPE',
+    down: false,
+    press: true,
+    alt: false,
+    ctrl: false,
+    shift: false,
+    command: false,
+  );
+  await Future<void>.delayed(const Duration(seconds: 1));
+  File('$directory/show-target').writeAsStringSync('show');
   final ready = File('$directory/target-ready');
   await waitUntil(ready.existsSync, 'target not mapped');
   print('MOUSE target ${ready.readAsStringSync()}');
+  const focusX = 160;
+  const focusY = 120;
+  await sendMouse('', focusX, focusY);
+  await Future<void>.delayed(settle);
+  await sendMouse('down', 0, 0);
+  await Future<void>.delayed(settle);
+  await sendMouse('up', 0, 0);
+  await waitUntil(
+      () => buttons(appTrace).length >= 2, 'GNOME target is not in front');
+  final focus = buttons(appTrace);
+  print('MOUSE focus GTK=$focus');
+  checkButtons(focus, const [('down', focusX, focusY), ('up', focusX, focusY)]);
+  File('$directory/observe-mouse').writeAsStringSync('observe');
+  await waitUntil(trace.existsSync, 'missing guest observer');
   final digest = File('$directory/loaded.sha256').readAsStringSync();
   expect(digest, Platform.environment['RECEIVER_SHA']);
   print('MOUSE GNOME Wayland loaded core=$digest');
@@ -47,6 +72,8 @@ void checkButtons(List<String> entries, List<(String, int, int)> points) {
 
 Future<void> stress(Listener listener, Sender sender) async {
   final before = sender.moves;
+  final buttonStart = sender.buttons.length;
+  final appStart = buttons(appTrace).length;
   final (tail, callUs) = await drag(listener);
   await waitUntil(
       () => trace.readAsStringSync().contains('up '), 'no evdev release');
@@ -56,11 +83,12 @@ Future<void> stress(Listener listener, Sender sender) async {
   final kernel = buttons(trace);
   print('MOUSE stress hz=$sampleCount sent=$sent releaseUs=$elapsed '
       'releaseCallUs=$callUs evdev=$kernel');
-  await waitUntil(() => buttons(appTrace).length >= 2, 'no GTK release');
-  final gtk = buttons(appTrace);
+  await waitUntil(
+      () => buttons(appTrace).length >= appStart + 2, 'no GTK release');
+  final gtk = buttons(appTrace).skip(appStart).toList();
   print('MOUSE stress GTK=$gtk');
   expect(sent, sampleCount + 1);
-  expect(sender.buttons, ['down', 'up']);
+  expect(sender.buttons.skip(buttonStart), ['down', 'up']);
   const expected = [('down', dragStart, dragY), ('up', dragEnd, dragY)];
   checkButtons(kernel, expected);
   checkButtons(gtk, expected);
