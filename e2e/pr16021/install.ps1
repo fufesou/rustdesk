@@ -74,6 +74,28 @@ function Write-Trace($Log) {
     }
 }
 
+function Assert-QuietInstall($Log) {
+    # The old package can attempt LaunchAppTray while uninstalling. Its action line alone
+    # does not prove a launch, and it does not belong to the incoming package.
+    $text = Get-Content -LiteralPath $Log -Raw
+    $parts = $text -split 'Action ended [\d:.]+: RemoveExistingProducts\. Return value \d+'
+    if ($parts[-1] -match 'Action start [\d:.]+: LaunchApp(Tray)?\.') {
+        throw 'The incoming package requested a quiet UI or tray launch'
+    }
+    $running = Get-CimInstance Win32_Process -Filter "Name='RustDesk.exe'"
+    $tray = $running | Where-Object { $_.ExecutablePath -ieq $installedExe -and $_.CommandLine -match '(?:^|\s)--tray\b' }
+    if ($tray) { throw 'RustDesk tray is running after silent install' }
+    Write-Result 'Quiet installation did not launch the UI or leave a tray running'
+}
+
+function Assert-NoPendingFiles {
+    $key = Get-Item -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager'
+    foreach ($name in 'PendingFileRenameOperations','PendingFileRenameOperations2') {
+        if ($key.GetValue($name) -match '(?i)\\RustDesk\\') { throw 'RustDesk file operation pending at reboot' }
+    }
+    Write-Result 'No RustDesk file replacements pending at reboot'
+}
+
 function Invoke-Install($Product, $Mode, $Stage) {
     $log = Join-Path $env:RUNNER_TEMP "$Stage.log"
     $argsMsi = "/i ""$($Product.File)"" REBOOT=ReallySuppress /norestart /L*V! ""$log"""
@@ -100,9 +122,8 @@ function Invoke-Install($Product, $Mode, $Stage) {
         return $log
     }
     if ($exitCode -ne 0) { throw "Unexpected $Stage msiexec exit $exitCode" }
-    if ($Mode -eq 'quiet' -and (Select-String -LiteralPath $log -Pattern 'Action start [\d:.]+: LaunchApp(Tray)?\.' -Quiet)) {
-        throw 'The quiet installation launched the application or tray'
-    }
+    if ($Mode -eq 'quiet') { Assert-QuietInstall $log }
+    Assert-NoPendingFiles
     return $log
 }
 
@@ -178,7 +199,9 @@ function Test-Upgrade($File) {
     if ($preflight -notmatch 'Action ended [\d:.]+: InstallValidate\. Return value 1') {
         throw 'Incoming package did not complete InstallValidate before InstallInitialize'
     }
-    if ($text -match '(?:MsiRM)?FilesInUse\. Dialog created|(?:Info |Error )(?:1902|1903)\b') { throw 'Unexpected prompt or delayed file operation' }
+    if ($text -match '(?:MsiRM)?FilesInUse\. Dialog created|(?:Info |Error )(?:1902|1903)\b') {
+        throw 'Unexpected prompt or delayed file operation'
+    }
     if ($old) {
         if ($text -notmatch 'WIX_UPGRADE_DETECTED.*' + [regex]::Escape($old.ProductCode)) { throw 'Old MSI was not detected' }
         $msi = New-Object -ComObject WindowsInstaller.Installer
