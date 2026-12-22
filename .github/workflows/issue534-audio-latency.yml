@@ -191,6 +191,8 @@ jobs:
         with:
           persist-credentials: false
           sparse-checkout: e2e/issue534
+      - name: Calibrate the output timing against known recorder delays
+        run: timeout 60s /usr/bin/python3 -B e2e/issue534/test_markers.py -b
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
         with:
           ref: ${{ env.VIEWER_SOURCE }}

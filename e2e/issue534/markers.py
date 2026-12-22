@@ -43,7 +43,7 @@ def phase(levels, start, device):
         raise AssertionError(f"{device} at {start} has {len(segment)} of {PERIOD} windows")
     silent = sum(level < peers.SILENCE for level in segment)
     print(f"{device} at {start} · range {min(segment):.5f} to {max(segment):.5f} · "
-          f"{silent} silent windows · longest gap {longest_gap(segment)} ms", flush=True)
+          f"{silent} silent windows · longest gap {longest_gap(segment)[0]} ms", flush=True)
     if silent:
         raise AssertionError(f"Silent marker period on {device} at {start}")
     component = sum(level * cmath.exp(1j * math.tau * i / PERIOD)
@@ -56,14 +56,21 @@ def phase(levels, start, device):
 
 def compare(host, viewer, interval, *, baseline=False):
     before, after = interval
-    gap = longest_gap(viewer[before:after])
+    gap, end = longest_gap(viewer[before:after])
     if not MIN_GAP_MS <= gap < PERIOD_MS // 2 or min(host[before:after]) < peers.SILENCE:
         raise AssertionError(f"Expected an output-only gap, measured {gap} ms")
     original = phase(viewer, before - PERIOD, "Android") / phase(host, before - PERIOD, "Linux")
-    measurements = []
-    for start in (after, after + PERIOD):
+
+    def shift(start):
         resumed = phase(viewer, start, "Android") / phase(host, start, "Linux")
-        measurements.append(cmath.phase(resumed / original) * PERIOD_MS / math.tau)
+        return cmath.phase(resumed / original) * PERIOD_MS / math.tau
+
+    # The device and the recording path buffer audio after the app is resumed.
+    # Count two seconds of playback from the end of the recorded gap.
+    first = before + end + RECOVERY_MS // WINDOW_MS
+    print(f"Playback resume offset {(first - after) * WINDOW_MS} ms. "
+          f"Change measured from process resume {shift(after):+.1f} ms", flush=True)
+    measurements = [shift(first), shift(first + PERIOD)]
     print(f"Output gap {gap} ms, change in audio delay {measurements} ms", flush=True)
     if baseline and not all(delta > MAX_EXTRA_MS for delta in measurements):
         raise AssertionError("The original receiver did not reproduce the backlog")
@@ -73,11 +80,12 @@ def compare(host, viewer, interval, *, baseline=False):
 
 
 def longest_gap(levels):
-    longest = current = 0
-    for level in levels:
+    longest = current = end = 0
+    for index, level in enumerate(levels, 1):
         current = current + WINDOW_MS if level < peers.SILENCE else 0
-        longest = max(current, longest)
-    return longest
+        if current > longest:
+            longest, end = current, index
+    return longest, end
 
 
 def record(files, processes, args):
@@ -114,5 +122,5 @@ def verify_recovery(pause, *, baseline):
     values = ", ".join(f"{shift:+.1f}" for shift in shifts)
     with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a") as summary:
         print(f"- Output gap {gap} ms. Relative delay changes in two consecutive "
-              f"{PERIOD_MS} ms windows starting {RECOVERY_MS} ms after resume were {values} ms.",
+              f"{PERIOD_MS} ms windows starting {RECOVERY_MS} ms after sound resumed were {values} ms.",
               file=summary)
