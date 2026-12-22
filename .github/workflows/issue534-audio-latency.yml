@@ -182,6 +182,7 @@ jobs:
       RECEIVER: ${{ matrix.receiver }}
       HOST_VERSION: ${{ matrix.receiver == '1.2.3 host' && '1.2.3' || 'source' }}
       VIEWER_VERSION: source
+      SCRCPY_VERSION: '5.1'
     steps:
       - name: Select the receiver independently of the host
         run: |
@@ -222,6 +223,9 @@ jobs:
           gh run download "$VIEWER_BUILD" -R "$GITHUB_REPOSITORY" -n bridge-artifact -D app
           gh run download "$VIEWER_BUILD" -R "$GITHUB_REPOSITORY" -n "$lib" -D "$RUNNER_TEMP/native"
           bash e2e/issue534/packages.sh
+          server="scrcpy-server-v$SCRCPY_VERSION"
+          gh release download "v$SCRCPY_VERSION" -R Genymobile/scrcpy -p "$server" -D "$RUNNER_TEMP"
+          echo "7adb82c9634e015df3b34d7eef44a2a0fde4cd2a5d302a886e438e47f15c1739  $RUNNER_TEMP/$server" | sha256sum -c
       - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2
         with:
           flutter-version: '3.24.5'
@@ -245,27 +249,15 @@ jobs:
           install -m 0644 e2e/issue534/{peers,android,markers,voice}.py "$BUNDLE/"
           export XDG_RUNTIME_DIR="$HOME/.rd534-runtime"
           install -d -m 0700 "$XDG_RUNTIME_DIR"
-          # The Linux emulator links PulseAudio stubs in its -no-window build.
-          sudo apt-get -qq -y install libxcb-cursor0 libxkbcommon-x11-0 libxcb-icccm4 \
-            libxcb-keysyms1 libxcb-xinerama0 libxcb-render-util0 x11-utils
-          export DISPLAY=:93
-          Xvfb "$DISPLAY" -screen 0 1600x1200x24 -nolisten tcp -noreset > "$RUNNER_TEMP/xvfb.log" 2>&1 &
-          timeout 15s bash -c 'until xdpyinfo >/dev/null 2>&1; do sleep 0.2; done' || {
-            cat "$RUNNER_TEMP/xvfb.log" >&2
-            exit 1
-          }
           cd "$BUNDLE"
           /usr/bin/python3 -c 'import peers; peers.audio_desktop()'
           socket="$XDG_RUNTIME_DIR/pulse/native"
           [[ -S "$socket" ]]
           {
-            echo "DISPLAY=$DISPLAY"
             echo "XDG_RUNTIME_DIR=$XDG_RUNTIME_DIR"
             echo "PULSE_SERVER=unix:$socket"
           } >> "$GITHUB_ENV"
       - uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
-        env:
-          QEMU_AUDIO_DRV: pa
         with:
           api-level: 34
           target: google_apis
@@ -273,5 +265,5 @@ jobs:
           profile: pixel_6
           ram-size: 3072M
           disk-size: 4096M
-          emulator-options: -no-boot-anim -no-snapshot -gpu swiftshader_indirect -camera-back none
+          emulator-options: -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -camera-back none
           script: /usr/bin/python3 -u "$BUNDLE/${{ matrix.receiver == 'voice' && 'voice' || 'android' }}.py"

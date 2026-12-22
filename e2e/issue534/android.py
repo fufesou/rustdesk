@@ -1,8 +1,10 @@
 """Exercise audio on the unmodified Android app against an isolated Linux host."""
 
+from contextlib import contextmanager, ExitStack
 import os
 from pathlib import Path
 import secrets
+import socket
 import subprocess
 import time
 import xml.etree.ElementTree as ET
@@ -21,6 +23,9 @@ INSTALL_TIMEOUT = 120
 POLL = 0.35
 STALL_MS = 300
 VOLUME_STEPS = 15
+MONITOR_LATENCY_MS = 120
+SCREEN_SIZE = "720x1280"
+SCREEN_DENSITY = "240"
 
 
 def operation(args):
@@ -75,10 +80,42 @@ def install(*, host=False):
         options += "direct-server = 'Y'\napprove-mode = 'click'\n"
         write_options("RustDesk_local.toml", "show-scam-warning = 'N'\ndisable-floating-window = 'Y'\n")
     write_options("RustDesk2.toml", options)
+    shell("wm", "size", SCREEN_SIZE)
+    shell("wm", "density", SCREEN_DENSITY)
+    shell("settings", "put", "secure", "immersive_mode_confirmations", "confirmed")
     shell("input", "keyevent", "KEYCODE_WAKEUP")
     shell("wm", "dismiss-keyguard")
+    # A cold-boot launcher ANR can cover the app on the Google APIs image.
+    shell("am", "force-stop", "com.google.android.apps.nexuslauncher")
     shell("input", "keyevent", *(["KEYCODE_VOLUME_UP"] * VOLUME_STEPS))
     adb("forward" if host else "reverse", PORT, PORT)
+
+
+@contextmanager
+def output_monitor():
+    # Capture the Android output mix before QEMU's host-side sound driver.
+    version = os.environ["SCRCPY_VERSION"]
+    jar = "/data/local/tmp/rd534-audio.jar"
+    adb("push", str(TEMP / f"scrcpy-server-v{version}"), jar)
+    capture = ["adb", "shell", f"CLASSPATH={jar}", "app_process", "/",
+               "com.genymobile.scrcpy.Server", version, "log_level=error", "control=false",
+               "video=false", "audio_source=output", "audio_codec=raw", "raw_stream=true",
+               "cleanup=false"]
+    play = ["pacat", "--playback", "--device=rd534", "--raw", "--format=s16le",
+            "--channels=2", f"--rate={peers.RATE}", f"--latency-msec={MONITOR_LATENCY_MS}"]
+    with ExitStack() as resources:
+        listener = resources.enter_context(socket.socket())
+        listener.bind(("127.0.0.1", 0))
+        listener.listen(1)
+        listener.settimeout(WAIT)
+        adb("reverse", "localabstract:scrcpy", f"tcp:{listener.getsockname()[1]}")
+        source = resources.enter_context(peers.running(capture, stdin=subprocess.DEVNULL))
+        stream, _ = listener.accept()
+        resources.enter_context(stream)
+        sink = resources.enter_context(peers.running(play, stdin=stream))
+        yield
+        if source.poll() is not None or sink.poll() is not None:
+            raise RuntimeError("The Android output monitor stopped during the session")
 
 
 def screen():
@@ -140,8 +177,10 @@ def diagnostics():
     flags = ("recved audio format", "Failed to start audio playback", "AudioTrack",
              "AAudioStream", "AudioFlinger", "FATAL EXCEPTION")
     print("Android audio log counts", {flag: log.count(flag) for flag in flags})
-    clients = peers.command("pactl", "list", "short", "clients")
-    print("Emulator PulseAudio clients", clients.casefold().count("qemu"))
+    nodes = screen()
+    labels = ("connection", "share screen", "start service", "stop service", "voice call",
+              "accept", "disconnect", "wait", "close app", "ok", "skip", "allow")
+    print("Visible controls", [label for label in labels if label in nodes])
     peers.desktop_status()
 
 
@@ -151,7 +190,7 @@ def main():
     os.umask(0o077)
     install()
     password = secrets.token_hex(16)
-    with peers.host_session(os.environ["HOST_VERSION"], password, markers=True):
+    with output_monitor(), peers.host_session(os.environ["HOST_VERSION"], password, markers=True):
         try:
             connect(password)
             pid = app_pid()

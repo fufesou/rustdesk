@@ -145,6 +145,11 @@ def incoming():
     if os.environ.get("GITHUB_ACTIONS") != "true" or os.environ["RECEIVER"] != "voice":
         raise RuntimeError("Use the voice job's temporary emulator")
     android.install(host=True)
+    with android.output_monitor():
+        receive_call()
+
+
+def receive_call():
     try:
         share()
         peers.measure("Android before the call", False)
