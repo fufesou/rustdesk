@@ -77,6 +77,31 @@ impl Stream {
     }
 }
 
+fn partial_restart_lag() -> usize {
+    const DELAY: usize = 300 / BLOCK_MS;
+    const FIRST: usize = 20 / BLOCK_MS;
+    const CALLBACK: usize = 30 / BLOCK_MS;
+    let mut stream = Stream::new(STEREO);
+    stream.advance(SECOND);
+    for _ in 0..DELAY {
+        stream.consume();
+    }
+    for _ in 0..FIRST {
+        stream.submit();
+    }
+    let samples = stream.output.len();
+    stream.output.resize(CALLBACK * samples, 0.0);
+    stream.consume();
+    assert_ne!(stream.output[FIRST * samples - 1], 0.0);
+    assert_eq!(stream.output.last(), Some(&0.0));
+    stream.output.resize(samples, 0.0);
+    for _ in FIRST..DELAY + CALLBACK {
+        stream.submit();
+    }
+    stream.advance(RECOVERY_BLOCKS - CALLBACK);
+    stream.lag_ms()
+}
+
 fn alternating_callback_silence(early: bool) -> usize {
     const HZ: usize = 44_100;
     const SIZES: [usize; 2] = [512, 64];

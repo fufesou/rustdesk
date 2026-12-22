@@ -58,6 +58,14 @@ fn interrupted_restart_after_delayed_packets() {
 }
 
 #[test]
+fn partially_filled_first_callback() {
+    let lag = partial_restart_lag();
+    println!("issue534 {LABEL} partial lag_after_2s_ms={lag}");
+    let late = AFFECTED || matches!(LABEL, PREVIOUS_FIX | "before_deadline_fix");
+    assert_eq!(lag > MAX_LAG_MS, late);
+}
+
+#[test]
 fn alternating_callback_sizes() {
     let normal = alternating_callback_silence(false);
     let early = alternating_callback_silence(true);
