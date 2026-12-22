@@ -27,6 +27,7 @@ SINE = [math.sin(i * PHASE) for i in range(SAMPLES)]
 COSINE = [math.cos(i * PHASE) for i in range(SAMPLES)]
 CONFIG = Path.home() / ".config/rustdesk"
 DISPLAY_ARGS = ["-s", "-screen 0 1280x800x24 -nolisten tcp"]
+MUTE_SHORTCUT_VIEWERS = ("source", "1.5.5")
 
 
 def command(*args):
@@ -70,9 +71,10 @@ def audio_desktop():
 
 
 def configure(host):
+    # 1.2.3 permits audio only when enable-audio is empty. Newer hosts also default to on.
     (CONFIG / "RustDesk2.toml").write_text(
         "[options]\ncustom-rendezvous-server = '127.0.0.1'\nenable-lan-discovery = 'N'\n"
-        "enable-audio = 'Y'\napprove-mode = 'password'\nverification-method = 'use-permanent-password'\n"
+        "approve-mode = 'password'\nverification-method = 'use-permanent-password'\n"
         f"direct-server = '{'Y' if host else 'N'}'\n"
     )
 
@@ -198,7 +200,7 @@ def exercise_viewer(viewer, round_number):
     measure(f"session {round_number}", True)
     if not connected():
         raise AssertionError("No established direct connection")
-    if viewer == "source" and round_number == 1:
+    if viewer in MUTE_SHORTCUT_VIEWERS and round_number == 1:
         verify_mute()
     command("wmctrl", "-ic", session_window())
     deadline = time.monotonic() + TIMEOUT
@@ -241,7 +243,7 @@ def controller():
                 raise RuntimeError("Host did not shut down cleanly")
     with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a") as summary:
         print(f"\nVerified {sender} to {viewer} with isolated audio and reconnect.", file=summary)
-        if viewer == "source":
+        if viewer in MUTE_SHORTCUT_VIEWERS:
             print("Verified mute and unmute in the same session.", file=summary)
 
 
