@@ -10,14 +10,14 @@ defaults:
     shell: bash
 jobs:
   bridge:
-    if: github.repository == 'fufesou/rustdesk' && !contains(github.event.head_commit.message, '[uinput]')
+    if: github.repository == 'fufesou/rustdesk' && !contains(github.event.head_commit.message, '[uinput]') && !contains(github.event.head_commit.message, '[win-motion]')
     uses: ./.github/workflows/bridge.yml
     with:
       comparison-head: 'da0a448c6c4bde49832a2aa57be948d5db36f833'
       comparison-base: 'ce7424b360ac757a23796f218100bed6f667d576'
   desktop:
     needs: bridge
-    if: github.repository == 'fufesou/rustdesk' && !contains(github.event.head_commit.message, '[uinput]')
+    if: github.repository == 'fufesou/rustdesk' && !contains(github.event.head_commit.message, '[uinput]') && !contains(github.event.head_commit.message, '[win-motion]')
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
     strategy:

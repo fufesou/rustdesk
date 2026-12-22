@@ -1,0 +1,80 @@
+name: Windows native mouse 15843
+on:
+  push:
+    branches: [e2e/15843-mouse-moves]
+permissions:
+  contents: read
+jobs:
+  viewer:
+    if: github.repository == 'fufesou/rustdesk' && contains(github.event.head_commit.message, '[win-motion]')
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [windows-2022, windows-11-arm]
+        release: ['1.4.9', '1.5.5']
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      VERSION: ${{ matrix.release }}
+      PR80_VIEW: adaptive
+      PR80_ZOOM: 'off'
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          sparse-checkout: e2e
+          persist-credentials: false
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          ref: 9d2f32b025f125e5fa4bbbbebb146b3b2703c720
+          path: fixture
+          sparse-checkout: |
+            e2e/pr80
+            libs/base/protos
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+          architecture: x64
+      - name: Verify and extract the official Windows release
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $pins = @{
+            '1.4.9-x86_64' = 'c87d2f4cef2a5acd6003b6507dcfbf5d5168a256db082cd90b54d35193224aaa'
+            '1.4.9-aarch64' = '30bc8925e62c7ade52371758c2b944036ed2386f6c554e9e59f3bcfef06c7cd9'
+            '1.5.5-x86_64' = 'ce62a2b8a9071c295eb7a8661854005caeca502a27d99fee377ebc5e775efa8b'
+            '1.5.5-aarch64' = '4c1484e1903835b13b853a111e0ac7d7a60965d2f5a658c5115d8270f18017c8'
+          }
+          $arch = if ($env:RUNNER_ARCH -eq 'ARM64') { 'aarch64' } else { 'x86_64' }
+          $os = Get-CimInstance Win32_OperatingSystem
+          $id = "$env:VERSION-$arch"
+          Write-Host "WIN package=$id os=$($os.Caption) build=$($os.BuildNumber) image=$env:ImageVersion test=$env:GITHUB_SHA"
+          $msi = Join-Path $env:RUNNER_TEMP "rustdesk-$id.msi"
+          Invoke-WebRequest -Uri "https://github.com/rustdesk/rustdesk/releases/download/$env:VERSION/rustdesk-$id.msi" -OutFile $msi
+          $hash = (Get-FileHash $msi -Algorithm SHA256).Hash
+          if ($hash -ne $pins[$id]) { throw "Unexpected package SHA256 $hash" }
+          $dest = Join-Path $env:RUNNER_TEMP 'official'
+          $job = Start-Process msiexec -ArgumentList "/a `"$msi`" /qn TARGETDIR=`"$dest`"" -Wait -PassThru
+          if ($job.ExitCode -ne 0) { throw "MSI extraction failed $($job.ExitCode)" }
+          $binary = (Get-ChildItem -Path $dest -Filter rustdesk.exe -Recurse | Select-Object -First 1).FullName
+          if (!$binary) { throw 'RustDesk executable missing' }
+          Write-Host "WIN sha256=$hash release=$((Get-Item $binary).VersionInfo.ProductVersion)"
+          "HOST=$binary" >> $env:GITHUB_ENV
+      - name: Prepare the existing loopback viewer fixture
+        working-directory: fixture
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          python -m pip install --disable-pip-version-check grpcio-tools==1.78.0 imageio-ffmpeg==0.6.0 Pillow==12.0.0 zstandard==0.25.0
+          python -m grpc_tools.protoc -I libs/base/protos --python_out=e2e/pr80 libs/base/protos/message.proto
+          foreach ($file in @("e2e/pr80/protocol.py", "e2e/pr80/native_viewer.py")) {
+            $contents = Get-Content $file -Raw
+            if (!$contents.Contains('Linux')) {throw 'Unexpected platform declaration'}
+            $contents.Replace('Linux', 'Windows') | Set-Content $file
+          }
+          "PYTHONPATH=$((Resolve-Path e2e/pr80).Path)" >> $env:GITHUB_ENV
+      - name: Drive the native Flutter viewer on the isolated Windows desktop
+        env:
+          MOTION_RUNNER: ${{ runner.environment }}
+        run: python -u e2e/win_viewer.py
