@@ -1,0 +1,200 @@
+name: CLI password desktop builds 13103
+
+on:
+  push:
+    branches: [e2e/13103-cli-password]
+    paths: [.github/workflows/13103-cli-build.yml]
+
+permissions:
+  actions: read
+  contents: read
+
+env:
+  BASE: 1b88b99d94e8476cc77c8be356bcfd6c7bb91733
+  FIX: 62ae04a43227609766c588db44a959a4c37842f2
+  BRIDGE_SOURCE: 36e587bdfff4bb1ece3cacb19e60fd0bca86a69c
+  BRIDGE_RUN: '51026651353'
+  HOMEBREW_NO_AUTO_UPDATE: '1'
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build:
+    if: github.repository == 'fufesou/rustdesk'
+    name: ${{ matrix.image }} / ${{ matrix.revision }}
+    runs-on: ${{ matrix.image }}
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - image: windows-2022
+            revision: master
+            target: x86_64-pc-windows-msvc
+            triplet: x64-windows-static
+          - image: windows-2022
+            revision: fix
+            target: x86_64-pc-windows-msvc
+            triplet: x64-windows-static
+          - image: ubuntu-24.04
+            revision: fix
+            target: x86_64-unknown-linux-gnu
+            triplet: x64-linux
+          - image: macos-26
+            revision: fix
+            target: aarch64-apple-darwin
+            triplet: arm64-osx
+    env:
+      VCPKG_DEFAULT_HOST_TRIPLET: ${{ matrix.triplet }}
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          ref: ${{ matrix.revision == 'master' && env.BASE || env.FIX }}
+          fetch-depth: 6
+          persist-credentials: false
+          submodules: recursive
+      - name: Verify source and unchanged bridge inputs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE: ${{ matrix.revision == 'master' && env.BASE || env.FIX }}
+        run: |
+          set -eu
+          test "$(git rev-parse HEAD)" = "$SOURCE"
+          echo "SOURCE=$SOURCE" >> "$GITHUB_ENV"
+          if [[ "$SOURCE" == "$FIX" ]]; then
+            test "$(git rev-parse HEAD^)" = "$BASE"
+            git diff --exit-code "$BASE" HEAD -- . ':!src/core_main.rs' ':!src/core_main/connection_uri.rs'
+          fi
+          git diff --exit-code "$BRIDGE_SOURCE" "$BASE" -- . ':!libs/base/src/fs.rs' ':!src/ui_cm_interface.rs'
+          producer="repos/$GITHUB_REPOSITORY/actions/runs/$BRIDGE_RUN"
+          test "$(gh api "$producer" --jq 'select(.path == ".github/workflows/flutter-ci.yml") | .head_sha')" = "$BRIDGE_SOURCE"
+          echo "Source $SOURCE on $ImageOS $ImageVersion ($RUNNER_ARCH), bridge run $BRIDGE_RUN" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ env.BRIDGE_RUN }}
+          name: ${{ runner.os == 'macOS' && 'bridge-artifact-flutter-3.44' || 'bridge-artifact' }}
+
+      - name: Install Linux build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y clang cmake libasound2-dev libayatana-appindicator3-dev \
+            libclang-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev libgtk-3-dev \
+            libpulse-dev libunwind-dev libva-dev libvdpau-dev libxcb-randr0-dev libxcb-shape0-dev \
+            libxcb-xfixes0-dev libxdo-dev libxfixes-dev libssl-dev nasm ninja-build pkg-config
+      - name: Prepare macOS build dependencies
+        if: runner.os == 'macOS'
+        run: |
+          if ! command -v pkg-config; then brew install pkg-config; fi
+          if ! command -v gsed; then brew install gnu-sed; fi
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 2 https://www.nasm.us/pub/nasm/releasebuilds/2.16.03/macosx/nasm-2.16.03-macosx.zip -o nasm.zip
+          echo '0d29bcd8a5fc617333f4549c7c1f93d1866a4a0915c40359e0a8585bb1a5aa75  nasm.zip' | shasum -a 256 -c -
+          unzip -q nasm.zip
+          echo "$RUNNER_TEMP/nasm-2.16.03" >> "$GITHUB_PATH"
+      - uses: KyleMayes/install-llvm-action@ebc0426251bc40c7cd31162802432c68818ab8f0
+        if: runner.os == 'Windows'
+        with:
+          version: '15.0.6'
+      - name: Ensure Windows has unzip
+        if: runner.os == 'Windows'
+        run: |
+          if ! command -v unzip; then
+            choco install unzip --yes --no-progress
+            echo "C:/ProgramData/chocolatey/bin" >> "$GITHUB_PATH"
+          fi
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2
+        with:
+          channel: stable
+          flutter-version: ${{ runner.os == 'macOS' && '3.44.9' || '3.24.5' }}
+      - name: Use the pinned Windows release engine
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          flutter precache --windows
+          if ($LASTEXITCODE) { throw 'Flutter precache failed' }
+          Invoke-WebRequest https://github.com/rustdesk/engine/releases/download/main/windows-x64-release.zip -OutFile engine.zip
+          if ((Get-FileHash engine.zip).Hash -ne 'ec8cabf36ee4ff24c8d98de25b00e70781eb03876265aee84d0fe554a110036e') {
+            throw 'Unexpected Flutter release engine'
+          }
+          Expand-Archive engine.zip -DestinationPath engine
+          $dest = "$env:FLUTTER_ROOT/bin/cache/artifacts/engine/windows-x64-release"
+          New-Item -ItemType Directory -Path stock-engine | Out-Null
+          foreach ($file in Get-ChildItem engine) {
+            $original = Join-Path $dest $file.Name
+            if (Test-Path $original) { Move-Item $original stock-engine }
+            Move-Item $file.FullName $dest
+          }
+      - name: Match the Flutter CI SDK patches
+        run: |
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            flutter config --no-enable-swift-package-manager
+            PATH="$(brew --prefix gnu-sed)/libexec/gnubin:$PATH" bash .github/patches/apply_flutter_3.44_source_patches.sh
+            sed -i '' -E 's/MACOSX_DEPLOYMENT_TARGET=[0-9.]+/MACOSX_DEPLOYMENT_TARGET=12.3/' build.py
+            sed -i '' -E "s/platform :osx, '[^']+'/platform :osx, '12.3'/" flutter/macos/Podfile
+            sed -i '' -E 's/osx_minimum_system_version = "[0-9.]+"/osx_minimum_system_version = "12.3"/' Cargo.toml
+            sed -i '' -E 's/MACOSX_DEPLOYMENT_TARGET = [0-9.]+;/MACOSX_DEPLOYMENT_TARGET = 12.3;/' flutter/macos/Runner.xcodeproj/project.pbxproj
+          else
+            git -C "$(dirname "$(dirname "$(command -v flutter)")")" apply "$PWD/.github/patches/flutter_3.24.4_dropdown_menu_enableFilter.diff"
+          fi
+          cd flutter
+          flutter pub get --enforce-lockfile
+      - uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9
+        with:
+          toolchain: ${{ runner.os == 'macOS' && '1.81' || '1.75' }}
+          targets: ${{ matrix.target }}
+      - uses: lukka/run-vcpkg@b1a0dd252f06b9e25b3c022a9a03bd7a427fb6a2
+        with:
+          vcpkgDirectory: ${{ runner.temp }}/cli-vcpkg
+          vcpkgGitCommitId: 9e593bb18ea69cc5095e012465dcd675a822ed0d
+      - uses: ./.github/actions/vcpkg-cache-restore
+        id: cache
+        with:
+          name: ${{ matrix.target }}
+      - name: Install native dependencies
+        env:
+          VCPKG_BINARY_SOURCES: ${{ steps.cache.outputs.binary-sources }}
+        run: |
+          "$VCPKG_ROOT/vcpkg" install --triplet "$VCPKG_DEFAULT_HOST_TRIPLET" --x-install-root="$VCPKG_ROOT/installed"
+
+      - name: Build desktop release
+        run: |
+          mkdir package
+          case "$RUNNER_OS" in
+            Windows)
+              python build.py --portable --flutter --skip-portable-pack --hwcodec --vram
+              dir=flutter/build/windows/x64/runner/Release
+              test -f "$dir/rustdesk.exe"
+              test -f "$dir/librustdesk.dll"
+              ;;
+            macOS)
+              MACOSX_DEPLOYMENT_TARGET=12.3 ./build.py --flutter --hwcodec --unix-file-copy-paste --screencapturekit
+              dir=flutter/build/macos/Build/Products/Release/RustDesk.app
+              test -f "$dir/Contents/MacOS/RustDesk"
+              ;;
+            Linux)
+              cargo build --locked --release --lib --features flutter,hwcodec,unix-file-copy-paste,drm,drm-wake
+              python3 -c 'import build; build.ffi_bindgen_function_refactor()'
+              (cd flutter && flutter build linux --release --no-pub)
+              dir=flutter/build/linux/x64/release/bundle
+              test -f "$dir/rustdesk"
+              ;;
+          esac
+          tar -czf package/bundle.tar.gz -C "$dir" .
+          printf '%s\n' "$SOURCE" > package/source.txt
+          cd package
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            shasum -a 256 bundle.tar.gz > SHA256SUMS
+          else
+            sha256sum bundle.tar.gz > SHA256SUMS
+          fi
+          cat SHA256SUMS >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: cli-${{ matrix.image }}-${{ matrix.revision }}
+          path: package
+          if-no-files-found: error
+          retention-days: 7
