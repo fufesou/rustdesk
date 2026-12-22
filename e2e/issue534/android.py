@@ -24,7 +24,6 @@ INSTALL_TIMEOUT = 120
 POLL = 0.35
 STALL_MS = 300
 MONITOR_LATENCY_MS = 120
-VOLUME_TIMEOUT = 5
 SCREEN_SIZE = "720x1280"
 SCREEN_DENSITY = "240"
 
@@ -102,11 +101,10 @@ def media_volume():
 def check_playback(label):
     # Android keeps a separate volume for the output selected by REMOTE_SUBMIX.
     initial, maximum = media_volume()
-    if initial < maximum:
-        shell("input", "keyevent", *(["KEYCODE_VOLUME_UP"] * maximum))
-    deadline = time.monotonic() + VOLUME_TIMEOUT
-    current, _ = media_volume()
-    while current != maximum and time.monotonic() < deadline:
+    current = initial
+    deadline = time.monotonic() + WAIT
+    while current < maximum and time.monotonic() < deadline:
+        shell("input", "keyevent", "KEYCODE_VOLUME_UP")
         time.sleep(POLL)
         current, _ = media_volume()
     print(f"Android media volume {initial} -> {current}/{maximum}", flush=True)
