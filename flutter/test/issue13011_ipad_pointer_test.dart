@@ -115,11 +115,13 @@ Future<void> _modeTap(WidgetTester tester, _Sender sender) async {
   });
   final tap = _Click();
   sender.buttons.clear();
-  await tester.tapAt(_finger.point);
-  await tester.pump(kDoubleTapTimeout + frame);
   final expected = gFFI.ffiModel.touchMode ? _finger : _cursor;
-  await tester
-      .runAsync(() => tap.check('One-finger tap', expected, held: false));
+  // Tap-up awaits the native mouse move and button press before releasing.
+  await tester.runAsync(() async {
+    await tester.tapAt(_finger.point);
+    await tap.check('One-finger tap', expected, held: false);
+  });
+  await tester.pump(kDoubleTapTimeout);
   expect(sender.buttons, ['left:down', 'left:up']);
 }
 
