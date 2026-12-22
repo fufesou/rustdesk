@@ -56,8 +56,8 @@ jobs:
               build=7eaec2bdd045f4262dd5fda88508ff3ddee081ed
               run=50506154872 ;;
             e2e/pr17431-android-touchpad)
-              build=5e3144d387c4cdb4dac1ebce6c79690952dde7bf
-              run=50814960161 ;;
+              build=059cfed2b9b0889437b4997fbc6003401fb655d0
+              run=50947824833 ;;
             *) exit 1 ;;
           esac
           mkdir -p "$RUNNER_TEMP/evidence"
