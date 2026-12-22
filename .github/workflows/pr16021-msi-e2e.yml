@@ -205,6 +205,7 @@ jobs:
           - { variant: lock-before, source: *broad }
           - { variant: lock-fixed, source: *pr }
     env: { VARIANT: "${{ matrix.case.variant }}", MSI_SOURCE: "${{ matrix.case.source }}",
+           PEER_SAME_USER: "${{ contains(github.event.head_commit.message, '[same-user]') }}",
            ARCH: "${{ matrix.host.arch }}", SCENARIO: managed, MSI_UI: wizard }
     steps: *build-test
 

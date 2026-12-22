@@ -236,6 +236,8 @@ function Test-PeerCancellation($File) {
     Write-Result "$env:GITHUB_SHA on $env:ImageOS $env:ImageVersion $env:ARCH $env:VARIANT wizard"
     if ((Test-Path $installedExe) -or [LocalSession]::IsLocked()) { throw 'Expected a clean unlocked runner' }
     $fixed = $env:VARIANT.EndsWith('-fixed')
+    $sameUser = $env:PEER_SAME_USER -eq 'true'
+    if ($sameUser) { . "$PSScriptRoot/sameuser.ps1" }
     $fixture = New-LocalFixture
     $old = Read-Product "$env:RUNNER_TEMP/1.4.8.msi"
     $new = Read-Product $File
@@ -245,13 +247,13 @@ function Test-PeerCancellation($File) {
     Initialize-TestHost $fixture
     $service = Get-CimInstance Win32_Service -Filter "Name='RustDesk'"
     $before = @{ Hash = (Get-FileHash $installedExe).Hash; ServiceId = $service.ProcessId; State = $service.State }
-    $run = Start-ManagedUpgrade $new $fixture
+    $run = if ($sameUser) { Start-SameUserUpgrade $new $fixture } else { Start-ManagedUpgrade $new $fixture }
     try {
-        $code = Wait-Installer $run.Process wizard msiexec
+        $code = if ($sameUser -and !$fixed) { Wait-PreviousWizard $run } else { Wait-Installer $run.Process wizard msiexec }
     } finally {
         Write-LiveStatus 'After installer attempt'
         Write-Trace $run.Log
-        $policy = Get-ManagedPolicy $run.Log
+        $policy = if ($sameUser) { Test-SameUserPolicy $run.Log } else { Get-ManagedPolicy $run.Log }
     }
     $cancelled = 1602
     $text = Get-Content -LiteralPath $run.Log -Raw
@@ -264,7 +266,7 @@ function Test-PeerCancellation($File) {
         Assert-RustDeskTrayCallback $run.TrayId 'After cancellation'
     } else {
         if ($text -notmatch 'Action start [\d:.]+: Wix4CloseApplications_') { throw 'Old WiX action did not run' }
-        if (!$classic -and $text -notmatch 'RemoveExistingProducts\. Return value 2') { throw 'Unknown cancellation' }
+        if (!$sameUser -and !$classic -and $text -notmatch 'RemoveExistingProducts\. Return value 2') { throw 'Unknown cancellation' }
     }
     Assert-PreviousVersion $old $before
     Write-LiveStatus 'Before any control action'
