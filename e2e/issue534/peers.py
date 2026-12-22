@@ -50,11 +50,12 @@ def running(args, **kwargs):
 
 def audio_desktop():
     runtime = Path.home() / ".rd534-runtime"
-    runtime.mkdir(mode=0o700)
-    os.environ.update(XDG_RUNTIME_DIR=str(runtime), XDG_SESSION_TYPE="x11",
+    if runtime != Path(os.environ["XDG_RUNTIME_DIR"]) or runtime.stat().st_uid != os.getuid():
+        raise RuntimeError("Wrong runtime directory for this audio desktop")
+    os.environ.update(PULSE_RUNTIME_PATH=str(runtime / "pulse"), XDG_SESSION_TYPE="x11",
                       RUSTDESK_FORCED_DISPLAY_SERVER="x11", GDK_BACKEND="x11",
                       NO_AT_BRIDGE="1", LIBGL_ALWAYS_SOFTWARE="1", PULSE_LATENCY_MSEC="60")
-    command("pulseaudio", "-n", "--daemonize=yes", "--exit-idle-time=-1",
+    command("pulseaudio", "-n", "--daemonize=yes", "--log-target=stderr", "--exit-idle-time=-1",
             "--load=module-native-protocol-unix",
             "--load=module-null-sink sink_name=rd534 rate=48000 channels=2")
     if "rd534.monitor" not in command("pactl", "list", "short", "sources"):
@@ -77,7 +78,7 @@ def configure(host):
 
 
 def binary(version):
-    return BUNDLE / version / "usr/share/rustdesk/rustdesk"
+    return (BUNDLE / version / "peer").resolve(strict=True)
 
 
 def host(version):
@@ -175,9 +176,11 @@ def controller():
     sender = os.environ["HOST_VERSION"]
     viewer = os.environ["VIEWER_VERSION"]
     password = secrets.token_hex(16)
-    args = ["sudo", "-H", "-u", "rdhost", "--", "dbus-run-session", "--", "xvfb-run", "-n",
+    args = ["sudo", "-H", "-u", "rdhost", "--", "env", "-i", "HOME=/home/rdhost",
+            "USER=rdhost", "LOGNAME=rdhost", "PATH=/usr/bin:/bin", "LANG=C.UTF-8",
+            "XDG_RUNTIME_DIR=/home/rdhost/.rd534-runtime", "dbus-run-session", "--", "xvfb-run", "-n",
             "92", *DISPLAY_ARGS, sys.executable, __file__, sender]
-    with running(args, stdin=subprocess.PIPE, text=True) as server:
+    with running(args, stdin=subprocess.PIPE, text=True, cwd=BUNDLE) as server:
         server.stdin.write(password + "\n")
         server.stdin.flush()
         deadline = time.monotonic() + TIMEOUT

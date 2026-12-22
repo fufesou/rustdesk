@@ -110,6 +110,8 @@ jobs:
       - name: Measure native audio over authenticated local sessions
         run: |
           sudo useradd --create-home --shell /bin/bash rdhost
+          sudo install -d -o rdhost -m 0700 /home/rdhost/.rd534-runtime
           sudo install -m 0644 e2e/issue534/peers.py "$BUNDLE/peers.py"
-          dbus-run-session -- xvfb-run -n 91 -s '-screen 0 1280x800x24 -nolisten tcp' \
+          install -d -m 0700 "$HOME/.rd534-runtime"
+          XDG_RUNTIME_DIR="$HOME/.rd534-runtime" dbus-run-session -- xvfb-run -n 91 -s '-screen 0 1280x800x24 -nolisten tcp' \
             /usr/bin/python3 -u "$BUNDLE/peers.py"

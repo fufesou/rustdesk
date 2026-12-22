@@ -40,8 +40,12 @@ sudo apt-get update -qq
 sudo apt-get -qq -y satisfy "$(dpkg-deb -f "${files[0]}" Depends)"
 sudo apt-get -qq -y install xvfb xauth wmctrl xdotool openbox dbus-x11 pulseaudio pulseaudio-utils \
   libayatana-appindicator3-1 libegl1 libgl1-mesa-dri iproute2
-for version in "$HOST_VERSION" "$VIEWER_VERSION"; do
-  binary="$bundle/$version/usr/share/rustdesk/rustdesk"
-  test -x "$binary"
-  if ldd "$binary" | grep -F 'not found'; then exit 1; fi
+for version in source 1.2.3 1.4.2 1.5.5; do
+  if [[ $version != "$HOST_VERSION" && $version != "$VIEWER_VERSION" ]]; then continue; fi
+  location=share
+  if [[ $version == 1.2.3 ]]; then location=lib; fi
+  binary="$bundle/$version/usr/$location/rustdesk/rustdesk"
+  [[ -x "$binary" ]] || { echo "Missing $version executable at $binary" >&2; exit 1; }
+  ln -s "$binary" "$bundle/$version/peer"
+  ldd "$binary" | awk '/not found/ {print; missing=1} END {exit missing}'
 done
