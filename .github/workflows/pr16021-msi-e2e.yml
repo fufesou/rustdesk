@@ -76,6 +76,8 @@ jobs:
           $package = "$env:RUNNER_TEMP/test.msi"
           if ($env:SCENARIO -eq 'template') {
               Test-TemplatePackage $package
+          } elseif ($env:REVIEW_POLICY -cin 'disable','DISABLE') {
+              Test-AlternateSpelling $package
           } elseif ($env:CAPTURE_MSI) {
               Test-WizardEvidence $package
           } else {

@@ -138,6 +138,24 @@ function Invoke-Install($Product, $Mode, $Stage) {
     return $log
 }
 
+function Test-AlternateSpelling($Package) {
+    try {
+        Test-Upgrade $Package
+    } catch {
+        if ($_.Exception.Message -cne 'Visible installer dialog MsiRMFilesInUse') { throw }
+        $log = Get-Content -LiteralPath "$env:RUNNER_TEMP/target.log" -Raw
+        if (!$log.Contains("MSIRESTARTMANAGERCONTROL property. Its value is '$env:REVIEW_POLICY'")) {
+            throw 'The explicit override did not reach the installer'
+        }
+        if ($log -notmatch 'RESTART MANAGER: Session opened' -or $log -match 'Action start [\d:.]+: Wix4CloseApplications_') {
+            throw 'Unexpected Restart Manager or close behavior'
+        }
+        Write-Result 'Observed Restart Manager dialog for noncanonical spelling. Upgrade stopped at the prompt.'
+        return
+    }
+    throw 'Expected a Restart Manager dialog for the noncanonical spelling'
+}
+
 function Assert-Installed($Product) {
     $msi = New-Object -ComObject WindowsInstaller.Installer
     $installed = 5

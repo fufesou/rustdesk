@@ -34,9 +34,19 @@ function Test-TemplatePackage($File) {
     $view = $database.OpenView('SELECT `Target` FROM `Wix4CloseApplication`')
     $view.Execute()
     $row = $view.Fetch()
-    if (!$row -or $row.StringData(1) -cne 'RDAPPNAM.exe' -or $view.Fetch()) { throw 'Wrong template close target' }
+    if (!$row -or $view.Fetch()) { throw 'Expected one template close target' }
+    $record = $installer.CreateRecord(0)
+    $record.StringData(0) = $row.StringData(1)
     $view.Close()
-    Write-Result "PASS $env:ARCH $env:ImageOS $env:ImageVersion template close target RDAPPNAM.exe before external branding"
+    $ignoreComputerState = 1
+    $session = $installer.OpenPackage($File, $ignoreComputerState)
+    $secure = $session.Property('SecureCustomProperties').Split(';') -ccontains 'MSIRESTARTMANAGERCONTROL'
+    Write-Result "MSIRESTARTMANAGERCONTROL listed in SecureCustomProperties: $secure"
+    if ($session.FormatRecord($record) -cne 'RDAPPNAM.exe') { throw 'Wrong initial template name' }
+    # Isolate the public template contract. Do not modify the MSI file or invoke the external patcher.
+    $session.Property('ProductName') = 'DeskQA42'
+    if ($session.FormatRecord($record) -cne 'DeskQA42.exe') { throw 'Target stayed fixed after changing ProductName' }
+    Write-Result "PASS $env:ARCH $env:ImageOS $env:ImageVersion Windows Installer resolved the branded close target"
 }
 
 function New-TestPackage {
