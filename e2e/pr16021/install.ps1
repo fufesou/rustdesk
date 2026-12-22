@@ -106,15 +106,17 @@ function Invoke-Install($Product, $Mode, $Stage) {
     if ($lowSpace) { $argsMsi += ' INSTALLFOLDER=V:\RustDesk' }
     $style = if ($Mode -eq 'quiet') { 'Hidden' } else { 'Normal' }
     if ($Stage -eq 'target' -and $env:SCENARIO -eq 'client') {
+        $engine = 'MsiInstallProduct'
         Write-Result 'Running native MsiInstallProduct with full UI, REBOOT=ReallySuppress and an open read handle'
         $arguments = "-NoProfile -STA -File ""$PSScriptRoot\client.ps1"""
         $process = Start-Process pwsh.exe -ArgumentList $arguments -WindowStyle Hidden -PassThru
     } else {
+        $engine = 'msiexec'
         Write-Result "Running $Stage $($Product.ProductVersion) $Mode with REBOOT=ReallySuppress /norestart"
         $process = Start-Process msiexec.exe -ArgumentList $argsMsi -WindowStyle $style -PassThru
     }
     try {
-        $exitCode = Wait-Installer $process $Mode
+        $exitCode = Wait-Installer $process $Mode $engine
     } catch {
         Write-Result $_.Exception.Message
         throw

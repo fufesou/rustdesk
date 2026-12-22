@@ -124,7 +124,7 @@ function Invoke-WizardStep($Dialog, $SawDisk) {
     if ($next.Count -gt 1) { throw 'Ambiguous installer wizard controls' }
 }
 
-function Wait-Installer($Process, $Mode) {
+function Wait-Installer($Process, $Mode, $Engine) {
     $deadline = [DateTime]::UtcNow.AddMinutes(3)
     $pollMilliseconds = 250
     $actions = @()
@@ -145,8 +145,7 @@ function Wait-Installer($Process, $Mode) {
             }
         }
     }
-    $engine = if ($Process.StartInfo.FileName -eq 'pwsh.exe') { 'MsiInstallProduct' } else { 'msiexec' }
-    Write-Result "Raw $Mode $engine exit $($Process.ExitCode)"
+    Write-Result "Raw $Mode $Engine exit $($Process.ExitCode)"
     if ($Mode -eq 'wizard' -and $env:SCENARIO -eq 'low' -and 'DiskSpace' -notin $actions) {
         throw 'The wizard did not report insufficient space'
     }

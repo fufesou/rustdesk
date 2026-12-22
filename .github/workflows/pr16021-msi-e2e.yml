@@ -76,14 +76,14 @@ jobs:
           retention-days: 7
 
   client:
-    name: ${{ matrix.case.variant }} / x86_64 / installer client / wizard
+    name: ${{ matrix.case.variant }} / ${{ matrix.host.arch }} / installer client / wizard
     if: github.repository == 'fufesou/rustdesk' && contains(github.event.head_commit.message, '[client]')
-    runs-on: windows-2022
+    runs-on: ${{ matrix.host.image }}
     timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
-        host: [{ image: windows-2022, arch: x86_64 }]
+        host: [{ image: windows-11-arm, arch: aarch64 }]
         case:
           - { variant: master, source: 'a43ac7886bedd48222df67e86431adf0f838ec29' }
           - { variant: candidate, source: '838e9fe8c26c8e2ff4e297914cef692e7f0e2b2f' }
