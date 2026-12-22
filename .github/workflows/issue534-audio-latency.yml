@@ -1,0 +1,79 @@
+name: Issue 534 audio latency
+
+on:
+  push:
+    branches: [e2e/issue534-audio-latency]
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: issue534-audio-latency
+  cancel-in-progress: true
+
+env:
+  SOURCE: a43ac7886bedd48222df67e86431adf0f838ec29
+  BASELINE: a43ac7886bedd48222df67e86431adf0f838ec29
+  VCPKG_COMMIT_ID: 9e593bb18ea69cc5095e012465dcd675a822ed0d
+  CARGO_NET_GIT_FETCH_WITH_CLI: 'true'
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  playback:
+    name: Playback timing on ${{ matrix.os }}
+    if: github.repository == 'fufesou/rustdesk'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 110
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-2022
+            rust: '1.75'
+            target: x86_64-pc-windows-msvc
+            triplet: x64-windows-static
+            vcpkg: 'C:\vcpkg'
+          - os: macos-latest
+            rust: '1.81'
+            target: aarch64-apple-darwin
+            triplet: arm64-osx
+            vcpkg: '${{ github.workspace }}/vcpkg'
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          persist-credentials: false
+          sparse-checkout: e2e/issue534
+          path: harness
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          ref: ${{ env.SOURCE }}
+          path: app
+          persist-credentials: false
+          submodules: recursive
+      - uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9
+        with:
+          toolchain: ${{ matrix.rust }}
+          targets: ${{ matrix.target }}
+      - uses: lukka/run-vcpkg@b1a0dd252f06b9e25b3c022a9a03bd7a427fb6a2
+        with:
+          vcpkgDirectory: ${{ matrix.vcpkg }}
+          vcpkgGitCommitId: ${{ env.VCPKG_COMMIT_ID }}
+          runVcpkgInstall: false
+      - uses: ./app/.github/actions/vcpkg-cache-restore
+        id: cache
+        with:
+          name: ${{ matrix.target }}
+      - name: Install native dependencies
+        working-directory: app
+        env:
+          VCPKG_BINARY_SOURCES: ${{ steps.cache.outputs.binary-sources }}
+          VCPKG_DEFAULT_HOST_TRIPLET: ${{ matrix.triplet }}
+        run: |
+          "$VCPKG_ROOT/vcpkg" install --triplet "${{ matrix.triplet }}" --x-install-root="$VCPKG_ROOT/installed"
+      - name: Compare historical queues and the source build
+        working-directory: app
+        run: python3 ../harness/e2e/issue534/run.py

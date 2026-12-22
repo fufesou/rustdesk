@@ -1,0 +1,132 @@
+"""Build the pinned app plus historical playback controls in one native test binary."""
+
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+
+
+HERE = Path(__file__).resolve().parent
+CONTROLS = {
+    "before_16095": "978e2e28b9d3e12b0d3589604bb6f04f13afdeda",
+    "pr_16095": "c4221469d88c28545a33e5e81c4112ff375789f7",
+    "pr_16146": "c297b9fbb000bf39858b58929f2fa1318d95a0b9",
+}
+TIMEOUT = 60
+WRITER = """
+use audio_playback::{AudioPlaybackConfig, AudioPlaybackWriter as Writer};
+
+fn open(pcm: &AudioBuffer, format: Format) -> Writer {
+    let config = AudioPlaybackConfig { sample_rate: format.hz, channels: format.channels };
+    Writer::new(config, pcm.0.clone(), pcm.3.clone()).unwrap()
+}
+"""
+# Before #16095 the output was an inline CPAL closure. Only test a non-empty
+# queue here. Its underrun sleep and the hardware callback are not exercised.
+QUEUE_ONLY = """
+struct Writer(Arc<std::sync::Mutex<ringbuf::HeapRb<f32>>>);
+
+fn open(pcm: &AudioBuffer, _: Format) -> Writer {
+    Writer(pcm.0.clone())
+}
+
+impl Writer {
+    fn write_output(&mut self, output: &mut [f32]) {
+        assert_eq!(self.0.lock().unwrap().pop_slice(output), output.len());
+    }
+}
+"""
+
+
+def git(*args):
+    return subprocess.check_output(["git", *args], text=True, timeout=TIMEOUT)
+
+
+def historical(name, sha):
+    if not re.fullmatch("[0-9a-f]{40}", sha):
+        raise ValueError("Expected a full Git commit ID")
+    if subprocess.run(["git", "cat-file", "-e", sha], capture_output=True).returncode:
+        git("fetch", "--depth=1", "--no-tags", "origin", sha)
+    client = git("show", f"{sha}:src/client.rs")
+    start = client.index("struct AudioBuffer(")
+    end = client.index("\n}", client.index("    pub fn append_pcm(", start))
+    capacity, = (line for line in client.splitlines() if line.startswith("pub const AUDIO_BUFFER_MS:"))
+    imports = "use std::sync::Arc;\nuse hbb_common::log;\n"
+    if name != "pr_16146":
+        imports += "use ringbuf::{ring_buffer::RbBase, Rb};\n"
+    code = imports + capacity + "\n" + client[start:end + 2]
+    if name == "before_16095":
+        return code + QUEUE_ONLY
+    writer = git("show", f"{sha}:src/client/audio_playback.rs")
+    writer = writer[:writer.index('#[cfg(test)]\n#[path = "audio_playback_tests.rs"]')]
+    return code + "\nmod audio_playback {\n" + writer + "\n}\n" + WRITER
+
+
+def suite(name, source, affected):
+    render = (HERE / "render.rs").read_text()
+    return f"""
+    #[cfg(test)]
+    mod issue534_{name} {{
+        const LABEL: &str = "{name}";
+        const AFFECTED: bool = {str(affected).lower()};
+        {source}
+        {render}
+    }}
+    """
+
+
+def prepare(sha, baseline):
+    if git("rev-parse", "HEAD").strip() != sha:
+        raise ValueError("Unexpected app revision")
+    controls = dict(CONTROLS)
+    if sha != baseline:
+        controls["master"] = baseline
+    cases = [suite(name, historical(name, rev), True) for name, rev in controls.items()]
+    name = "master" if sha == baseline else "candidate"
+    cases.append(suite(name, "use super::{audio_playback, AudioBuffer};\n" + WRITER, sha == baseline))
+    with Path("src/client.rs").open("a") as app:
+        app.writelines(cases)
+    return {**controls, name: sha}
+
+
+def build():
+    args = ["cargo", "test", "--lib", "--locked", "--no-run", "--message-format=json-render-diagnostics"]
+    output = subprocess.check_output(args, text=True)
+    executables = [event["executable"] for event in map(json.loads, output.splitlines())
+                   if event["reason"] == "compiler-artifact" and event.get("executable")
+                   and event["target"]["name"] == "librustdesk" and event["profile"]["test"]]
+    binary, = executables
+    return binary
+
+
+def run(binary, pattern):
+    args = [binary, pattern, "--nocapture", "--test-threads=1"]
+    result = subprocess.run(args, timeout=TIMEOUT, stdout=subprocess.PIPE, text=True)
+    print(result.stdout, flush=True)
+    result.check_returncode()
+    if "running 0 tests" in result.stdout:
+        raise RuntimeError(f"No tests for {pattern}")
+    return [line[line.index("issue534 "):] for line in result.stdout.splitlines() if "issue534 " in line]
+
+
+def main():
+    if os.environ.get("GITHUB_ACTIONS") != "true" or Path.cwd().name != "app":
+        raise RuntimeError("Run only inside the workflow's disposable app checkout")
+    manifest = prepare(os.environ["SOURCE"], os.environ["BASELINE"])
+    with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a") as report:
+        print(os.environ["ImageOS"], os.environ["ImageVersion"], file=report)
+        for name, sha in manifest.items():
+            print(f"\n{name} {sha}", file=report)
+        print("\nThe pre-16095 control exercises only the populated queue.", file=report)
+        binary = build()
+        metrics = run(binary, "issue534_")
+        for name in manifest:
+            if sum(line.startswith(f"issue534 {name} stall_ms=") for line in metrics) != 3:
+                raise RuntimeError(f"Missing stall measurements for {name}")
+        print("\n" + "\n".join(f"    {line}" for line in metrics), file=report)
+        run(binary, "audio_")
+
+
+if __name__ == "__main__":
+    main()
