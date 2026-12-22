@@ -38,44 +38,57 @@ def shell(*args):
     return adb("shell", *args)
 
 
-def install():
-    adb("wait-for-device")
-    apk = TEMP / "rustdesk.apk"
-    adb("install", "--no-incremental", "-g", str(apk), timeout=INSTALL_TIMEOUT)
+def write_options(name, options):
     root = f"/data/user/0/{APP}"
     config = f"{root}/app_flutter"
     uid = int(shell("su", "0", "stat", "-c", "%u", root))
-    fixture = TEMP / "RustDesk2.toml"
-    fixture.write_text("[options]\ncustom-rendezvous-server = '127.0.0.1'\nenable-lan-discovery = 'N'\n")
-    staged = "/data/local/tmp/rd534-RustDesk2.toml"
+    fixture = TEMP / name
+    fixture.write_text("[options]\n" + options)
+    staged = f"/data/local/tmp/rd534-{name}"
     adb("push", str(fixture), staged)
     shell("su", "0", "mkdir", "-p", config)
     shell("su", "0", "cp", staged, f"{config}/{fixture.name}")
     shell("su", "0", "chown", "-R", f"{uid}:{uid}", config)
     shell("su", "0", "restorecon", "-R", config)
+
+
+def install(*, host=False):
+    adb("wait-for-device")
+    apk = TEMP / "rustdesk.apk"
+    adb("install", "--no-incremental", "-g", str(apk), timeout=INSTALL_TIMEOUT)
+    options = "custom-rendezvous-server = '127.0.0.1'\nenable-lan-discovery = 'N'\n"
+    if host:
+        options += "direct-server = 'Y'\napprove-mode = 'click'\n"
+        write_options("RustDesk_local.toml", "show-scam-warning = 'N'\ndisable-floating-window = 'Y'\n")
+    write_options("RustDesk2.toml", options)
     shell("input", "keyevent", "KEYCODE_WAKEUP")
     shell("wm", "dismiss-keyguard")
     shell("input", "keyevent", *(["KEYCODE_VOLUME_UP"] * VOLUME_STEPS))
-    adb("reverse", PORT, PORT)
+    adb("forward" if host else "reverse", PORT, PORT)
 
 
-def wait_for_home():
+def screen():
+    result = shell(f": > {UI} && uiautomator dump {UI}")
+    if not result.endswith(f"dumped to: {UI}"):
+        return {}
+    root = ET.fromstring(adb("exec-out", "cat", UI))
+    return {label.casefold(): node for node in root.iter("node")
+            for label in (node.get("text", "") + "\n" + node.get("content-desc", "")).splitlines()}
+
+
+def open_app():
+    shell("am", "start", "-W", "-a", "android.intent.action.MAIN", "-n", ACTIVITY)
     deadline = time.monotonic() + WAIT
     while time.monotonic() < deadline:
-        result = shell(f": > {UI} && uiautomator dump {UI}")
-        if result.endswith(f"dumped to: {UI}"):
-            root = ET.fromstring(adb("exec-out", "cat", UI))
-            labels = (node.get("text", "") + "\n" + node.get("content-desc", "")
-                      for node in root.iter("node") if node.get("package") == APP)
-            if any("Connection" in text.splitlines() for text in labels):
-                return
+        tab = screen().get("connection")
+        if tab is not None and tab.get("package") == APP:
+            return
         time.sleep(POLL)
     raise TimeoutError("RustDesk did not show the Connection page")
 
 
 def connect(password):
-    shell("am", "start", "-W", "-a", "android.intent.action.MAIN", "-n", ACTIVITY)
-    wait_for_home()
+    open_app()
     uri = f"rustdesk://connection/new/127.0.0.1?password={password}"
     shell("am", "start", "-W", "-a", "android.intent.action.VIEW", "-d", uri, "-n", ACTIVITY)
     peers.measure("Android playback", True)

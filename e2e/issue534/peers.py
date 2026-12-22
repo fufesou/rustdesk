@@ -50,7 +50,7 @@ def running(args, **kwargs):
                     raise TimeoutError("Test process did not terminate") from None
 
 
-def audio_desktop():
+def audio_desktop(action="toggle_mute"):
     runtime = Path.home() / ".rd534-runtime"
     if runtime != Path(os.environ["XDG_RUNTIME_DIR"]) or runtime.stat().st_uid != os.getuid():
         raise RuntimeError("Wrong runtime directory for this audio desktop")
@@ -63,7 +63,7 @@ def audio_desktop():
     if "rd534.monitor" not in command("pactl", "list", "short", "sources"):
         raise RuntimeError("Missing isolated PulseAudio monitor")
     CONFIG.mkdir(parents=True, exist_ok=True)
-    binding = {"action": "toggle_mute", "mods": ["primary", "alt", "shift"], "key": "s"}
+    binding = {"action": action, "mods": ["primary", "alt", "shift"], "key": "s"}
     shortcuts = json.dumps({"enabled": True, "bindings": [binding]})
     (CONFIG / "RustDesk_local.toml").write_text(
         "[options]\nshow-scam-warning = 'N'\ndisable-floating-window = 'Y'\n"
@@ -230,15 +230,19 @@ def exercise_viewer(viewer, round_number):
         time.sleep(0.2)
 
 
-@contextmanager
-def host_session(sender, password, *, markers=False):
+def login_command(program, *arguments):
     # RustDesk waits for a logged-in desktop before opening the capture IPC.
-    args = ["sudo", "systemd-run", "--uid=rdhost", "--property=PAMName=login", "--quiet",
+    return ["sudo", "systemd-run", "--uid=rdhost", "--property=PAMName=login", "--quiet",
             "--setenv=XDG_SESSION_TYPE=x11", "--wait", "--pipe", "--collect",
             "/usr/bin/env", "-i", "HOME=/home/rdhost",
             "USER=rdhost", "LOGNAME=rdhost", "PATH=/usr/bin:/bin", "LANG=C.UTF-8",
             "XDG_RUNTIME_DIR=/home/rdhost/.rd534-runtime", "dbus-run-session", "--", "xvfb-run", "-n",
-            "92", *DISPLAY_ARGS, sys.executable, __file__, sender]
+            "92", *DISPLAY_ARGS, sys.executable, program, *arguments]
+
+
+@contextmanager
+def host_session(sender, password, *, markers=False):
+    args = login_command(__file__, sender)
     if markers:
         args.append("--markers")
     with running(args, stdin=subprocess.PIPE, text=True, cwd=BUNDLE) as server:
