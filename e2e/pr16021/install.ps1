@@ -78,6 +78,10 @@ function Invoke-Install($Product, $Mode, $Stage) {
     $log = Join-Path $env:RUNNER_TEMP "$Stage.log"
     $argsMsi = "/i ""$($Product.File)"" REBOOT=ReallySuppress /norestart /L*V! ""$log"""
     if ($Mode -eq 'quiet') { $argsMsi += ' /qn LAUNCH_TRAY_APP=N' }
+    if ($Stage -eq 'target' -and $env:VARIANT -eq 'legacy') {
+        Write-Result 'Diagnostic with legacy FilesInUse detection'
+        $argsMsi += ' MSIRESTARTMANAGERCONTROL=Disable'
+    }
     $lowSpace = $Stage -eq 'target' -and $env:SCENARIO -eq 'low'
     if ($lowSpace) { $argsMsi += ' INSTALLFOLDER=V:\RustDesk' }
     $style = if ($Mode -eq 'quiet') { 'Hidden' } else { 'Normal' }
@@ -123,7 +127,7 @@ function Initialize-Upgrade($Old, $New) {
     Write-Result "Distinct ProductCodes, matching UpgradeCode, same three-field version $same"
     $null = Invoke-Install $Old quiet setup
     Assert-Installed $Old
-    if ($env:SCENARIO -eq 'low') { return }
+    if ($env:SCENARIO -in 'low','service') { return }
     if ($env:SCENARIO -eq 'stopped') {
         Stop-Service -Name RustDesk
         $deadline = [DateTime]::UtcNow.AddSeconds(30)
