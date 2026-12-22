@@ -64,8 +64,9 @@ function Initialize-Loopback {
 
 function Write-Trace($Log) {
     if (!(Test-Path -LiteralPath $Log)) { throw 'Missing MSI verbose log' }
-    $actions = 'CostFinalize|InstallValidate|InstallInitialize|RemoveExistingProducts|TryStopDeleteService|TerminateProcesses|InstallFiles|InstallFinalize|LaunchApp(?:Tray)?'
+    $actions = 'CostFinalize|Wix4CloseApplications_(?:X64|A64)|InstallValidate|InstallInitialize|RemoveExistingProducts|TryStopDeleteService|TerminateProcesses|InstallFiles|InstallFinalize|LaunchApp(?:Tray)?'
     $events = "Action (?:start|ended) [\d:.]+: (?:$actions)\.(?: Return value \d+)?|Skipping action: InstallValidate|RESTART MANAGER: (?:Detected|Session opened|Failed|Will attempt)|(?:Info |Error |Note: 1: )(?:1307|1601|1603|1605|1702|1703|1732|1902|1903)\b|(?:MsiRM)?FilesInUse\. Dialog created|MainEngineThread is returning \d+"
+    $events += '|MSIRESTARTMANAGERCONTROL (?:property\. Its value is .Disable.|= Disable)|RESTART MANAGER: (?:Disabled|Will not be used)'
     $matchesFound = Select-String -LiteralPath $Log -Pattern $events
     foreach ($event in $matchesFound) {
         $line = "$($event.LineNumber) $($event.Matches[0].Value)"

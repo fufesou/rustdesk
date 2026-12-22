@@ -8,7 +8,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: pr16021-msi-${{ contains(github.event.head_commit.message, '[disk]') && 'space' || contains(github.event.head_commit.message, '[probe]') && 'probe' || 'packages' }}
+  group: pr16021-msi-scope
   cancel-in-progress: true
 
 defaults:
@@ -161,4 +161,26 @@ jobs:
       SCENARIO: active
       MSI_UI: wizard
       MSI_SOURCE: e95041d1da82b7e4a1432653326de1b8d2896096
+    steps: *build-test
+
+  scope:
+    name: ${{ matrix.case.variant }} / ${{ matrix.host.arch }} / ${{ matrix.case.scenario }} / ${{ matrix.case.ui }}
+    if: github.repository == 'fufesou/rustdesk'
+    runs-on: ${{ matrix.host.image }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        host: *hosts
+        case:
+          - { variant: scoped, scenario: active, ui: wizard }
+          - { variant: scoped, scenario: same, ui: quiet }
+          - { variant: window-only, scenario: active, ui: wizard }
+          - { variant: end-only, scenario: active, ui: wizard }
+    env:
+      VARIANT: ${{ matrix.case.variant }}
+      ARCH: ${{ matrix.host.arch }}
+      SCENARIO: ${{ matrix.case.scenario }}
+      MSI_UI: ${{ matrix.case.ui }}
+      MSI_SOURCE: f960ea08cc99f6be5cbfdc7fcb5d5ee787fe7dd7
     steps: *build-test
