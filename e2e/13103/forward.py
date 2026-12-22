@@ -98,11 +98,45 @@ def wait_for(label, predicate, *running):
     raise AssertionError(f"Timed out waiting for {label}")
 
 
-def snapshot(name):
+def snapshot(name, bounds=None):
+    if WINDOWS and name in ("prompt", "connected"):
+        # Keep the active tab and dialog, excluding the host's connection manager.
+        user = ctypes.windll.user32
+        width, height = user.GetSystemMetrics(0), user.GetSystemMetrics(1)
+        bounds = (0, 15, width // 2 + 165, height // 2 + 165)
     data = io.BytesIO()
-    ImageGrab.grab().save(data, "PNG")
+    ImageGrab.grab(bbox=bounds).save(data, "PNG")
     subprocess.run(["openssl", "cms", "-encrypt", "-binary", "-aes-256-cbc", "-outform", "DER",
                     "-out", str(RESULT / f"{name}.p7m"), "recipient.pem"], input=data.getvalue(), check=True)
+
+
+def decline_firewall_prompt():
+    # Windows 11 asks about inbound network access. Loopback needs no exception.
+    script = r"""
+    using namespace System.Windows.Automation
+    $ErrorActionPreference = 'Stop'
+    Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+    $root = [AutomationElement]::RootElement
+    $deadline = [DateTime]::UtcNow.AddSeconds(20)
+    while ([DateTime]::UtcNow -lt $deadline) {
+        foreach ($win in $root.FindAll([TreeScope]::Children, [Condition]::TrueCondition)) {
+            $button = [PropertyCondition]::new([AutomationElement]::NameProperty, 'Cancel')
+            $cancel = $win.FindFirst([TreeScope]::Descendants, $button)
+            if (!$cancel) { continue }
+            $items = $win.FindAll([TreeScope]::Descendants, [Condition]::TrueCondition)
+            $labels = ($items | ForEach-Object { $_.Current.Name }) -join ' '
+            if ($labels -match 'Windows Firewall' -and $labels -match 'RustDesk') {
+                $cancel.GetCurrentPattern([InvokePattern]::Pattern).Invoke()
+                exit 0
+            }
+        }
+        Start-Sleep -Milliseconds 300
+    }
+    throw 'No RustDesk firewall prompt found'
+    """
+    subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script],
+                   creationflags=subprocess.CREATE_NO_WINDOW, timeout=35, check=True)
+    record("Declined the Windows 11 firewall prompt. No firewall exception was requested.")
 
 
 def settings_window(gui):
@@ -116,7 +150,6 @@ def settings_window(gui):
 
 def open_settings(gui):
     user = ctypes.windll.user32
-    user.SetProcessDPIAware()
     wait_for("main window", lambda: settings_window(gui), gui)
     time.sleep(2)
     window = settings_window(gui)
@@ -134,7 +167,7 @@ def open_settings(gui):
     user.mouse_event(left_down, 0, 0, 0, 0)
     user.mouse_event(left_up, 0, 0, 0, 0)
     time.sleep(2)
-    snapshot("settings")
+    snapshot("settings", (rect.left + 1, rect.top + 1, rect.right - 1, rect.bottom - 1))
     record("Clicked Settings on the existing GUI and captured the active tab for inspection.")
 
 
@@ -173,6 +206,8 @@ def forward(host, gui, password):
 
 def run(host, password, *, revision, case):
     wait_for("direct listener", lambda: count("Direct server listening on:") > 0, host)
+    if WINDOWS and os.environ["RUNNER_ARCH"] == "ARM64":
+        decline_firewall_prompt()
     gui = first_window(host, password, case)
     try:
         previous = count(LOGIN)
@@ -196,6 +231,8 @@ def main(revision, case):
     prefix = "Plain" if case == "plain" else "#a+b&%20 §"
     password = prefix + secrets.token_hex(10)
     prepare(password)
+    if WINDOWS:
+        ctypes.windll.user32.SetProcessDPIAware()
     host = launch("--server")
     try:
         run(host, password, revision=revision, case=case)
