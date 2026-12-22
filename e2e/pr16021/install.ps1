@@ -67,6 +67,7 @@ function Write-Trace($Log) {
     $actions = 'CostFinalize|Wix4CloseApplications_(?:X64|A64)|InstallValidate|InstallInitialize|RemoveExistingProducts|TryStopDeleteService|TerminateProcesses|InstallFiles|InstallFinalize|LaunchApp(?:Tray)?'
     $events = "Action (?:start|ended) [\d:.]+: (?:$actions)\.(?: Return value \d+)?|Skipping action: InstallValidate|RESTART MANAGER: (?:Detected|Session opened|Failed|Will attempt)|(?:Info |Error |Note: 1: )(?:1307|1601|1603|1605|1702|1703|1732|1902|1903)\b|(?:MsiRM)?FilesInUse\. Dialog created|MainEngineThread is returning \d+"
     $events += '|MSIRESTARTMANAGERCONTROL (?:property\. Its value is .Disable.|= Disable)|RESTART MANAGER: (?:Disabled|Will not be used)'
+    $events += '|(?:Info |Error |Note: 1: )1610\b|RESTART MANAGER: Did detect (?:that the client process|that a critical application|that a critical service|that an application|that a process)'
     $matchesFound = Select-String -LiteralPath $Log -Pattern $events
     foreach ($event in $matchesFound) {
         $line = "$($event.LineNumber) $($event.Matches[0].Value)"
@@ -104,8 +105,14 @@ function Invoke-Install($Product, $Mode, $Stage) {
     $lowSpace = $Stage -eq 'target' -and $env:SCENARIO -eq 'low'
     if ($lowSpace) { $argsMsi += ' INSTALLFOLDER=V:\RustDesk' }
     $style = if ($Mode -eq 'quiet') { 'Hidden' } else { 'Normal' }
-    Write-Result "Running $Stage $($Product.ProductVersion) $Mode with REBOOT=ReallySuppress /norestart"
-    $process = Start-Process msiexec.exe -ArgumentList $argsMsi -WindowStyle $style -PassThru
+    if ($Stage -eq 'target' -and $env:SCENARIO -eq 'client') {
+        Write-Result 'Running native MsiInstallProduct with full UI, REBOOT=ReallySuppress and an open read handle'
+        $arguments = "-NoProfile -STA -File ""$PSScriptRoot\client.ps1"""
+        $process = Start-Process pwsh.exe -ArgumentList $arguments -WindowStyle Hidden -PassThru
+    } else {
+        Write-Result "Running $Stage $($Product.ProductVersion) $Mode with REBOOT=ReallySuppress /norestart"
+        $process = Start-Process msiexec.exe -ArgumentList $argsMsi -WindowStyle $style -PassThru
+    }
     try {
         $exitCode = Wait-Installer $process $Mode
     } catch {
@@ -118,7 +125,7 @@ function Invoke-Install($Product, $Mode, $Stage) {
         Assert-SpaceRejection $log $exitCode $Mode
         return $log
     }
-    if ($exitCode -ne 0) { throw "Unexpected $Stage msiexec exit $exitCode" }
+    if ($exitCode -ne 0) { throw "Unexpected $Stage installer exit $exitCode" }
     if ($Mode -eq 'quiet') { Assert-QuietInstall $log }
     Assert-NoPendingFiles
     return $log
@@ -196,7 +203,7 @@ function Test-Upgrade($File) {
     if ($preflight -notmatch 'Action ended [\d:.]+: InstallValidate\. Return value 1') {
         throw 'Incoming package did not complete InstallValidate before InstallInitialize'
     }
-    if ($text -match '(?:MsiRM)?FilesInUse\. Dialog created|(?:Info |Error )(?:1902|1903)\b') {
+    if ($text -match '(?:MsiRM)?FilesInUse\. Dialog created|(?:Info |Error |Note: 1: )(?:1610|1902|1903)\b') {
         throw 'Unexpected prompt or delayed file operation'
     }
     if ($old) {

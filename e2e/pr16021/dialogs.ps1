@@ -130,8 +130,8 @@ function Wait-Installer($Process, $Mode) {
     $actions = @()
     $lastClass = ''
     while (!$Process.WaitForExit($pollMilliseconds)) {
-        if ([DateTime]::UtcNow -ge $deadline) { throw "Timed out awaiting $Mode msiexec" }
-        $owners = [Diagnostics.Process]::GetProcessesByName('msiexec').Id
+        if ([DateTime]::UtcNow -ge $deadline) { throw "Timed out awaiting $Mode installer" }
+        $owners = @($Process.Id) + @([Diagnostics.Process]::GetProcessesByName('msiexec') | ForEach-Object Id)
         foreach ($window in [InstallerWindow]::Find($owners)) {
             if ($window.ClassName -ne $lastClass) {
                 $lastClass = $window.ClassName
@@ -145,7 +145,8 @@ function Wait-Installer($Process, $Mode) {
             }
         }
     }
-    Write-Result "Raw $Mode msiexec exit $($Process.ExitCode)"
+    $engine = if ($Process.StartInfo.FileName -eq 'pwsh.exe') { 'MsiInstallProduct' } else { 'msiexec' }
+    Write-Result "Raw $Mode $engine exit $($Process.ExitCode)"
     if ($Mode -eq 'wizard' -and $env:SCENARIO -eq 'low' -and 'DiskSpace' -notin $actions) {
         throw 'The wizard did not report insufficient space'
     }
