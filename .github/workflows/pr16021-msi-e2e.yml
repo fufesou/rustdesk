@@ -106,7 +106,8 @@ jobs:
       matrix:
         host: *hosts
         case:
-          - { variant: master-stopped, source: 'a43ac7886bedd48222df67e86431adf0f838ec29' }
+          - { variant: master-active, source: &master 'a43ac7886bedd48222df67e86431adf0f838ec29', capture: before }
+          - { variant: master-stopped, source: *master }
           - { variant: pr-stopped, source: *pr }
           - { variant: standard, source: *pr }
           - { variant: both-assigned, source: *pr }
@@ -116,6 +117,7 @@ jobs:
       ARCH: ${{ matrix.host.arch }}
       SCENARIO: managed
       MSI_UI: wizard
+      CAPTURE_MSI: ${{ matrix.case.capture }}
     steps: *build-test
 
   review:

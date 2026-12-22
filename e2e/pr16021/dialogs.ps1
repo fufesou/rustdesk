@@ -169,8 +169,9 @@ function Test-WizardEvidence($Package) {
             throw 'Expected the original reboot warning on master'
         } catch {
             if ($_.Exception.Message -ne 'Visible installer dialog RebootWarning') { throw }
-            $log = Join-Path $env:RUNNER_TEMP 'target.log'
-            if (!(Select-String -LiteralPath $log -Quiet -SimpleMatch 'Note: 1: 1610')) {
+            $trace = Get-Content -LiteralPath "$evidence/events.txt" -Raw
+            $validation = ($trace -split 'Action start [\d:.]+: InstallValidate\.')[-1]
+            if ($validation -notmatch 'Note: 1: 1610\b') {
                 throw 'Reboot warning did not have a matching MSI 1610 event'
             }
             Write-Result 'Confirmed the original warning and MSI message 1610'
