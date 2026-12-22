@@ -174,7 +174,10 @@ Future<void> checkRates(Listener input, Sender sender) async {
     checkButtons(
         gtk, const [('down', dragStart, dragY), ('up', lineEnd, dragY)]);
   }
+  final sustained = Platform.environment['CLICK_CASE'] == 'sustained';
+  print('MOUSE click cases=${sustained ? "sustained 4 kHz" : "all"}');
   for (var i = 0; i < rates.length; i++) {
+    if (sustained && rates[i] != sampleCount) continue;
     await Future<void>.delayed(settle);
     await immediateClick(i);
   }
