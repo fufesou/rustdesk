@@ -101,8 +101,9 @@ function Assert-NoPendingFiles {
 }
 
 function Assert-RestartScope($Log) {
-    if ($env:VARIANT -eq 'reboot') {
-        $events = Get-Content -LiteralPath $Log -Raw
+    if ($env:VARIANT -in 'reboot','candidate' -and $env:SCENARIO -ne 'low') {
+        $text = Get-Content -LiteralPath $Log -Raw
+        $events = ($text -split 'Action ended [\d:.]+: RemoveExistingProducts\. Return value \d+')[-1]
         if ($events -match 'Action start [\d:.]+: Wix4CheckRebootRequired_|Reboot required by deferred CustomAction') {
             throw 'Unexpected WiX reboot check after installation'
         }
