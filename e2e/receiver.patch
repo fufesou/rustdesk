@@ -1,0 +1,10 @@
+diff --git a/src/server/uinput.rs b/src/server/uinput.rs
+index a9bc9c8ff..f665fe8aa 100644
+--- a/src/server/uinput.rs
++++ b/src/server/uinput.rs
+@@ -1624,3 +1624,4 @@ mod mouce {
+             self.emit(EV_ABS, ABS_Y as c_int, y as c_int)?;
+-            self.syncronize()
++            // Sleeping after every absolute report delays button releases on high-polling mice.
++            self.emit(EV_SYN, SYN_REPORT, 0)
+         }

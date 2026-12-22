@@ -1,0 +1,164 @@
+import 'dart:convert';
+import 'dart:ffi';
+import 'dart:io';
+
+import 'package:flutter/widgets.dart';
+import 'package:flutter_hbb/common.dart';
+import 'package:flutter_hbb/common/widgets/remote_input.dart';
+import 'package:flutter_hbb/models/platform_model.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import 'runner_mouse_test.dart' hide main;
+
+const releaseLimit = Duration(milliseconds: 50);
+const dragY = 310;
+const clickX = 310;
+const clickY = 410;
+const rates = [125, 250, 250, 250, 250, 250, 1000, 4000, 8000];
+final appTrace = File('$directory/app-order.txt');
+
+List<String> buttons(File file) =>
+    file.readAsLinesSync().where((s) => !s.startsWith('move ')).toList();
+
+Future<void> startObservation() async {
+  expect(File('$directory/portal-approved').existsSync(), isTrue);
+  expect(File('$directory/position').readAsStringSync(), 'GdkWaylandDisplay');
+  await Future<void>.delayed(deviceSetup);
+  File('$directory/observe-mouse').writeAsStringSync('observe');
+  await waitUntil(trace.existsSync, 'missing guest observer');
+  final digest = File('$directory/loaded.sha256').readAsStringSync();
+  expect(digest, Platform.environment['RECEIVER_SHA']);
+  print('MOUSE GNOME Wayland loaded core=$digest');
+}
+
+void checkButtons(List<String> entries, List<(String, int, int)> points) {
+  expect(entries, hasLength(points.length));
+  for (final (i, entry) in entries.indexed) {
+    final fields = entry.split(' ');
+    final (type, x, y) = points[i];
+    expect(fields.first, type);
+    expect(int.parse(fields[3]), closeTo(x, tolerance));
+    expect(int.parse(fields[2]), closeTo(y, tolerance));
+  }
+}
+
+Future<void> stress(Listener listener, Sender sender) async {
+  final before = sender.moves;
+  final (tail, callUs) = await drag(listener);
+  await waitUntil(
+      () => trace.readAsStringSync().contains('up '), 'no evdev release');
+  tail.stop();
+  final elapsed = tail.elapsedMicroseconds;
+  await waitUntil(() => buttons(appTrace).length >= 2, 'no GTK release');
+  final sent = sender.moves - before;
+  final kernel = buttons(trace);
+  final gtk = buttons(appTrace);
+  print('MOUSE stress hz=$sampleCount sent=$sent releaseUs=$elapsed '
+      'releaseCallUs=$callUs evdev=$kernel GTK=$gtk');
+  expect(sent, sampleCount + 1);
+  expect(sender.buttons, ['down', 'up']);
+  const expected = [('down', dragStart, dragY), ('up', dragEnd, dragY)];
+  checkButtons(kernel, expected);
+  checkButtons(gtk, expected);
+  if (fixed) {
+    expect(tail.elapsed, lessThan(releaseLimit));
+  } else {
+    expect(tail.elapsed, greaterThan(const Duration(seconds: 1)));
+  }
+}
+
+Future<void> sendMouse(String type, int x, int y) {
+  return bind.sessionSendMouse(
+    sessionId: gFFI.sessionId,
+    msg: jsonEncode({
+      'type': type,
+      'x': '$x',
+      'y': '$y',
+      if (type.isNotEmpty) 'buttons': 'left'
+    }),
+  );
+}
+
+// Keep this short sequence ordered at submission. Never wait for receiver
+// feedback between the last movement, release and click at a distinct point.
+Future<void> immediateClick(int trial) async {
+  final start = buttons(appTrace).length;
+  final kernelStart = buttons(trace).length;
+  await sendMouse('', dragStart, dragY);
+  await sendMouse('down', 0, 0);
+  await sendMouse('', dragEnd, dragY);
+  final clock = Stopwatch()..start();
+  await sendMouse('', lineEnd, dragY);
+  await sendMouse('up', 0, 0);
+  await sendMouse('', clickX, clickY);
+  await sendMouse('down', 0, 0);
+  await sendMouse('up', 0, 0);
+  clock.stop();
+  await waitUntil(
+      () => buttons(appTrace).length >= start + 4, 'missing GTK click');
+  await waitUntil(
+      () => buttons(trace).length >= kernelStart + 4, 'missing evdev click');
+  final kernel = buttons(trace).skip(kernelStart).toList();
+  final gtk = buttons(appTrace).skip(start).toList();
+  print('MOUSE immediate trial=$trial submitUs=${clock.elapsedMicroseconds} '
+      'evdev=$kernel GTK=$gtk');
+  const expected = [
+    ('down', dragStart, dragY),
+    ('up', lineEnd, dragY),
+    ('down', clickX, clickY),
+    ('up', clickX, clickY)
+  ];
+  checkButtons(kernel, expected);
+  checkButtons(gtk, expected);
+}
+
+Future<void> checkRates(Listener input, Sender sender) async {
+  for (final (trial, hz) in rates.indexed) {
+    final start = buttons(appTrace).length;
+    final before = sender.moves;
+    final step = await straightDrag(input, sender, hz);
+    await waitUntil(
+        () => buttons(appTrace).length >= start + 2, 'missing GTK drag');
+    final gtk = buttons(appTrace).skip(start).toList();
+    final sent = sender.moves - before;
+    print(
+        'MOUSE straight trial=$trial hz=$hz sent=$sent minStep=$step GTK=$gtk');
+    expect(sent, hz + 1);
+    checkButtons(
+        gtk, const [('down', dragStart, dragY), ('up', lineEnd, dragY)]);
+    await immediateClick(trial);
+  }
+}
+
+void main() {
+  testWidgets('Unsampled controller to a GNOME Wayland uinput receiver',
+      (tester) async {
+    isTest = true;
+    final sender =
+        Sender(DynamicLibrary.open(Platform.environment['LIBRARY']!));
+    platformFFI.setBindingForTesting(sender);
+    await initGlobalFFI();
+    await tester.pumpWidget(RawPointerMouseRegion(
+        inputModel: gFFI.inputModel, child: const SizedBox.expand()));
+    final listener = tester.widget<Listener>(find
+        .descendant(
+            of: find.byType(RawPointerMouseRegion),
+            matching: find.byType(Listener))
+        .first);
+    final result = await tester.runAsync(() async {
+      await bind.mainInit(
+          appDir: Platform.environment['RUNNER_TEMP']!, customClientConfig: '');
+      final session = DirectSession();
+      await session.connect();
+      try {
+        await startObservation();
+        await stress(listener, sender);
+        await checkRates(listener, sender);
+        return true;
+      } finally {
+        await session.close();
+      }
+    });
+    expect(result, isTrue);
+  }, timeout: const Timeout(Duration(seconds: 150)));
+}
