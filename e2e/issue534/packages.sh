@@ -40,6 +40,10 @@ sudo apt-get update -qq
 sudo apt-get -qq -y satisfy "$(dpkg-deb -f "${files[0]}" Depends)"
 sudo apt-get -qq -y install xvfb xauth wmctrl xdotool openbox dbus-x11 pulseaudio pulseaudio-utils \
   libayatana-appindicator3-1 libegl1 libgl1-mesa-dri iproute2
+if [[ $VIEWER_VERSION == 1.2.3 || $VIEWER_VERSION == 1.4.2 ]]; then
+  sudo apt-get -qq -y install imagemagick tesseract-ocr tesseract-ocr-eng
+  install -m 0644 "$GITHUB_WORKSPACE/e2e/issue534/legacy_menu.py" "$bundle/"
+fi
 for version in source 1.2.3 1.4.2 1.5.5; do
   if [[ $version != "$HOST_VERSION" && $version != "$VIEWER_VERSION" ]]; then continue; fi
   location=share

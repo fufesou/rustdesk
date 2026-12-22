@@ -67,6 +67,7 @@ def audio_desktop():
     (CONFIG / "RustDesk_local.toml").write_text(
         "[options]\nshow-scam-warning = 'N'\ndisable-floating-window = 'Y'\n"
         f"keyboard-shortcuts = '{shortcuts}'\n"
+        "[ui_flutter]\nremoteMenubarState = '{\"pin\":true}'\n"
     )
 
 
@@ -174,12 +175,16 @@ def connected():
     return bool(command("ss", "-Htn", "state", "established", "( dst 127.0.0.1 and dport = :21118 )"))
 
 
-def verify_mute():
+def verify_mute(viewer):
     window = session_window()
     command("xdotool", "windowactivate", "--sync", window)
     command("xdotool", "mousemove", "--window", window, "250", "240")
     for muted in (True, False):
-        command("xdotool", "key", "--delay", "80", "ctrl+alt+shift+s")
+        if viewer in MUTE_SHORTCUT_VIEWERS:
+            command("xdotool", "key", "--delay", "80", "ctrl+alt+shift+s")
+        else:
+            from legacy_menu import toggle_mute
+            toggle_mute(viewer, command)
         measure("muted" if muted else "unmuted", not muted)
         if not connected():
             raise AssertionError("Mute disconnected the session")
@@ -200,8 +205,8 @@ def exercise_viewer(viewer, round_number):
     measure(f"session {round_number}", True)
     if not connected():
         raise AssertionError("No established direct connection")
-    if viewer in MUTE_SHORTCUT_VIEWERS and round_number == 1:
-        verify_mute()
+    if round_number == 1:
+        verify_mute(viewer)
     command("wmctrl", "-ic", session_window())
     deadline = time.monotonic() + TIMEOUT
     while connected():
@@ -243,8 +248,7 @@ def controller():
                 raise RuntimeError("Host did not shut down cleanly")
     with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a") as summary:
         print(f"\nVerified {sender} to {viewer} with isolated audio and reconnect.", file=summary)
-        if viewer in MUTE_SHORTCUT_VIEWERS:
-            print("Verified mute and unmute in the same session.", file=summary)
+        print("Verified mute and unmute in the same session.", file=summary)
 
 
 if __name__ == "__main__":
