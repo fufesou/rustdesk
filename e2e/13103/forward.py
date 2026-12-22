@@ -2,6 +2,7 @@
 import base64
 import ctypes
 from ctypes import wintypes
+import hashlib
 import io
 import os
 from pathlib import Path
@@ -110,33 +111,31 @@ def snapshot(name, bounds=None):
                     "-out", str(RESULT / f"{name}.p7m"), "recipient.pem"], input=data.getvalue(), check=True)
 
 
+def click(x, y):
+    user = ctypes.windll.user32
+    if not user.SetCursorPos(x, y):
+        raise RuntimeError("Could not move the cursor to the selected control")
+    left_down, left_up = 2, 4
+    user.mouse_event(left_down, 0, 0, 0, 0)
+    user.mouse_event(left_up, 0, 0, 0, 0)
+
+
 def decline_firewall_prompt():
-    # Windows 11 asks about inbound network access. Loopback needs no exception.
-    script = r"""
-    using namespace System.Windows.Automation
-    $ErrorActionPreference = 'Stop'
-    Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
-    $root = [AutomationElement]::RootElement
-    $deadline = [DateTime]::UtcNow.AddSeconds(20)
-    while ([DateTime]::UtcNow -lt $deadline) {
-        foreach ($win in $root.FindAll([TreeScope]::Children, [Condition]::TrueCondition)) {
-            $button = [PropertyCondition]::new([AutomationElement]::NameProperty, 'Cancel')
-            $cancel = $win.FindFirst([TreeScope]::Descendants, $button)
-            if (!$cancel) { continue }
-            $items = $win.FindAll([TreeScope]::Descendants, [Condition]::TrueCondition)
-            $labels = ($items | ForEach-Object { $_.Current.Name }) -join ' '
-            if ($labels -match 'Windows Firewall' -and $labels -match 'RustDesk') {
-                $cancel.GetCurrentPattern([InvokePattern]::Pattern).Invoke()
-                exit 0
-            }
-        }
-        Start-Sleep -Milliseconds 300
-    }
-    throw 'No RustDesk firewall prompt found'
-    """
-    subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script],
-                   creationflags=subprocess.CREATE_NO_WINDOW, timeout=35, check=True)
-    record("Declined the Windows 11 firewall prompt. No firewall exception was requested.")
+    # Only click Cancel if both the RustDesk-specific text and button match
+    # the Windows 11 runner captures from runs 51098499845 and 51100061296.
+    prompt_text = (306, 269, 720, 321)
+    cancel = (562, 513, 662, 542)
+    expected = "453a54603b2a8ca91ebd8d8c493c19708e0721b58a4c420c45a98b2c2e1b62a7"
+
+    def is_prompt():
+        pixels = b"".join(ImageGrab.grab(bbox=box).tobytes() for box in (prompt_text, cancel))
+        return hashlib.sha256(pixels).hexdigest() == expected
+
+    wait_for("RustDesk firewall prompt and Cancel button", is_prompt)
+    message = ImageGrab.grab(bbox=prompt_text).tobytes()
+    click((cancel[0] + cancel[2]) // 2, (cancel[1] + cancel[3]) // 2)
+    wait_for("firewall prompt dismissal", lambda: ImageGrab.grab(bbox=prompt_text).tobytes() != message)
+    record("Clicked Cancel on the Windows 11 firewall prompt. Loopback needs no exception.")
 
 
 def settings_window(gui):
@@ -161,13 +160,10 @@ def open_settings(gui):
         raise RuntimeError("The main window is not in the foreground")
     # The Settings action precedes the three 27-dip window controls.
     size = 27 * user.GetDpiForWindow(window) / 96
-    if not user.SetCursorPos(rect.right - round(3.5 * size), rect.top + round(size / 2)):
-        raise RuntimeError("Could not move the cursor to Settings")
-    left_down, left_up = 2, 4
-    user.mouse_event(left_down, 0, 0, 0, 0)
-    user.mouse_event(left_up, 0, 0, 0, 0)
+    click(rect.right - round(3.5 * size), rect.top + round(size / 2))
     time.sleep(2)
-    snapshot("settings", (rect.left + 1, rect.top + 1, rect.right - 1, rect.bottom - 1))
+    border = 10
+    snapshot("settings", (rect.left + border, rect.top + 1, rect.right - border, rect.bottom - border))
     record("Clicked Settings on the existing GUI and captured the active tab for inspection.")
 
 
