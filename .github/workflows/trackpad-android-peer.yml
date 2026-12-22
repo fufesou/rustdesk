@@ -20,43 +20,46 @@ jobs:
   compare:
     if: github.repository == 'fufesou/rustdesk'
     runs-on: ubuntu-24.04
-    name: Android API ${{ matrix.api }} to ${{ matrix.version }}
+    name: Android API ${{ matrix.api }} to ${{ matrix.version }} ${{ matrix.group }}
     timeout-minutes: 32
     env:
       CONTROLLER_API: ${{ matrix.api }}
       TOUCH_MODE: ${{ matrix.mode }}
-      PEER_SUITE: ${{ contains(github.event.head_commit.message, '[tap-and-release]') && 'tap-and-release' || 'full' }}
+      PEER_SUITE: ${{ matrix.group }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - version: '1.2.3'
-            api: 34
-            mode: 'Y'
-            cpu: aarch64
-            sha: 3c95170ba70883ab7fda14f165729de4b11557983a657009e2ea99363248d381
-          - version: '1.3.7'
-            api: 34
-            mode: 'Y'
-            cpu: x86_64
-            sha: f6a12aa110a6e5425fed1ff366ed9bec2776646eac562fb9f81f539bee17edb4
-          - version: '1.3.8'
-            api: 34
-            mode: 'Y'
-            cpu: x86_64
-            sha: b41fd4cffb482afca07a48bd04a4d7fa80fc3067da49a34f534f742b7897c47a
-          - version: master
-            api: 34
-            mode: 'Y'
-            sha: 71808b8fecabe8ca3f256e08f2e5201cf19e5f89b911ef004b27502fbba46f3d
-          - version: receiver
-            api: 34
-            mode: 'Y'
-            sha: 2e4c84c1680f14ab13a042c84da6fad9bd8288f6a03a24ee83c177aed2f03add
           - version: master
             api: 36
             mode: 'N'
             sha: 71808b8fecabe8ca3f256e08f2e5201cf19e5f89b911ef004b27502fbba46f3d
+            group: tap
+          - version: master
+            api: 36
+            mode: 'N'
+            sha: 71808b8fecabe8ca3f256e08f2e5201cf19e5f89b911ef004b27502fbba46f3d
+            group: motion
+          - version: master
+            api: 36
+            mode: 'N'
+            sha: 71808b8fecabe8ca3f256e08f2e5201cf19e5f89b911ef004b27502fbba46f3d
+            group: stop
+          - version: master
+            api: 36
+            mode: 'N'
+            sha: 71808b8fecabe8ca3f256e08f2e5201cf19e5f89b911ef004b27502fbba46f3d
+            group: drag
+          - version: master
+            api: 36
+            mode: 'N'
+            sha: 71808b8fecabe8ca3f256e08f2e5201cf19e5f89b911ef004b27502fbba46f3d
+            group: rest
+          - version: master
+            api: 36
+            mode: 'N'
+            sha: 71808b8fecabe8ca3f256e08f2e5201cf19e5f89b911ef004b27502fbba46f3d
+            group: release
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
         with:
@@ -146,7 +149,7 @@ jobs:
           echo 'Two disposable emulators connect through ADB loopback forwarding. The script enables input in the receiver and accepts the Android screen-sharing prompt. TouchTarget observes the foreground events.' >> "$GITHUB_STEP_SUMMARY"
           echo 'The tab check only opens the controller Share Screen page. A physical button release may complete a remote click. Quiet cancellation probes require no receiver events. The pad is virtual.' >> "$GITHUB_STEP_SUMMARY"
           echo 'Each sequence uses a fresh controller, target activity and Android input service. The mouse control must complete exactly one click. Android forces touch mode even when the local option is N.' >> "$GITHUB_STEP_SUMMARY"
-          echo "Suite $PEER_SUITE. The tap-and-release profile starts with a touchscreen tap before any mouse input, then checks the mouse and five more touchscreen taps. Current receivers also repeat the release groups." >> "$GITHUB_STEP_SUMMARY"
+          echo "Isolated repeat of $PEER_SUITE. Each independent gesture group has a fresh emulator pair. Candidate runs first so a cancelled press on master cannot affect it." >> "$GITHUB_STEP_SUMMARY"
           echo 'Held primary tests use a 750 ms pause before UP or CANCEL. A pass means a balanced press. Inspect the raw events for CLICK or LONG_PRESS.' >> "$GITHUB_STEP_SUMMARY"
           cat evidence/source.txt >> "$GITHUB_STEP_SUMMARY"
       - name: Enable KVM on this hosted runner
@@ -166,7 +169,7 @@ jobs:
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         if: always()
         with:
-          name: android-to-${{ matrix.version }}-${{ matrix.api }}
+          name: android-to-${{ matrix.version }}-${{ matrix.api }}-${{ matrix.group }}
           path: ${{ runner.temp }}/evidence
           if-no-files-found: error
           retention-days: 7
