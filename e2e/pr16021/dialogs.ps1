@@ -95,7 +95,7 @@ function Get-DialogKind($Text) {
 }
 
 function Save-WizardImage($Dialog, $Kind, $Buttons) {
-    $step = switch ($env:VARIANT) {
+    $step = switch ($env:CAPTURE_MSI) {
         'before' { if ($Kind -eq 'RebootWarning') { 'warning' } }
         'after'  { if (!$Kind -and 'Finish' -in $Buttons.Text) { 'finish' } }
         'space'  { if ($Kind -eq 'DiskSpace') { 'disk' } }
@@ -126,7 +126,7 @@ function Save-WizardImage($Dialog, $Kind, $Buttons) {
 }
 
 function Test-WizardEvidence($Package) {
-    if ($env:VARIANT -eq 'before') {
+    if ($env:CAPTURE_MSI -eq 'before') {
         try {
             Test-Upgrade $Package
             throw 'Expected the original reboot warning on master'
@@ -141,7 +141,7 @@ function Test-WizardEvidence($Package) {
     } else {
         Test-Upgrade $Package
     }
-    $image = @{ before = 'warning'; after = 'finish'; space = 'disk' }[$env:VARIANT]
+    $image = @{ before = 'warning'; after = 'finish'; space = 'disk' }[$env:CAPTURE_MSI]
     if (!(Test-Path -LiteralPath "$evidence/$image.png" -PathType Leaf)) {
         throw "Missing $image screenshot"
     }
@@ -171,7 +171,7 @@ function Invoke-WizardStep($Dialog, $SawDisk) {
     $text = $labels -join ' '
     $kind = Get-DialogKind $text
     $buttons = @($controls | Where-Object { $_.ClassName -eq 'Button' -and $_.Enabled })
-    if ($env:CAPTURE_MSI -eq 'yes') { Save-WizardImage $Dialog $kind $buttons }
+    if ($env:CAPTURE_MSI) { Save-WizardImage $Dialog $kind $buttons }
     if ($env:SCENARIO -eq 'low' -and ($kind -eq 'DiskSpace' -or ($SawDisk -and (!$kind -or $kind -eq 'Failure')))) {
         return Exit-DiskDialog $kind $text $buttons
     }
