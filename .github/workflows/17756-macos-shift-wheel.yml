@@ -97,8 +97,33 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  linear:
+    if: github.repository == 'fufesou/rustdesk' && contains(github.event.head_commit.message, '[linear]')
+    runs-on: macos-26
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          sparse-checkout: e2e/17756
+          persist-credentials: false
+      - name: Prepare the native wheel and LinearMouse 0.14.0
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "$(uname -m)" = arm64
+          echo "$ImageOS $ImageVersion $RUNNER_ARCH"
+          xcrun swiftc e2e/17756/target.swift -o "$RUNNER_TEMP/target"
+          xcrun swiftc e2e/17756/notch.swift -o "$RUNNER_TEMP/notch"
+          cd "$RUNNER_TEMP"
+          gh release download v0.14.0 -R linearmouse/linearmouse -p LinearMouse.dmg
+          echo 'a70172bd0d3c32a375424d94ac8a2bfb49e0abab4122d1a3f4c04d0a621018d0  LinearMouse.dmg' | shasum -a 256 -c -
+          hdiutil attach LinearMouse.dmg -nobrowse -mountpoint "$RUNNER_TEMP/lmdisk"
+          ditto lmdisk/LinearMouse.app LinearMouse.app
+      - name: Verify native wheel transformation before testing RustDesk
+        run: python3 -u e2e/17756/linear.py
+
   scroll:
-    if: github.repository == 'fufesou/rustdesk' && !contains(github.event.head_commit.message, '[build]')
+    if: github.repository == 'fufesou/rustdesk' && !contains(github.event.head_commit.message, '[build]') && !contains(github.event.head_commit.message, '[linear]')
     runs-on: macos-26
     timeout-minutes: 25
     strategy:
