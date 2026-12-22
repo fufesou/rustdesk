@@ -101,28 +101,18 @@ function Assert-NoPendingFiles {
 }
 
 function Assert-RestartScope($Log) {
-    if ($env:VARIANT -in 'reboot','candidate' -and $env:SCENARIO -ne 'low') {
-        $text = Get-Content -LiteralPath $Log -Raw
-        $events = ($text -split 'Action ended [\d:.]+: RemoveExistingProducts\. Return value \d+')[-1]
-        if ($events -match 'Action start [\d:.]+: Wix4CheckRebootRequired_|Reboot required by deferred CustomAction') {
-            throw 'Unexpected WiX reboot check after installation'
-        }
-        if ($events -notmatch 'Skipping action: Wix4CheckRebootRequired_(X64|A64)') {
-            throw 'Missing evidence that Windows Installer skipped the WiX reboot check'
-        }
-        Write-Result 'Windows Installer skipped the WiX reboot check'
-    }
-    $defaultPolicy = $env:MSI_UI -eq 'quiet' -or $env:SCENARIO -eq 'fresh'
-    if (!$defaultPolicy -and $env:SCENARIO -ne 'low') { return }
     $text = Get-Content -LiteralPath $Log -Raw
     $incoming = ($text -split 'Action start [\d:.]+: InstallInitialize\.', 2)[0]
-    if ($incoming -match 'Action start [\d:.]+: Wix4CloseApplications_') {
-        throw 'The installer tried to close RustDesk outside the intended wizard upgrade'
+    if ($env:VARIANT -ne 'marker-previous') {
+        if ($text -match 'Wix4(CloseApplications|CheckRebootRequired)_(X64|A64)|Reboot required by deferred CustomAction') {
+            throw 'Unexpected WiX window close or reboot check'
+        }
+        Write-Result 'No WiX window close or reboot check in the incoming installation'
     }
+    $defaultPolicy = $env:MSI_UI -eq 'quiet' -or $env:SCENARIO -eq 'fresh'
     if ($defaultPolicy -and $incoming -match "MSIRESTARTMANAGERCONTROL property\. Its value is 'Disable'") {
         throw 'The package set a default Restart Manager policy for a fresh or silent install'
     }
-    Write-Result 'No early window close outside the eligible upgrade path'
 }
 
 function Invoke-Install($Product, $Mode, $Stage) {
