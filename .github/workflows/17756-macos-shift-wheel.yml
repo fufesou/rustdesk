@@ -111,7 +111,7 @@ jobs:
           persist-credentials: false
       - &prepare-linear
         name: Prepare the native wheel and LinearMouse 0.14.0
-        if: contains(github.event.head_commit.message, '[linear]') || contains(github.event.head_commit.message, '[session]')
+        if: contains(github.event.head_commit.message, '[linear]') || contains(github.event.head_commit.message, '[session]') || contains(github.event.head_commit.message, '[replay]')
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -151,15 +151,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { case: release, source: '1.5.5', run: '' }
-          - { case: master, source: '0d0ed8b3ebaffb79f996c24dd583f84fc1c8ce37', run: '50745866907' }
-          - { case: fix, source: 'ce95f6ed4ad1f9b92d7c01e04f5a8498de4fab9b', run: '50748014625' }
+        case: ${{ fromJSON(contains(github.event.head_commit.message, '[release]') && '["release"]' || '["release","master","fix"]') }}
     env:
       CASE: ${{ matrix.case }}
       HOST_VERSION: '1.5.5'
       RESULTS: ${{ github.workspace }}/results.txt
-      REPLAY: ${{ contains(github.event.head_commit.message, '[session]') && 'true' || 'false' }}
+      SOURCE: ${{ matrix.case == 'master' && '0d0ed8b3ebaffb79f996c24dd583f84fc1c8ce37' || matrix.case == 'fix' && 'ce95f6ed4ad1f9b92d7c01e04f5a8498de4fab9b' || '1.5.5' }}
+      TRACE_RUN: ${{ contains(github.event.head_commit.message, '[replay]') && '50976008249' || github.run_id }}
+      REPLAY: ${{ (contains(github.event.head_commit.message, '[session]') || contains(github.event.head_commit.message, '[replay]')) && 'true' || 'false' }}
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
         with:
@@ -187,13 +186,15 @@ jobs:
         if: env.REPLAY == 'true'
         with:
           name: native-shift
+          github-token: ${{ github.token }}
+          run-id: ${{ env.TRACE_RUN }}
           path: ${{ runner.temp }}
       - name: Prepare controller from the official 1.5.5 bundle
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           test "$(git -C app rev-parse HEAD)" = "$BRIDGE_SOURCE"
-          echo "Host ${{ matrix.source }} on $ImageOS $ImageVersion $RUNNER_ARCH, controller $BRIDGE_SOURCE" | tee "$RESULTS"
+          echo "Host $SOURCE on $ImageOS $ImageVersion $RUNNER_ARCH, controller $BRIDGE_SOURCE" | tee "$RESULTS"
           case "$(uname -m)" in
             arm64) dmg=rustdesk-1.5.5-aarch64.dmg; sha=9ba7e31579d205f8e45aa2701f476f0bd42800f816a98167adec51202c98eb0a ;;
             x86_64) dmg=rustdesk-1.5.5-x86_64.dmg; sha=394f9951c073bc5c6e26a99fe91da84f97287fb4ba933f626bd1afeb90a0120c ;;
@@ -209,14 +210,14 @@ jobs:
           if [[ "$CASE" == release ]]; then echo "HOST=$bundle/MacOS/RustDesk" >> "$GITHUB_ENV"; fi
           if [[ "$REPLAY" != true ]]; then xcrun swiftc e2e/17756/target.swift -o "$RUNNER_TEMP/target"; fi
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
-        if: matrix.run != ''
+        if: matrix.case != 'release'
         with:
           github-token: ${{ github.token }}
-          run-id: ${{ matrix.run }}
-          name: wheel-app-${{ matrix.source }}
+          run-id: ${{ matrix.case == 'master' && '50745866907' || '50748014625' }}
+          name: wheel-app-${{ env.SOURCE }}
           path: ${{ runner.temp }}
       - name: Check the receiver bundle
-        if: matrix.run != ''
+        if: matrix.case != 'release'
         run: |
           cd "$RUNNER_TEMP"
           if [[ "$CASE" == master ]]; then
@@ -247,7 +248,7 @@ jobs:
         run: |
           export PYTHONPATH="$GITHUB_WORKSPACE/fixture/e2e:$GITHUB_WORKSPACE/e2e/17756"
           if [[ "$REPLAY" == true ]]; then
-            echo "Flutter trace from $GITHUB_RUN_ID" >> "$RESULTS"
+            echo "Flutter trace from $TRACE_RUN" >> "$RESULTS"
             python3 -u "$GITHUB_WORKSPACE/e2e/17756/linear.py"
           fi
           python3 -u - <<'PY'

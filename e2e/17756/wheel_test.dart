@@ -15,6 +15,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'runner_mouse_test.dart' show DirectSession, directory, waitUntil;
 
 const settle = Duration(milliseconds: 700);
+const replaySettle = Duration(milliseconds: 1600);
 const notch = 40.0;
 const horizontal = Offset(notch, 0);
 const vertical = Offset(0, notch);
@@ -59,7 +60,8 @@ Future<Offset> wheel(Listener input, Offset delta, String label) async {
   final start = position();
   final lines = trace.readAsLinesSync().length;
   input.onPointerSignal!(PointerScrollEvent(scrollDelta: delta));
-  await Future<void>.delayed(settle);
+  await Future<void>.delayed(
+      Platform.environment['REPLAY'] == 'true' ? replaySettle : settle);
   final events =
       trace.readAsLinesSync().skip(lines).where((s) => s.startsWith('wheel '));
   final movement = position() - start;
@@ -128,8 +130,6 @@ Future<List<Offset>> replay(
   }
   expect(pressed, isFalse);
   expect(moves, hasLength(4));
-  expectAxis(moves.first, Axis.vertical);
-  expect(moves.last, -moves.first);
   return moves;
 }
 
@@ -137,8 +137,7 @@ Future<void> verifyLinear(Listener input) async {
   final id = gFFI.sessionId;
   await bind.sessionSetKeyboardMode(sessionId: id, value: kKeyMapMode);
   expect(await bind.sessionGetKeyboardMode(sessionId: id), kKeyMapMode);
-  final losses = <String>[];
-  double? plain;
+  final samples = <String, List<Offset>>{};
   for (final host in ['off', 'on']) {
     if (host == 'on') {
       File('$directory/enable-linear').createSync();
@@ -150,18 +149,27 @@ Future<void> verifyLinear(Listener input) async {
     }
     for (final controller in ['off', 'on']) {
       final label = 'controller=$controller receiver=$host';
-      final moves = await replay(input, controller, label);
-      plain ??= moves.first.dy.abs();
-      if (host == 'on') {
-        expect(moves.first.dy.abs(), greaterThan(plain),
-            reason: 'LinearMouse must affect receiver vertical input');
-      }
-      if (moves[1] == Offset.zero && moves[2] == Offset.zero) {
-        losses.add(label);
-      } else {
-        expectAxis(moves[1], Axis.horizontal);
-        expect(moves[2], -moves[1]);
-      }
+      samples[label] = await replay(input, controller, label);
+    }
+  }
+  checkSamples(samples);
+}
+
+void checkSamples(Map<String, List<Offset>> samples) {
+  final losses = <String>[];
+  final plain = samples.values.first.first.dy.abs();
+  for (final MapEntry(key: label, value: moves) in samples.entries) {
+    expectAxis(moves.first, Axis.vertical);
+    expect(moves.last, -moves.first, reason: label);
+    if (label.endsWith('receiver=on')) {
+      expect(moves.first.dy.abs(), greaterThan(plain),
+          reason: 'LinearMouse must affect receiver vertical input');
+    }
+    if (moves[1] == Offset.zero && moves[2] == Offset.zero) {
+      losses.add(label);
+    } else {
+      expectAxis(moves[1], Axis.horizontal);
+      expect(moves[2], -moves[1], reason: label);
     }
   }
   record('Lost both Shift notches: $losses');
