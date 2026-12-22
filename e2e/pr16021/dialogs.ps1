@@ -23,6 +23,13 @@ public sealed class InstallerWindow {
     [DllImport("user32.dll")] static extern bool PostMessage(IntPtr handle, uint message, int w, int l);
     [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr handle, out Bounds rect);
     [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr handle, IntPtr dc, uint flags);
+    [DllImport("user32.dll")] static extern IntPtr GetWindowDC(IntPtr handle);
+    [DllImport("user32.dll")] static extern int ReleaseDC(IntPtr handle, IntPtr dc);
+    [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr handle, IntPtr order,
+        int x, int y, int width, int height, uint flags);
+    [DllImport("user32.dll")] static extern bool RedrawWindow(IntPtr handle, IntPtr rect, IntPtr region, uint flags);
+    [DllImport("gdi32.dll")] static extern bool BitBlt(IntPtr target, int x, int y, int width, int height,
+        IntPtr source, int sourceX, int sourceY, uint operation);
 
     [StructLayout(LayoutKind.Sequential)]
     public struct Bounds { public int Left, Top, Right, Bottom; }
@@ -31,6 +38,29 @@ public sealed class InstallerWindow {
         Bounds rect;
         if (!GetWindowRect(Handle, out rect)) throw new InvalidOperationException("Cannot measure MSI window");
         return rect;
+    }
+
+    // PrintWindow repaints WiX's background bitmap over the transparent finish text.
+    // Copy the painted wizard itself, with the installer above the freshly launched app.
+    public void CopyFinishPage(IntPtr target) {
+        const uint NoSize = 1, NoMove = 2, NoActivate = 0x10, SourceCopy = 0x00CC0020;
+        const uint Invalidate = 1, AllChildren = 0x80, UpdateNow = 0x100;
+        var topmost = new IntPtr(-1);
+        if (Handle == IntPtr.Zero || ClassName != "MsiDialogCloseClass" || !IsWindowVisible(Handle))
+            throw new InvalidOperationException("Expected a visible MSI wizard");
+        if (!SetWindowPos(Handle, topmost, 0, 0, 0, 0, NoSize | NoMove | NoActivate))
+            throw new InvalidOperationException("Cannot raise the wizard");
+        if (!RedrawWindow(Handle, IntPtr.Zero, IntPtr.Zero, Invalidate | AllChildren | UpdateNow))
+            throw new InvalidOperationException("Cannot repaint the wizard");
+        var rect = GetBounds();
+        var source = GetWindowDC(Handle);
+        if (source == IntPtr.Zero) throw new InvalidOperationException("Cannot read the wizard window");
+        try {
+            if (!BitBlt(target, 0, 0, rect.Right - rect.Left, rect.Bottom - rect.Top, source, 0, 0, SourceCopy))
+                throw new InvalidOperationException("Cannot capture the finish page");
+        } finally {
+            ReleaseDC(Handle, source);
+        }
     }
 
     public readonly IntPtr Handle;
@@ -111,7 +141,9 @@ function Save-WizardImage($Dialog, $Kind, $Buttons) {
         try {
             # Print only this installer window. The desktop may contain a running RustDesk client.
             $fullWindow = 0
-            if (![InstallerWindow]::PrintWindow($Dialog.Handle, $dc, $fullWindow)) {
+            if ($step -eq 'finish') {
+                $Dialog.CopyFinishPage($dc)
+            } elseif (![InstallerWindow]::PrintWindow($Dialog.Handle, $dc, $fullWindow)) {
                 throw 'Failed to render the MSI dialog'
             }
         } finally {
