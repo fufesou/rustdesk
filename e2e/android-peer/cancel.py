@@ -170,6 +170,15 @@ TAP_SEQUENCE = ("fresh touch tap", "mouse control", "touch tap", "repeated touch
 
 def selected_groups(version):
     profile = os.environ["PEER_SUITE"]
+    tap, scroll, stop, primary, drag, rest, release, hold = GROUPS
+    isolated_groups = {
+        "scroll": (tap, scroll, stop),
+        "primary": (primary,),
+        "drag": (drag, release, rest),
+        "hold": (hold,),
+    }
+    if profile in isolated_groups:
+        return isolated_groups[profile]
     if profile == "full":
         return GROUPS
     if profile != "tap-and-release":
@@ -226,7 +235,8 @@ def compare(resources, version):
     port = peer.share(version)
     suite = Comparison("17431", CONTROLLER_API, ime.DENSITY)
     device = run.setup_device(resources, suite)
-    for label in run.BUILDS:
+    # The previous master-first run lost focus after a press without a release.
+    for label in reversed(run.BUILDS):
         suite.label = label
         for group in selected_groups(version):
             isolated(suite, group, port)
