@@ -57,6 +57,46 @@ fn check_desktop_callbacks(format: Format) {
 }
 
 #[test]
+fn callback_sizes_with_bursts_and_overflow() {
+    const OVERFLOW_MS: usize = 4_000;
+    const SIZES: [usize; 6] = [64, 128, 256, 480, 512, 1024];
+    for &stall in [0, OVERFLOW_MS].iter().chain(STALLS_MS) {
+        let mut maximum = 0;
+        for hz in REPRESENTATIVE_RATES {
+            for channels in CHANNEL_COUNTS {
+                let lags = SIZES.map(|frames| burst_lag(Format { hz, channels }, frames, stall));
+                maximum = maximum.max(*lags.iter().max().unwrap());
+            }
+        }
+        println!("issue534 {LABEL} bursts stall_ms={stall} worst_lag_ms={maximum}");
+        assert_eq!(maximum > MAX_LAG_MS, AFFECTED && stall > 0);
+    }
+}
+
+fn burst_lag(format: Format, frames: usize, stall: usize) -> usize {
+    const EARLY_PACKETS: [usize; 9] = [0, 3, 0, 1, 0, 0, 2, 0, 0];
+    let mut stream = Stream::new(format);
+    stream.output.resize(frames * format.channels, 0.0);
+    let packet = stream.input.len() / format.channels;
+    let warmup = (format.hz as usize).div_ceil(frames);
+    let recovery = (RECOVERY_BLOCKS * packet).div_ceil(frames);
+    for index in 0..warmup + recovery {
+        let played = (index + 1) * frames;
+        let due = played.div_ceil(packet);
+        let early = EARLY_PACKETS[index % EARLY_PACKETS.len()];
+        let extra = if index >= warmup { stall / BLOCK_MS } else { 0 };
+        while stream.sent < due + extra + early {
+            stream.submit();
+        }
+        crate::audio_resampler::allocation_tests::assert_no_allocations(|| stream.consume());
+        if extra == 0 && played >= packet {
+            assert_eq!(stream.lag_ms(), (stream.sent - due) * BLOCK_MS);
+        }
+    }
+    stream.lag_ms()
+}
+
+#[test]
 fn delayed_packets_and_missing_packets() {
     for hz in REPRESENTATIVE_RATES {
         for channels in CHANNEL_COUNTS {
