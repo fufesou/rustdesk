@@ -176,7 +176,6 @@ jobs:
       matrix:
         receiver: >-
           ${{ fromJSON(contains(github.event.head_commit.message, '[voice]') && '["voice"]'
-            || contains(github.event.head_commit.message, '[android]') && '["master","candidate","1.2.3 host"]'
             || '["master","candidate","1.2.3 host","voice"]') }}
     env:
       RECEIVER: ${{ matrix.receiver }}

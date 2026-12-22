@@ -129,7 +129,7 @@ def exercise(client):
     find_control("disconnect")
     send(client, "call")
     tap(*find_control("accept", title="voice call"))
-    peers.measure("Android playing the incoming voice call", True)
+    android.check_playback("Android playing the incoming voice call")
     markers.verify_recovery(android.pause, baseline=False)
     peers.measure("Voice audio after the pause", True)
     send(client, "hangup")

@@ -3,6 +3,7 @@
 from contextlib import contextmanager, ExitStack
 import os
 from pathlib import Path
+import re
 import secrets
 import socket
 import subprocess
@@ -22,7 +23,6 @@ WAIT = 60
 INSTALL_TIMEOUT = 120
 POLL = 0.35
 STALL_MS = 300
-VOLUME_STEPS = 15
 MONITOR_LATENCY_MS = 120
 SCREEN_SIZE = "720x1280"
 SCREEN_DENSITY = "240"
@@ -87,8 +87,25 @@ def install(*, host=False):
     shell("wm", "dismiss-keyguard")
     # A cold-boot launcher ANR can cover the app on the Google APIs image.
     shell("am", "force-stop", "com.google.android.apps.nexuslauncher")
-    shell("input", "keyevent", *(["KEYCODE_VOLUME_UP"] * VOLUME_STEPS))
     adb("forward" if host else "reverse", PORT, PORT)
+
+
+def media_volume(*options):
+    response = shell("cmd", "media_session", "volume", *options, "--get")
+    match = re.search(r"volume is (\d+) in range \[\d+\.\.(\d+)\]", response)
+    if not match:
+        raise RuntimeError("Cannot read Android's media volume")
+    return match.groups()
+
+
+def check_playback(label):
+    # Android keeps a separate volume for the output selected by REMOTE_SUBMIX.
+    initial, maximum = media_volume()
+    current, _ = media_volume("--set", maximum)
+    print(f"Android media volume {initial} -> {current}/{maximum}", flush=True)
+    if current != maximum:
+        raise RuntimeError("Android did not apply the requested media volume")
+    peers.measure(label, True)
 
 
 @contextmanager
@@ -142,7 +159,7 @@ def connect(password):
     open_app()
     uri = f"rustdesk://connection/new/127.0.0.1?password={password}"
     shell("am", "start", "-W", "-a", "android.intent.action.VIEW", "-d", uri, "-n", ACTIVITY)
-    peers.measure("Android playback", True)
+    check_playback("Android playback")
     if not peers.connected():
         raise AssertionError("Android did not open a direct connection")
 
