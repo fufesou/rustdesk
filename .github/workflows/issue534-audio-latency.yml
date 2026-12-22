@@ -1,7 +1,7 @@
 name: Issue 534 audio latency
 
-# A normal push runs the full comparison. Use [playback] or [peers] to
-# isolate one job, and [baseline] to exercise the original Linux packages.
+# A normal push runs the full comparison. Use [playback], [android] or [peers]
+# to isolate a group, and [baseline] to exercise the original Linux packages.
 on:
   push:
     branches: [e2e/issue534-audio-latency]
@@ -11,13 +11,14 @@ permissions:
   actions: read
 
 concurrency:
-  group: issue534-audio-latency-${{ contains(github.event.head_commit.message, '[peers]') && 'peers' || contains(github.event.head_commit.message, '[playback]') && 'playback' || 'full' }}
+  group: issue534-audio-latency-${{ contains(github.event.head_commit.message, '[peers]') && 'peers' || contains(github.event.head_commit.message, '[android]') && 'android' || contains(github.event.head_commit.message, '[playback]') && 'playback' || 'full' }}
   cancel-in-progress: true
 
 env:
   SOURCE: ececc881631a4d22bef5fbb5e1ff3d7d4449887d
   BASELINE: a43ac7886bedd48222df67e86431adf0f838ec29
   LINUX_BUILD: '51009809080'
+  BASELINE_BUILD: '50963719151'
   VCPKG_COMMIT_ID: 9e593bb18ea69cc5095e012465dcd675a822ed0d
   CARGO_NET_GIT_FETCH_WITH_CLI: 'true'
 
@@ -28,7 +29,7 @@ defaults:
 jobs:
   playback:
     name: Playback timing on ${{ matrix.os }}
-    if: github.repository == 'fufesou/rustdesk' && !contains(github.event.head_commit.message, '[peers]')
+    if: github.repository == 'fufesou/rustdesk' && !contains(github.event.head_commit.message, '[peers]') && !contains(github.event.head_commit.message, '[android]')
     runs-on: ${{ matrix.os }}
     timeout-minutes: 110
     strategy:
@@ -100,7 +101,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           SOURCE: ${{ contains(github.event.head_commit.message, '[baseline]') && env.BASELINE || env.SOURCE }}
-          LINUX_BUILD: ${{ contains(github.event.head_commit.message, '[baseline]') && '50963719151' || env.LINUX_BUILD }}
+          LINUX_BUILD: ${{ contains(github.event.head_commit.message, '[baseline]') && env.BASELINE_BUILD || env.LINUX_BUILD }}
         run: |
           build="repos/$GITHUB_REPOSITORY/actions/runs/$LINUX_BUILD"
           poll_seconds=30
@@ -123,6 +124,7 @@ jobs:
   peers:
     name: Audio from ${{ matrix.host }} to ${{ matrix.controller }}
     needs: linux-build
+    if: "!contains(github.event.head_commit.message, '[android]')"
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     strategy:
@@ -158,3 +160,99 @@ jobs:
           install -d -m 0700 "$HOME/.rd534-runtime"
           XDG_RUNTIME_DIR="$HOME/.rd534-runtime" dbus-run-session -- xvfb-run -n 91 -s '-screen 0 1280x1200x24 -nolisten tcp' \
             /usr/bin/python3 -u "$BUNDLE/peers.py"
+
+  android:
+    name: Linux to Android 14 (${{ matrix.receiver }})
+    needs: linux-build
+    if: "!contains(github.event.head_commit.message, '[peers]')"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - receiver: master
+          - receiver: candidate
+    env:
+      RECEIVER: ${{ matrix.receiver }}
+      HOST_VERSION: source
+      VIEWER_VERSION: source
+    steps:
+      - name: Select the receiver independently of the host
+        run: |
+          echo "VIEWER_SOURCE=${{ matrix.receiver == 'master' && env.BASELINE || env.SOURCE }}" >> "$GITHUB_ENV"
+          echo "VIEWER_BUILD=${{ matrix.receiver == 'master' && env.BASELINE_BUILD || env.LINUX_BUILD }}" >> "$GITHUB_ENV"
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          persist-credentials: false
+          sparse-checkout: e2e/issue534
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          ref: ${{ env.VIEWER_SOURCE }}
+          path: app
+          persist-credentials: false
+          submodules: recursive
+      - name: Check the native receiver and bridge against the pinned revision
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE: ${{ needs.linux-build.outputs.source }}
+          LINUX_BUILD: ${{ needs.linux-build.outputs.run }}
+        run: |
+          build="repos/$GITHUB_REPOSITORY/actions/runs/$VIEWER_BUILD"
+          lib=librustdesk.so.x86_64-linux-android
+          poll_seconds=30
+          while true; do
+            status=$(gh api "$build" | jq -er --arg sha "$VIEWER_SOURCE" \
+              'select(.head_sha == $sha and .path == ".github/workflows/flutter-ci.yml") | .status')
+            count=$(gh api "$build/artifacts?per_page=100" | jq -er --arg lib "$lib" \
+              '[.artifacts[] | select(.expired == false) | .name | select(. == $lib or . == "bridge-artifact")] | unique | length')
+            if [[ $count == 2 ]]; then break; fi
+            if [[ $status == completed ]]; then
+              echo "No matching Android library and bridge in $VIEWER_BUILD" >&2
+              exit 1
+            fi
+            echo "Waiting for Android artifacts from $VIEWER_SOURCE"
+            sleep "$poll_seconds"
+          done
+          gh run download "$VIEWER_BUILD" -R "$GITHUB_REPOSITORY" -n bridge-artifact -D app
+          gh run download "$VIEWER_BUILD" -R "$GITHUB_REPOSITORY" -n "$lib" -D "$RUNNER_TEMP/native"
+          bash e2e/issue534/packages.sh
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2
+        with:
+          flutter-version: '3.24.5'
+          channel: stable
+      - uses: nttld/setup-ndk@ed92fe6cadad69be94a966a7ee3271275e62f779
+        id: ndk
+        with:
+          ndk-version: r28c
+          add-to-path: false
+      - name: Package the Android receiver
+        env:
+          NDK: ${{ steps.ndk.outputs.ndk-path }}
+        run: bash e2e/issue534/android.sh
+      - name: Prepare the Linux desktop and a separate emulator output
+        run: |
+          sudo chgrp "$(id -gn)" /dev/kvm
+          sudo chmod g+rw /dev/kvm
+          [[ -c /dev/kvm && -r /dev/kvm && -w /dev/kvm ]]
+          sudo useradd --create-home --shell /bin/bash rdhost
+          sudo install -d -o rdhost -m 0700 /home/rdhost/.rd534-runtime
+          install -m 0644 e2e/issue534/{peers,android,markers}.py "$BUNDLE/"
+          export XDG_RUNTIME_DIR="$HOME/.rd534-runtime"
+          install -d -m 0700 "$XDG_RUNTIME_DIR"
+          cd "$BUNDLE"
+          /usr/bin/python3 -c 'import peers; peers.audio_desktop()'
+          echo "XDG_RUNTIME_DIR=$XDG_RUNTIME_DIR" >> "$GITHUB_ENV"
+          echo "PULSE_SERVER=unix:$XDG_RUNTIME_DIR/pulse/native" >> "$GITHUB_ENV"
+      - uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
+        env:
+          QEMU_AUDIO_DRV: pa
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          ram-size: 3072M
+          disk-size: 4096M
+          emulator-options: -no-window -no-boot-anim -no-snapshot -gpu swiftshader_indirect -camera-back none
+          script: /usr/bin/python3 -u "$BUNDLE/android.py"
