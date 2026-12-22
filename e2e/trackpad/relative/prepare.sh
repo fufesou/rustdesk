@@ -1,21 +1,61 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Use the PR's capture binding and peer model for both Android builds.
-fixture="$1"
-grep -Fxq 'void main() {' "$fixture"
-grep -Fxq 'class _Cursor extends Fake implements CursorModel {' "$fixture"
-grep -Fxq '  final _Cursor cursorModel = _Cursor();' "$fixture"
-{
-  echo "import 'dart:ffi' show DynamicLibrary;"
-  echo "import 'dart:io' show Platform;"
-  echo "import 'package:flutter_hbb/common/widgets/remote_input.dart';"
-  # Android updates the local cursor even when no keyboard overlay is open.
-  sed '/^void main() {/,$d
-       /^class _Cursor extends Fake implements CursorModel {/,/^}/d
-       s/  final _Cursor cursorModel = _Cursor();/  late final CursorModel cursorModel = CursorModel(WeakReference(this));/
-  ' "$fixture"
-  cat <<'DART'
+# Frozen capture from test/android_mouse_cancel_test.dart at 3c5f7cdbb.
+# The PR removed that fixture in 89d1f87d5. Keep the Android inputs identical.
+cat > test/relative_buttons_test.dart <<'DART'
+import 'dart:ffi' show DynamicLibrary;
+import 'dart:io' show Platform;
+import 'package:flutter_hbb/common/widgets/remote_input.dart';
+import 'dart:convert';
+
+import 'package:flutter/gestures.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flutter_hbb/common.dart' show SessionID;
+import 'package:flutter_hbb/consts.dart';
+import 'package:flutter_hbb/generated_bridge.dart';
+import 'package:flutter_hbb/models/input_model.dart';
+import 'package:flutter_hbb/models/model.dart';
+import 'package:flutter_hbb/models/platform_model.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:uuid/uuid.dart';
+
+class _Binding extends Fake implements RustdeskImpl {
+  final buttons = <String>[];
+
+  @override
+  Future<void> sessionSendMouse(
+      {required SessionID sessionId, required String msg, dynamic hint}) async {
+    final event = jsonDecode(msg);
+    if (event['type'] == 'up' || event['type'] == 'down') {
+      buttons.add("${event['type']} ${event['buttons']}");
+    }
+  }
+}
+
+class _Display extends FfiModel {
+  _Display(FFI session) : super(WeakReference(session));
+
+  @override
+  Rect get rect => const Rect.fromLTWH(0, 0, 800, 600);
+}
+
+
+class _Session extends Fake implements FFI {
+  @override
+  final id = '';
+  @override
+  final SessionID sessionId = const Uuid().v4obj();
+  @override
+  final connType = ConnType.defaultConn;
+  @override
+  late final ffiModel = _Display(this);
+  @override
+  late final canvasModel = CanvasModel(WeakReference(this));
+  @override
+  late final CursorModel cursorModel = CursorModel(WeakReference(this));
+}
+
 class _AndroidCapture extends _Binding {
   static final _native = RustdeskImpl(DynamicLibrary.open('librustdesk.so'));
 
@@ -89,4 +129,3 @@ Future<void> main() async {
   print('RD_BUTTON done');
 }
 DART
-} > test/relative_buttons_test.dart

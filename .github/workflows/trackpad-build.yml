@@ -51,8 +51,8 @@ jobs:
               pr=b4c99e0e50ca59c7fa9d88e863bbb0bb4668f0a6
               tree=dfec9124ca54c43039e3f4e0e7d5c2e69c8d94f8 ;;
             e2e/pr17431-android-touchpad)
-              pr=3c5f7cdbbc62cea275423e05f477b5fc655c270f
-              tree=dbce2cd909b158515539efe44fbf53abd730ea42 ;;
+              pr=89d1f87d592160236979de82adb39db90e7de247
+              tree=0cde7542382e79d2924c37014c54dacb140899cf ;;
             *) exit 1 ;;
           esac
           [[ "$(git rev-parse HEAD:flutter)" == "$tree" ]]
@@ -124,7 +124,8 @@ jobs:
           sed -i '/<\/manifest>/i\    <instrumentation android:name=".Replay" android:targetPackage="com.carriez.flutter_hbb" />' "$main/AndroidManifest.xml"
           grep -q 'android:name=".Replay"' "$main/AndroidManifest.xml"
           if [[ "$GITHUB_REF_NAME" == e2e/pr17431-android-touchpad ]]; then
-            bash ../../e2e/trackpad/relative/prepare.sh ../../flutter/test/android_mouse_cancel_test.dart
+            bash ../../e2e/trackpad/relative/prepare.sh
+            [[ "$(git hash-object test/relative_buttons_test.dart)" == e3b77a58fe1700ccc68baa67118a9d830a8438fc ]]
           fi
           build_controller() {
             flutter build apk --no-pub --release --target-platform android-x64 --split-per-abi
