@@ -13,7 +13,9 @@ CONTROLS = {
     "pr_16095": "c4221469d88c28545a33e5e81c4112ff375789f7",
     "pr_16146": "c297b9fbb000bf39858b58929f2fa1318d95a0b9",
     "initial_fix": "851e2560b2d254d52dad5bc166fbb979eb05bfae",
+    "previous_fix": "edd8b424cc0ea100970a432a773828d716960698",
 }
+TIMING_CASES = ("master", "initial_fix", "previous_fix", "candidate")
 STALLS_MS = [100, 120, 200, 300, 1000]
 TIMEOUT = 60
 WRITER = """
@@ -76,7 +78,7 @@ def suite(name, source, affected):
     render = (HERE / "render.rs").read_text()
     if name in ("master", "candidate"):
         render += (HERE / "scenarios.rs").read_text()
-    if name in ("master", "candidate", "initial_fix"):
+    if name in TIMING_CASES:
         render += (HERE / "timing.rs").read_text()
     return f"""
     #[cfg(test)]
@@ -96,7 +98,8 @@ def prepare(sha, baseline):
     controls = dict(CONTROLS)
     if sha != baseline:
         controls["master"] = baseline
-    cases = [suite(name, historical(name, rev), name != "initial_fix") for name, rev in controls.items()]
+    cases = [suite(name, historical(name, rev), name not in ("initial_fix", "previous_fix"))
+             for name, rev in controls.items()]
     name = "master" if sha == baseline else "candidate"
     writer = native_writer(Path("src/client.rs").read_text())
     cases.append(suite(name, "use super::{audio_playback, AudioBuffer};\n" + writer, sha == baseline))
@@ -158,7 +161,7 @@ def main():
         metrics = run(binary, "issue534_", "--skip", "wall_clock_recovery", "--skip", "callback_sizes_with_bursts",
                       "--skip", "ten_minutes_of_", "--skip", "periodic_opus_delivery")
         report_stalls(report, manifest, metrics)
-        for name in ("master", "initial_fix", "candidate"):
+        for name in TIMING_CASES:
             if name in manifest:
                 metrics.extend(run(binary, f"issue534_{name}::periodic_opus_delivery"))
         for name in ("master", "candidate"):

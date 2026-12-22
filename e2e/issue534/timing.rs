@@ -8,9 +8,17 @@ const MILLIS: usize = 1_000;
 const EVENTS: usize = 5;
 const CODEC_RATES: [u32; 2] = [48_000, 24_000];
 const HEADROOM_MS: usize = 40;
-const OVER_BUDGET: (usize, usize) = (120, 3);
-const DELAY_MS_AND_PERIOD_S: [(usize, usize); 4] = [(100, 2), (120, 2), (100, 3), OVER_BUDGET];
+const OVER_BUDGET: (usize, usize, bool) = (120, 3, false);
+// Late duration (ms), repeat period (s), and one early packet per period.
+const DELIVERY_CASES: [(usize, usize, bool); 5] = [
+    (100, 2, false),
+    (120, 2, false),
+    (100, 3, false),
+    (100, 3, true),
+    OVER_BUDGET,
+];
 const FIRST_FIX: &str = "initial_fix";
+const PREVIOUS_FIX: &str = "previous_fix";
 
 fn callbacks(frames: usize) -> Stream {
     let mut stream = Stream::new(STEREO);
@@ -176,18 +184,23 @@ impl Gaps {
 
 fn late_packets(
     frames: usize,
-    (delay, period): (usize, usize),
+    (delay, period, early): (usize, usize, bool),
     mut submit: impl FnMut(&mut Stream),
 ) -> [usize; EVENTS] {
+    const EARLY_AT: usize = RATE + RATE / 2;
     let mut stream = callbacks(frames);
     let mut gaps = Gaps::default();
+    let mut shifted = 0;
     assert_eq!(RATE % frames, 0);
     let duration = 1 + EVENTS * period;
     for tick in 0..duration * RATE / frames {
         let pos = tick * frames;
         let phase = pos * MILLIS / RATE % (period * MILLIS);
         if !(MILLIS..MILLIS + delay).contains(&phase) {
-            let due = (pos + frames).div_ceil(PACKET);
+            // Move the next packet forward by one callback without duplicating it.
+            let advance = usize::from(early && (pos + frames) % (period * RATE) == EARLY_AT);
+            shifted += advance;
+            let due = (pos + frames).div_ceil(PACKET) + advance;
             while stream.sent < due {
                 submit(&mut stream);
             }
@@ -197,6 +210,7 @@ fn late_packets(
             gaps.observe((pos - RATE) / (period * RATE), &stream.output);
         }
     }
+    assert_eq!(shifted, if early { EVENTS } else { 0 });
     assert_eq!(stream.sent, duration * SECOND, "lost or duplicated packet");
     gaps.milliseconds(period)
 }
@@ -204,22 +218,23 @@ fn late_packets(
 #[test]
 fn periodic_opus_delivery() {
     for hz in CODEC_RATES {
-        for (delay, period) in DELAY_MS_AND_PERIOD_S {
+        for (delay, period, early) in DELIVERY_CASES {
             let packets = encode_tone(hz, period);
+            let prefix = if early { "early_packet " } else { "" };
             for frames in CALLBACKS {
-                let gaps = late_packets(frames, (delay, period), receiver(hz, &packets));
-                println!("issue534 {LABEL} opus_hz={hz} frames={frames} delay_ms={delay} period_s={period} gaps_ms={gaps:?}");
-                verify_gaps((delay, period), gaps);
+                let gaps = late_packets(frames, (delay, period, early), receiver(hz, &packets));
+                println!("issue534 {LABEL} {prefix}opus_hz={hz} frames={frames} delay_ms={delay} period_s={period} gaps_ms={gaps:?}");
+                verify_gaps((delay, period, early), gaps);
             }
         }
     }
 }
 
-fn verify_gaps((delay, period): (usize, usize), gaps: [usize; EVENTS]) {
+fn verify_gaps((delay, period, early): (usize, usize, bool), gaps: [usize; EVENTS]) {
     assert!(gaps[0] >= delay - BLOCK_MS);
-    if LABEL == FIRST_FIX {
+    if LABEL == FIRST_FIX || (early && LABEL == PREVIOUS_FIX) {
         assert!(gaps[1..].iter().all(|&gap| gap >= BLOCK_MS));
-    } else if !AFFECTED && (delay, period) == OVER_BUDGET {
+    } else if !AFFECTED && (delay, period, early) == OVER_BUDGET {
         // After catch-up, the next late delivery can use only the retained audio.
         assert!(gaps[1..].iter().all(|&gap| gap + HEADROOM_MS <= gaps[0]));
     } else {
