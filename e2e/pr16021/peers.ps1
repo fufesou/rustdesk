@@ -53,9 +53,10 @@ function Initialize-TestHost($Fixture) {
 
 function Set-PeerOptions($Fixture, $Folder) {
     $peers = Join-Path $Folder 'peers'
-    $null = New-Item -Path $peers -ItemType Directory
+    if (!(Test-Path $peers)) { $null = New-Item -Path $peers -ItemType Directory }
     $encoded = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($Fixture.Address))
     $settings = Join-Path $peers "base64_$encoded.toml"
+    if (Test-Path $settings) { throw 'Expected a new local-only test profile' }
     Set-Content "$Folder/RustDesk_local.toml" -Value @'
 [options]
 show-scam-warning = 'N'
@@ -106,20 +107,20 @@ function Get-ReceivedBytes($Fixture) {
 
 function Write-PeerSetupStatus($Fixture, $Settings) {
     $folder = Split-Path $Settings
-    $other = Join-Path $env:APPDATA 'RustDesk/config/peers'
-    foreach ($dir in $folder, $other) {
-        $controller = $dir -eq $folder
-        if (!(Test-Path $dir)) { continue }
-        $profiles = @(Get-ChildItem $dir -File -Filter '*.toml')
-        $info = @($profiles | Where-Object { Select-String -LiteralPath $_.FullName -Pattern 'platform\s*=\s*["'']Windows' -Quiet })
-        Write-Result "Test profiles. Controller $controller, count $($profiles.Count), saved Windows peer $($info.Count)"
-    }
-    $logDir = Join-Path $folder '../../log'
-    if (Test-Path $logDir) {
+    $profiles = @(Get-ChildItem $folder -File -Filter '*.toml')
+    $info = @($profiles | Where-Object { Select-String -LiteralPath $_.FullName -Pattern 'platform\s*=\s*["'']Windows' -Quiet })
+    Write-Result "Test profiles. Controller count $($profiles.Count), saved Windows peer $($info.Count)"
+    $service = Join-Path $env:WINDIR 'ServiceProfiles\LocalService\AppData\Roaming'
+    foreach ($parent in $env:APPDATA, $service) {
+        $logDir = Join-Path $parent 'RustDesk/log'
+        $client = $parent -eq $env:APPDATA
+        if (!(Test-Path $logDir)) { Write-Result "Test log folder missing. Controller $client"; continue }
         $logs = @(Get-ChildItem $logDir -File -Recurse -Filter '*.log')
-        $seen = @($logs | Where-Object { Select-String -LiteralPath $_.FullName -Pattern 'peer info supported_encoding:' -Quiet })
-        $resume = @($logs | Where-Object { Select-String -LiteralPath $_.FullName -Pattern 'restore read_job' -Quiet })
-        Write-Result "Controller logs with peer info $($seen.Count), resumed uploads $($resume.Count)"
+        Write-Result "Application logs. Controller $client, files $($logs.Count)"
+        foreach ($label in 'peer info supported_encoding:','handle_peer_info','restore read_job','Connection opened from','Connection closed','Connection manager error') {
+            $seen = @($logs | Where-Object { Select-String -LiteralPath $_.FullName -Pattern $label -Quiet })
+            Write-Result "Application event $label observed $($seen.Count -gt 0)"
+        }
     }
     if ($Fixture.Transfer) { Write-Result "Local test file bytes received $(Get-ReceivedBytes $Fixture)" }
 }

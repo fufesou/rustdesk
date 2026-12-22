@@ -80,24 +80,26 @@ function Start-ManagedUpgrade($Product, $Fixture) {
     $config = Join-Path $homePath 'AppData/Roaming/RustDesk/config'
     $null = New-Item -Path $config -ItemType Directory
     Set-Content "$config/RustDesk2.toml" -Value "[options]$([Environment]::NewLine)custom-rendezvous-server = '127.0.0.1'"
+    $appLaunch = $launch
     if ($Fixture) {
-        Add-Content "$config/RustDesk2.toml" -Value "enable-lan-discovery = 'N'"
-        $settings = Set-PeerOptions $Fixture $config
+        $settings = Set-PeerOptions $Fixture (Join-Path $env:APPDATA 'RustDesk/config')
+        $appLaunch = @{ PassThru = $true; WorkingDirectory = Split-Path $installedExe }
     }
     $trayId = $null
     if ($env:VARIANT -notin 'pr-stopped','master-stopped') {
-        $app = Start-Process -FilePath $installedExe -WindowStyle Normal @launch
+        $app = Start-Process -FilePath $installedExe -WindowStyle Normal @appLaunch
         $deadline = [DateTime]::UtcNow.AddSeconds(30)
         while ($app.MainWindowHandle -eq [IntPtr]::Zero) {
             if ($app.HasExited -or [DateTime]::UtcNow -ge $deadline) { throw 'Standard-user UI did not open' }
             Start-Sleep -Milliseconds 250
             $app.Refresh()
         }
-        Write-Result 'Standard user opened the old RustDesk main window'
+        if ($Fixture) { Write-Result 'The interactive runner opened the installed RustDesk main window' }
+        else { Write-Result 'Standard user opened the old RustDesk main window' }
         $trayId = Get-RustDeskTrayCallback 'Before wizard'
         if (!$trayId) { throw 'Test setup failed. No installed RustDesk tray callback before upgrade.' }
     }
-    if ($Fixture) { Start-LocalPeer $Fixture $launch $settings }
+    if ($Fixture) { Start-LocalPeer $Fixture $appLaunch $settings }
     Write-Result 'Standard user is launching the assigned MSI with full UI'
     $log = Join-Path $homePath 'AppData/Local/upgrade.log'
     $options = "/i ""$file"" REBOOT=ReallySuppress /norestart /L*V! ""$log"""
