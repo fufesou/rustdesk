@@ -76,6 +76,11 @@ read_jobs = ['$job']
 "@
     }
     Set-Content -LiteralPath $settings -Value $peer
+    # 1.4.8 discards recent peers with an empty platform at startup (hbb_common 387603f47).
+    Add-Content -LiteralPath $settings -Value @'
+[info]
+platform = 'Windows'
+'@
     return $settings
 }
 
@@ -105,11 +110,17 @@ function Get-ReceivedBytes($Fixture) {
     return 0
 }
 
-function Write-PeerSetupStatus($Fixture, $Settings) {
-    $folder = Split-Path $Settings
-    $profiles = @(Get-ChildItem $folder -File -Filter '*.toml')
-    $info = @($profiles | Where-Object { Select-String -LiteralPath $_.FullName -Pattern 'platform\s*=\s*["'']Windows' -Quiet })
-    Write-Result "Test profiles. Controller count $($profiles.Count), saved Windows peer $($info.Count)"
+function Test-ClientLogin {
+    $folder = Join-Path $env:APPDATA 'RustDesk/log'
+    if (!(Test-Path $folder)) { return $false }
+    $logs = Get-ChildItem -LiteralPath $folder -File -Recurse -Filter '*.log'
+    foreach ($log in $logs) {
+        if (Select-String -LiteralPath $log.FullName -Pattern 'handle_peer_info :' -SimpleMatch -Quiet) { return $true }
+    }
+    return $false
+}
+
+function Write-PeerSetupStatus($Fixture) {
     $service = Join-Path $env:WINDIR 'ServiceProfiles\LocalService\AppData\Roaming'
     foreach ($parent in $env:APPDATA, $service) {
         $logDir = Join-Path $parent 'RustDesk/log'
@@ -117,7 +128,7 @@ function Write-PeerSetupStatus($Fixture, $Settings) {
         if (!(Test-Path $logDir)) { Write-Result "Test log folder missing. Controller $client"; continue }
         $logs = @(Get-ChildItem $logDir -File -Recurse -Filter '*.log')
         Write-Result "Application logs. Controller $client, files $($logs.Count)"
-        foreach ($label in 'peer info supported_encoding:','handle_peer_info','restore read_job','Connection opened from','Connection closed','Connection manager error') {
+        foreach ($label in 'handle_peer_info','restore read_job','Failed to load peer config','new read waiting job','Connection opened from','Connection closed','Connection manager error') {
             $seen = @($logs | Where-Object { Select-String -LiteralPath $_.FullName -Pattern $label -Quiet })
             Write-Result "Application event $label observed $($seen.Count -gt 0)"
         }
@@ -131,18 +142,17 @@ function Wait-ForLocalPeer($Fixture, $Settings) {
         Start-Sleep -Milliseconds 500
         if ($Fixture.Transfer -and $Fixture.Pipe.IsFaulted) { $Fixture.Pipe.GetAwaiter().GetResult() }
         $live = Test-LocalLink
-        $profile = Get-Content -LiteralPath $Settings -Raw
-        $authorized = $profile -match 'platform\s*=\s*["'']Windows["'']'
+        $authorized = Test-ClientLogin
         $manager = @(Get-LocalManager).Count -eq 1
         if (!$live -or !$authorized -or !$manager) { continue }
-        if (!$Fixture.Transfer -and $profile -match 'lock_after_session_end\s*=\s*true') {
+        if (!$Fixture.Transfer -and (Select-String -LiteralPath $Settings -Pattern '^lock_after_session_end\s*=\s*true' -Quiet)) {
             Write-Result 'Direct desktop session authenticated. Connection Manager active, lock on disconnect enabled.'
             return
         }
         if ($Fixture.Transfer -and (Get-ReceivedBytes $Fixture) -gt 0) { return }
     } while ([DateTime]::UtcNow -lt $deadline)
     Write-Result "Local setup status. Connected $live, authenticated $authorized, connection manager $manager"
-    Write-PeerSetupStatus $Fixture $Settings
+    Write-PeerSetupStatus $Fixture
     $active = [Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpListeners()
     $listening = [LocalSession]::HostPort -in $active.Port
     $cmCount = @(Get-LocalManager).Count
@@ -151,10 +161,15 @@ function Wait-ForLocalPeer($Fixture, $Settings) {
 }
 
 function Start-LocalPeer($Fixture, $Launch, $Settings) {
+    if (Test-ClientLogin) { throw 'Unexpected peer activity before starting the test' }
+    $option = if ($Fixture.Transfer) { 'auto_start' } else { 'lock_after_session_end' }
+    if (!(Select-String -LiteralPath $Settings -Pattern $option -SimpleMatch -Quiet)) { throw 'Peer options lost on startup' }
+    Write-Result 'Saved session settings are present after the main window opened. No prior login events.'
     $mode = if ($Fixture.Transfer) { '--file-transfer' } else { '--connect' }
     $arguments = "$mode $($Fixture.Address) --password $($Fixture.Secret)"
     $null = Start-Process -FilePath $installedExe -ArgumentList $arguments -WindowStyle Normal @Launch
     Wait-ForLocalPeer $Fixture $Settings
+    Write-Result 'Observed a new successful login response in the client and a live local connection'
     $first = if ($Fixture.Transfer) { Get-ReceivedBytes $Fixture }
     Start-Sleep -Seconds 2
     if (!(Test-LocalLink) -or [LocalSession]::IsLocked()) { throw 'Expected a live connection on an unlocked desktop' }
