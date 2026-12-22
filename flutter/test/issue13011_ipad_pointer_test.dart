@@ -56,6 +56,7 @@ class _Sender extends RustdeskImpl {
   Future<void> sessionSendMouse(
       {required SessionID sessionId, required String msg, dynamic hint}) {
     final event = jsonDecode(msg);
+    if (event['type'] == '') record("Hover sent x=${event['x']}");
     if (event['type'] == 'down' || event['type'] == 'up') {
       buttons.add("${event['buttons']}:${event['type']}");
     }
@@ -102,6 +103,8 @@ class _Session {
         isFalse);
     record(
         'Direct Mac session, follow-remote-cursor off, display=${gFFI.ffiModel.rect?.size}');
+    await gFFI.inputModel.moveMouse(center.dx, center.dy);
+    await _waitForMacHover(center);
   }
 
   Future<void> receive(EventToUI event) async {
@@ -110,8 +113,10 @@ class _Session {
     }
     if (event is! EventToUI_Event || event.field0 == 'close') return;
     final msg = jsonDecode(event.field0) as Map<String, dynamic>;
-    if (msg['name'] == 'connection_ready') {
-      direct = msg['direct'] == 'true';
+    if (msg['name'] == 'connection_ready') direct = msg['direct'] == 'true';
+    if (msg['name'] == 'permission' && msg.containsKey('keyboard')) {
+      record("Peer keyboard permission: ${msg['keyboard']}");
+      expect(msg['keyboard'], 'true', reason: 'Host keyboard permission');
     }
     if (msg['name'] == 'msgbox' && msg['type'] == 'error') {
       final error = StateError('Mac session reported an error');
@@ -135,12 +140,6 @@ class _Session {
     unawaited(events.cancel());
     record('Session closed');
   }
-}
-
-Future<void> pause(WidgetTester tester, Duration duration) async {
-  // InputModel timestamps real mouse clicks with DateTime.now().
-  await tester.runAsync(() => Future<void>.delayed(duration));
-  await tester.pump(duration);
 }
 
 Future<void> mount(WidgetTester tester) async {
@@ -202,9 +201,9 @@ Future<void> _checkTrackpad(WidgetTester tester, _Sender sender) async {
   expect(canvas.scale, initialScale);
 }
 
-Future<void> _waitForMacHover() async {
+Future<void> _waitForMacHover(Offset point) async {
   final log = File("${env['TRACE_DIR']}/mouse-order.txt");
-  final x = (clickPoint.dx / gFFI.ffiModel.pi.displays.first.scale).floor();
+  final x = (point.dx / gFFI.ffiModel.pi.displays.first.scale).floor();
   final elapsed = Stopwatch()..start();
   while (!log
       .readAsLinesSync()
@@ -241,16 +240,18 @@ Future<void> _exercise(WidgetTester tester, _Sender sender) async {
   canvas.updateSize();
   await _checkTrackpad(tester, sender);
   sender.buttons.clear();
-  await mouse.moveTo(clickPoint);
-  await tester.runAsync(_waitForMacHover);
-  await mouse.down(clickPoint);
-  await pause(tester, buttonHold);
-  await mouse.up();
+  await tester.runAsync(() async {
+    await mouse.moveTo(clickPoint);
+    await _waitForMacHover(clickPoint);
+    await mouse.down(clickPoint);
+    await Future<void>.delayed(buttonHold);
+    await mouse.up();
+  });
   await tester.pump();
   record('Mouse click sent=${sender.buttons}');
   expect(sender.buttons, ['left:down', 'left:up']);
   await pinch(tester, 'Immediately after click');
-  await pause(tester, afterClick);
+  await tester.runAsync(() => Future<void>.delayed(afterClick));
   await pinch(tester, 'After click filter expires');
   await mouse.removePointer();
   tester.view.physicalSize = viewport + resize;

@@ -35,7 +35,18 @@ window.contentView = Target(frame: window.contentLayoutRect)
 window.level = .floating
 window.makeKeyAndOrderFront(nil)
 app.activate(ignoringOtherApps: true)
-DispatchQueue.main.async { record("ready") }
+let trace = CommandLine.arguments[1]
+DispatchQueue.main.async {
+    while !FileManager.default.fileExists(atPath: trace) {
+        Thread.sleep(forTimeInterval: 0.05)
+    }
+    let control = CGPoint(x: screen.frame.maxX * 0.75, y: screen.frame.midY)
+    guard CGWarpMouseCursorPosition(control) == .success else {
+        fputs("Cannot move the local test cursor\n", stderr)
+        exit(1)
+    }
+    record("ready")
+}
 app.run()
 """
 
@@ -113,12 +124,12 @@ def prepare():
 
 
 @contextmanager
-def target(temp):
+def target(temp, trace):
     source = temp / "target.swift"
     binary = temp / "target"
     source.write_text(TARGET)
     subprocess.run(["xcrun", "swiftc", str(source), "-o", str(binary)], check=True)
-    with (temp / "target.txt").open("wb") as output, subprocess.Popen([binary], stdout=output) as app:
+    with (temp / "target.txt").open("wb") as output, subprocess.Popen([binary, trace], stdout=output) as app:
         try:
             yield
             if app.poll() is not None:
@@ -136,7 +147,7 @@ def measure():
                "-r", "expanded", f"test/{TEST}"]
     env = dict(os.environ, TRACE_DIR=str(TRACE), ISSUE13011="replay")
     log = temp / "controller.log"
-    with host(), target(temp), log.open("wb") as output:
+    with host(), target(temp, TRACE / "mouse-order.txt"), log.open("wb") as output:
         with subprocess.Popen(command, cwd=FLUTTER, env=env, stdout=output, stderr=subprocess.STDOUT) as client:
             observe(client)
     events = (TRACE / "mouse-order.txt").read_text().splitlines()

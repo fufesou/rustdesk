@@ -24,7 +24,7 @@ jobs:
   replay:
     name: Flutter iOS input in ${{ matrix.mode }} mode to macOS
     if: github.repository == 'fufesou/rustdesk'
-    runs-on: macos-15-intel
+    runs-on: macos-26-intel
     timeout-minutes: 20
     strategy:
       fail-fast: false
