@@ -14,7 +14,7 @@ RECOVERY = markers.RECOVERY_MS // markers.WINDOW_MS
 CHECK = PAUSE + GAP + RECOVERY
 ALIGNMENTS = 20
 CAPTURE_PERIODS = 5
-MONITOR_DELAYS_MS = (0, 120, 160, 240, 300, 400)
+MONITOR_DELAYS_MS = (0, 100, 120, 160, 240, 300, 400, 440, 460, 600)
 
 
 class RecoveryTiming(unittest.TestCase):
@@ -36,8 +36,12 @@ class RecoveryTiming(unittest.TestCase):
                 output = self.delayed(phase)[:stop] + [0] * GAP
                 output += self.delayed(phase + GAP)[resume:recovered]
                 output += self.delayed(phase + RESIDUAL_MS // markers.WINDOW_MS)[recovered:]
-                gap, changes = markers.compare(self.reference, output, (PAUSE, CHECK))
+                gap, changes, offset, from_process = markers.compare(
+                    self.reference, output, (PAUSE, CHECK))
                 self.assertEqual(gap, STALL_MS)
+                self.assertEqual(offset, latency)
+                if not latency:
+                    self.assertAlmostEqual(from_process, RESIDUAL_MS, delta=1)
                 for change in changes:
                     self.assertAlmostEqual(change, RESIDUAL_MS, delta=1)
 

@@ -68,15 +68,17 @@ def compare(host, viewer, interval, *, baseline=False):
     # The device and the recording path buffer audio after the app is resumed.
     # Count two seconds of playback from the end of the recorded gap.
     first = before + end + RECOVERY_MS // WINDOW_MS
-    print(f"Playback resume offset {(first - after) * WINDOW_MS} ms. "
-          f"Change measured from process resume {shift(after):+.1f} ms", flush=True)
+    offset = (first - after) * WINDOW_MS
+    from_process = shift(after)
+    print(f"Playback resume offset {offset} ms. "
+          f"Change measured from process resume {from_process:+.1f} ms", flush=True)
     measurements = [shift(first), shift(first + PERIOD)]
     print(f"Output gap {gap} ms, change in audio delay {measurements} ms", flush=True)
     if baseline and not all(delta > MAX_EXTRA_MS for delta in measurements):
         raise AssertionError("The original receiver did not reproduce the backlog")
     if not baseline and any(abs(delta) > MAX_EXTRA_MS for delta in measurements):
         raise AssertionError("Output did not return to the pre-stall timing")
-    return gap, measurements
+    return gap, measurements, offset, from_process
 
 
 def longest_gap(levels):
@@ -118,9 +120,13 @@ def verify_recovery(pause, *, baseline):
             pause()
             after = max(windows(host), windows(viewer)) + RECOVERY_MS // WINDOW_MS
             time.sleep(SETTLE_SECONDS + (RECOVERY_MS + 2 * PERIOD_MS) / SECOND_MS)
-        gap, shifts = compare(levels(host), levels(viewer), (before, after), baseline=baseline)
+        gap, shifts, offset, from_process = compare(
+            levels(host), levels(viewer), (before, after), baseline=baseline)
     values = ", ".join(f"{shift:+.1f}" for shift in shifts)
     with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a") as summary:
         print(f"- Output gap {gap} ms. Relative delay changes in two consecutive "
               f"{PERIOD_MS} ms windows starting {RECOVERY_MS} ms after sound resumed were {values} ms.",
+              file=summary)
+        print(f"- Recorded sound resumed {offset:+d} ms relative to the process resume check. "
+              f"The window starting {RECOVERY_MS} ms after that check gave {from_process:+.1f} ms.",
               file=summary)
