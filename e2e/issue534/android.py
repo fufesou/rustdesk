@@ -126,6 +126,8 @@ def diagnostics():
     flags = ("recved audio format", "Failed to start audio playback", "AudioTrack",
              "AAudioStream", "AudioFlinger", "FATAL EXCEPTION")
     print("Android audio log counts", {flag: log.count(flag) for flag in flags})
+    clients = peers.command("pactl", "list", "short", "clients")
+    print("Emulator PulseAudio clients", clients.casefold().count("qemu"))
     peers.desktop_status()
 
 

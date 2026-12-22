@@ -247,11 +247,18 @@ jobs:
           install -d -m 0700 "$XDG_RUNTIME_DIR"
           cd "$BUNDLE"
           /usr/bin/python3 -c 'import peers; peers.audio_desktop()'
-          echo "XDG_RUNTIME_DIR=$XDG_RUNTIME_DIR" >> "$GITHUB_ENV"
-          echo "PULSE_SERVER=unix:$XDG_RUNTIME_DIR/pulse/native" >> "$GITHUB_ENV"
+          socket="$XDG_RUNTIME_DIR/pulse/native"
+          [[ -S "$socket" ]]
+          {
+            echo "XDG_RUNTIME_DIR=$XDG_RUNTIME_DIR"
+            echo "PULSE_RUNTIME_PATH=$XDG_RUNTIME_DIR/pulse"
+            echo "PULSE_SERVER=unix:$socket"
+            echo "QEMU_PA_SERVER=unix:$socket"
+          } >> "$GITHUB_ENV"
       - uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
         env:
           QEMU_AUDIO_DRV: pa
+          QEMU_PA_SINK: rd534
         with:
           api-level: 34
           target: google_apis

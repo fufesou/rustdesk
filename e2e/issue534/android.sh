@@ -11,12 +11,12 @@ cat > "$GRADLE_USER_HOME/init.d/rd534-central.gradle" <<'GRADLE'
 def central = URI.create('https://maven-central.storage-download.googleapis.com/maven2/')
 def configureCentral = { repositories ->
     repositories.withType(MavenArtifactRepository).configureEach { repository ->
-        if (repository.url?.host == 'repo.maven.apache.org') {
+        if (repository.url?.host in ['repo.maven.apache.org', 'jcenter.bintray.com']) {
             repository.url = central
         }
     }
 }
-gradle.settingsEvaluated { settings ->
+gradle.beforeSettings { settings ->
     configureCentral(settings.dependencyResolutionManagement.repositories)
     configureCentral(settings.pluginManagement.repositories)
 }
