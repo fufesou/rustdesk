@@ -146,7 +146,7 @@ jobs:
   scroll:
     needs: linear
     if: ${{ !cancelled() && needs.linear.result != 'failure' && github.repository == 'fufesou/rustdesk' && !contains(github.event.head_commit.message, '[build]') && !contains(github.event.head_commit.message, '[linear]') }}
-    runs-on: ${{ contains(github.event.head_commit.message, '[sequoia]') && 'macos-15' || 'macos-26' }}
+    runs-on: ${{ matrix.case == 'release' && contains(github.event.head_commit.message, '[intel]') && 'macos-26-intel' || contains(github.event.head_commit.message, '[sequoia]') && 'macos-15' || 'macos-26' }}
     timeout-minutes: 25
     strategy:
       fail-fast: false
@@ -188,16 +188,19 @@ jobs:
         with:
           name: native-shift
           path: ${{ runner.temp }}
-      - name: Prepare controller from the official 1.5.5 arm64 bundle
+      - name: Prepare controller from the official 1.5.5 bundle
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           test "$(git -C app rev-parse HEAD)" = "$BRIDGE_SOURCE"
-          test "$(uname -m)" = arm64
           echo "Host ${{ matrix.source }} on $ImageOS $ImageVersion $RUNNER_ARCH, controller $BRIDGE_SOURCE" | tee "$RESULTS"
-          dmg=rustdesk-1.5.5-aarch64.dmg
+          case "$(uname -m)" in
+            arm64) dmg=rustdesk-1.5.5-aarch64.dmg; sha=9ba7e31579d205f8e45aa2701f476f0bd42800f816a98167adec51202c98eb0a ;;
+            x86_64) dmg=rustdesk-1.5.5-x86_64.dmg; sha=394f9951c073bc5c6e26a99fe91da84f97287fb4ba933f626bd1afeb90a0120c ;;
+            *) exit 1 ;;
+          esac
           gh release download 1.5.5 -R rustdesk/rustdesk -p "$dmg"
-          echo "9ba7e31579d205f8e45aa2701f476f0bd42800f816a98167adec51202c98eb0a  $dmg" | shasum -a 256 -c -
+          echo "$sha  $dmg" | shasum -a 256 -c -
           hdiutil attach "$dmg" -nobrowse -mountpoint "$RUNNER_TEMP/disk"
           bundle="$RUNNER_TEMP/disk/RustDesk.app/Contents"
           lib=$(find "$bundle" -name liblibrustdesk.dylib | head -1)
