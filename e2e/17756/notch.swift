@@ -1,6 +1,9 @@
 import AppKit
 
 let shiftKey: CGKeyCode = 56
+// NX_DEVICELSHIFTKEYMASK, also set by FlutterViewControllerTest for left Shift.
+let leftShift = CGEventFlags(rawValue: 0x2)
+let held: CGEventFlags = [.maskShift, leftShift]
 let settle: TimeInterval = 0.75
 let display = CGDisplayBounds(CGMainDisplayID())
 let center = CGPoint(x: display.midX, y: display.midY)
@@ -31,7 +34,8 @@ func shift(_ down: Bool) throws {
     guard let event = CGEvent(keyboardEventSource: source, virtualKey: shiftKey, keyDown: down) else {
         throw InputError.creation
     }
-    event.flags = down ? .maskShift : []
+    event.type = .flagsChanged
+    event.flags = down ? held : []
     event.post(tap: .cghidEventTap)
     Thread.sleep(forTimeInterval: settle)
 }
@@ -42,7 +46,7 @@ func notch(_ delta: Int32, shifted: Bool) throws {
         throw InputError.creation
     }
     event.location = center
-    event.flags = shifted ? .maskShift : []
+    event.flags = shifted ? held : []
     event.post(tap: .cghidEventTap)
     Thread.sleep(forTimeInterval: settle)
 }

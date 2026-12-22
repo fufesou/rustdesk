@@ -100,7 +100,7 @@ jobs:
   linear:
     if: github.repository == 'fufesou/rustdesk' && (contains(github.event.head_commit.message, '[linear]') || contains(github.event.head_commit.message, '[session]'))
     runs-on: ${{ contains(github.event.head_commit.message, '[intel]') && 'macos-15-intel' || contains(github.event.head_commit.message, '[sequoia]') && 'macos-15' || 'macos-26' }}
-    timeout-minutes: 10
+    timeout-minutes: 16
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
         with:
@@ -142,7 +142,7 @@ jobs:
 
   scroll:
     needs: linear
-    if: ${{ !cancelled() && needs.linear.result != 'failure' && github.repository == 'fufesou/rustdesk' && !contains(github.event.head_commit.message, '[build]') && !contains(github.event.head_commit.message, '[linear]') }}
+    if: ${{ !cancelled() && (needs.linear.result == 'success' || (needs.linear.result == 'skipped' && !contains(github.event.head_commit.message, '[session]'))) && github.repository == 'fufesou/rustdesk' && !contains(github.event.head_commit.message, '[build]') && !contains(github.event.head_commit.message, '[linear]') }}
     runs-on: ${{ matrix.case == 'release' && contains(github.event.head_commit.message, '[intel]') && 'macos-15-intel' || contains(github.event.head_commit.message, '[sequoia]') && 'macos-15' || 'macos-26' }}
     timeout-minutes: 25
     strategy:
