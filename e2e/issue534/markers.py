@@ -31,6 +31,7 @@ BASIS = tuple(tuple(cmath.exp(-1j * step * i) for i in range(SAMPLES)) for step 
 MAX_EXTRA_MS = 100
 MIN_GAP_MS = 40
 RECOVERY_MS = 2_000
+RECOVERY_WINDOWS = RECOVERY_MS // WINDOW_MS
 SETTLE_SECONDS = 1
 REFERENCE = "/home/rdhost/.rd534-runtime/pulse"
 MONITOR = ["parec", "--device=rd534.monitor", "--channels=1", "--format=s16le",
@@ -92,7 +93,7 @@ def compare(host_markers, viewer_markers, interval, *, baseline=False):
 
     # The device and the recording path buffer audio after the app is resumed.
     # Count two seconds of playback from the end of the recorded gap.
-    first = before + end + RECOVERY_MS // WINDOW_MS
+    first = before + end + RECOVERY_WINDOWS
     offset = (first - after) * WINDOW_MS
     from_process = shift(after)
     print(f"Playback resume offset {offset} ms. "
@@ -127,6 +128,21 @@ def record(files, processes, args):
 
 def windows(recording):
     return os.fstat(recording.fileno()).st_size // BYTES
+
+
+def capture_end(after):
+    # Sound can resume anywhere in the gap search interval. Allow one partial
+    # window for sample alignment and retain both full measurement periods.
+    return after + RECOVERY_WINDOWS + 2 * PERIOD + 1
+
+
+def wait_for_recordings(host, viewer, after):
+    target = capture_end(after)
+    deadline = time.monotonic() + peers.TIMEOUT
+    while min(windows(host), windows(viewer)) < target:
+        if time.monotonic() >= deadline:
+            raise TimeoutError(f"Expected {target} windows, recorded {windows(host)} and {windows(viewer)}")
+        time.sleep(WINDOW_MS / SECOND_MS)
 
 
 def levels(recording, skip_samples=0):
@@ -172,8 +188,8 @@ def verify_recovery(pause, *, baseline):
             if before < PERIOD:
                 raise RuntimeError("Insufficient reference audio before the pause")
             pause()
-            after = max(windows(host), windows(viewer)) + RECOVERY_MS // WINDOW_MS
-            time.sleep(SETTLE_SECONDS + (RECOVERY_MS + 2 * PERIOD_MS) / SECOND_MS)
+            after = max(windows(host), windows(viewer)) + RECOVERY_WINDOWS
+            wait_for_recordings(host, viewer, after)
         gap, shifts, offset, from_process, deadline = compare_recordings(
             host, viewer, (before, after), baseline=baseline)
     values = ", ".join(f"{shift:+.1f}" for shift in shifts)

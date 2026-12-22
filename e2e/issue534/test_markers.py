@@ -14,8 +14,9 @@ GAP = STALL_MS // markers.WINDOW_MS
 RECOVERY = markers.RECOVERY_MS // markers.WINDOW_MS
 CHECK = PAUSE + GAP + RECOVERY
 ALIGNMENTS = 20
-CAPTURE_PERIODS = 5
-MONITOR_DELAYS_MS = (0, 100, 120, 160, 240, 300, 400, 440, 460, 600)
+CAPTURE_WINDOWS = markers.capture_end(CHECK)
+CAPTURE_PERIODS = (CAPTURE_WINDOWS + markers.PERIOD - 1) // markers.PERIOD
+MONITOR_DELAYS_MS = (0, 100, 120, 160, 240, 300, 400, 440, 460, 600, 980, 1_300, 1_980)
 LATE_BY_MS = (markers.WINDOW_MS, 100, 200, 400, 600)
 SILENT = (0,) * markers.CARRIER_COUNT
 SAMPLES_PER_MS = markers.peers.RATE // markers.SECOND_MS
@@ -37,7 +38,7 @@ class RecoveryTiming(unittest.TestCase):
         output = self.delayed(phase)[:stop] + [SILENT] * GAP
         output += self.delayed(phase + GAP)[resume:recovered]
         output += self.delayed(phase + RESIDUAL_MS // markers.WINDOW_MS)[recovered:]
-        return output
+        return output[:CAPTURE_WINDOWS]
 
     def test_two_seconds_after_playback_resumes(self):
         for latency in MONITOR_DELAYS_MS:
@@ -79,6 +80,13 @@ class RecoveryTiming(unittest.TestCase):
             output.tofile(viewer)
             result = markers.compare_recordings(host, viewer, (PAUSE, CHECK))
         self.assertAlmostEqual(result[-1], RESIDUAL_MS, delta=markers.WINDOW_MS / 2)
+
+    def test_truncated_last_period_is_rejected(self):
+        latency = 1_300
+        truncated = CHECK + latency // markers.WINDOW_MS + 2 * markers.PERIOD - 1
+        output = self.playback(latency, 0)[:truncated]
+        with self.assertRaisesRegex(AssertionError, "of .* windows"):
+            markers.compare(self.reference, output, (PAUSE, CHECK))
 
     def test_unusable_audio_at_deadline_is_rejected(self):
         output = self.playback(0, 0)
