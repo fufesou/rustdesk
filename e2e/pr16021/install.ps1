@@ -1,0 +1,155 @@
+$ErrorActionPreference = 'Stop'
+$PSNativeCommandUseErrorActionPreference = $true
+if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:GITHUB_REPOSITORY -ne 'fufesou/rustdesk' -or
+    $env:GITHUB_REF -ne 'refs/heads/e2e/pr16021-msi-reboot') { throw 'Requires the isolated MSI runner' }
+. "$PSScriptRoot/dialogs.ps1"
+$evidence = Join-Path $env:RUNNER_TEMP 'pr16021-evidence'
+$null = New-Item -ItemType Directory -Path $evidence -Force
+$installedExe = Join-Path $env:ProgramFiles 'RustDesk\RustDesk.exe'
+
+function Write-Result($Message) {
+    Write-Host $Message
+    Add-Content -LiteralPath "$evidence/results.md" -Value "- $Message"
+    Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Value "- $Message"
+}
+
+function Get-ReleaseMsi($Version) {
+    $pins = @{
+        '1.4.8' = @{
+            x86_64 = '17117c3a609445bb49cb9298c5cb53cf9c95f0bc4eae8353b81bb5b280c03307'
+            aarch64 = 'ec5b7531a1aeec3baf14a536e0d3c516818d968626e3755ccacc0f86c7e81613'
+        }
+        '1.4.9' = @{
+            x86_64 = 'c87d2f4cef2a5acd6003b6507dcfbf5d5168a256db082cd90b54d35193224aaa'
+            aarch64 = '30bc8925e62c7ade52371758c2b944036ed2386f6c554e9e59f3bcfef06c7cd9'
+        }
+    }
+    $file = Join-Path $env:RUNNER_TEMP "$Version.msi"
+    $name = "rustdesk-$Version-$env:ARCH.msi"
+    gh release download $Version -R rustdesk/rustdesk -p $name -O $file
+    $hash = (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash
+    if ($hash -ne $pins[$Version][$env:ARCH]) { throw "Release digest mismatch for $name" }
+    if ((Get-AuthenticodeSignature -LiteralPath $file).Status -ne 'Valid') { throw "Invalid signature for $name" }
+    Write-Result "Verified signed $name SHA-256 $hash"
+}
+
+function Read-Product($File) {
+    $msi = New-Object -ComObject WindowsInstaller.Installer
+    $db = $msi.OpenDatabase((Resolve-Path -LiteralPath $File).Path, 0)
+    $view = $db.OpenView('SELECT `Property`, `Value` FROM `Property`')
+    $view.Execute()
+    $product = @{ File = $File }
+    while ($row = $view.Fetch()) {
+        if ($row.StringData(1) -in 'ProductCode','UpgradeCode','ProductVersion','ProductName') {
+            $product[$row.StringData(1)] = $row.StringData(2)
+        }
+    }
+    $view.Close()
+    if ($product.ProductName -ine 'RustDesk' -or !$product.ProductCode -or !$product.UpgradeCode) {
+        throw 'Unexpected MSI product'
+    }
+    return $product
+}
+
+function Initialize-Loopback {
+    $service = Join-Path $env:WINDIR 'ServiceProfiles\LocalService\AppData\Roaming'
+    foreach ($profileDir in $env:APPDATA, $service) {
+        $folder = Join-Path $profileDir 'RustDesk\config'
+        $null = New-Item -ItemType Directory -Path $folder -Force
+        Set-Content -LiteralPath "$folder/RustDesk2.toml" -Value "[options]$([Environment]::NewLine)custom-rendezvous-server = '127.0.0.1'"
+    }
+}
+
+function Write-Trace($Log) {
+    if (!(Test-Path -LiteralPath $Log)) { throw 'Missing MSI verbose log' }
+    $actions = 'CostFinalize|InstallValidate|InstallInitialize|RemoveExistingProducts|TryStopDeleteService|TerminateProcesses|InstallFiles|InstallFinalize|LaunchApp(?:Tray)?'
+    $events = "Action (?:start|ended) [\d:.]+: (?:$actions)\.(?: Return value \d+)?|Skipping action: InstallValidate|RESTART MANAGER: (?:Detected|Session opened|Failed|Will attempt)|(?:Info |Error |Note: 1: )(?:1307|1601|1603|1605|1702|1703|1732|1902|1903)\b|(?:MsiRM)?FilesInUse\. Dialog created|MainEngineThread is returning \d+"
+    $matchesFound = Select-String -LiteralPath $Log -Pattern $events
+    foreach ($event in $matchesFound) {
+        $line = "$($event.LineNumber) $($event.Matches[0].Value)"
+        Write-Host $line
+        Add-Content -LiteralPath "$evidence/events.txt" -Value $line
+    }
+}
+
+function Invoke-Install($Product, $Mode, $Stage) {
+    $log = Join-Path $env:RUNNER_TEMP "$Stage.log"
+    $argsMsi = "/i ""$($Product.File)"" REBOOT=ReallySuppress /norestart /L*V! ""$log"""
+    if ($Mode -eq 'quiet') { $argsMsi += ' /qn LAUNCH_TRAY_APP=N' }
+    $style = if ($Mode -eq 'quiet') { 'Hidden' } else { 'Normal' }
+    Write-Result "Running $Stage $($Product.ProductVersion) $Mode with REBOOT=ReallySuppress /norestart"
+    $process = Start-Process msiexec.exe -ArgumentList $argsMsi -WindowStyle $style -PassThru
+    try {
+        $exitCode = Wait-Installer $process $Mode
+    } catch {
+        Write-Result $_.Exception.Message
+        throw
+    } finally {
+        Write-Trace $log
+    }
+    if ($exitCode -ne 0) { throw "Unexpected $Stage msiexec exit $exitCode" }
+    if ($Mode -eq 'quiet' -and (Select-String -LiteralPath $log -Pattern 'Action start [\d:.]+: LaunchApp(Tray)?\.' -Quiet)) {
+        throw 'The quiet installation launched the application or tray'
+    }
+    return $log
+}
+
+function Assert-Installed($Product) {
+    $msi = New-Object -ComObject WindowsInstaller.Installer
+    $installed = 5
+    if ($msi.ProductState($Product.ProductCode) -ne $installed) { throw 'Wrong installed product' }
+    if (!(Test-Path -LiteralPath $installedExe -PathType Leaf)) { throw 'Missing installed binary' }
+    $service = Get-Service -Name RustDesk
+    $service.WaitForStatus('Running', [TimeSpan]::FromSeconds(30))
+    $path = (Get-CimInstance Win32_Service -Filter "Name='RustDesk'").PathName
+    if ($path -ine """$installedExe"" --service") { throw 'Unexpected service executable' }
+    Write-Result 'Product registered, executable present, expected service running'
+}
+
+function Initialize-Upgrade($Old, $New) {
+    if ($Old.ProductCode -eq $New.ProductCode -or $Old.UpgradeCode -ne $New.UpgradeCode) {
+        throw 'Test requires distinct products in the same upgrade family'
+    }
+    $null = Invoke-Install $Old quiet setup
+    Assert-Installed $Old
+    if ($env:SCENARIO -eq 'stopped') {
+        Stop-Service -Name RustDesk
+        $deadline = [DateTime]::UtcNow.AddSeconds(30)
+        while ([Diagnostics.Process]::GetProcessesByName('rustdesk').Count -gt 0) {
+            if ([DateTime]::UtcNow -ge $deadline) { throw 'RustDesk processes remain after stopping service' }
+            Start-Sleep -Milliseconds 250
+        }
+        Write-Result 'Old service stopped and RustDesk processes exited'
+        return
+    }
+    $app = Start-Process -FilePath $installedExe -WindowStyle Normal -PassThru
+    $deadline = [DateTime]::UtcNow.AddSeconds(30)
+    while ($app.MainWindowHandle -eq [IntPtr]::Zero) {
+        if ($app.HasExited -or [DateTime]::UtcNow -ge $deadline) { throw 'Old RustDesk UI did not open' }
+        Start-Sleep -Milliseconds 250
+        $app.Refresh()
+    }
+    Write-Result 'Old service and RustDesk main window active'
+}
+
+function Test-Upgrade($File) {
+    Write-Result "$env:GITHUB_SHA on $env:ImageOS $env:ImageVersion $env:ARCH $env:SCENARIO $env:MSI_UI"
+    if (Test-Path -LiteralPath $installedExe) { throw 'Runner already has RustDesk installed' }
+    Initialize-Loopback
+    $new = Read-Product $File
+    if ($env:SCENARIO -ne 'fresh') {
+        $old = Read-Product "$env:RUNNER_TEMP/1.4.8.msi"
+        Initialize-Upgrade $old $new
+    }
+    $log = Invoke-Install $new $env:MSI_UI target
+    $text = Get-Content -LiteralPath $log -Raw
+    if ($text -notmatch 'Action ended [\d:.]+: InstallValidate\. Return value 1') { throw 'InstallValidate did not succeed' }
+    if ($text -match '(?:MsiRM)?FilesInUse\. Dialog created|(?:Info |Error )(?:1902|1903)\b') { throw 'Unexpected prompt or delayed file operation' }
+    if ($old) {
+        if ($text -notmatch 'WIX_UPGRADE_DETECTED.*' + [regex]::Escape($old.ProductCode)) { throw 'Old MSI was not detected' }
+        $msi = New-Object -ComObject WindowsInstaller.Installer
+        if ($msi.ProductState($old.ProductCode) -ne -1) { throw 'Old product still registered' }
+    }
+    Assert-Installed $new
+    Write-Result 'PASS validation, user interaction, exit code and installed state'
+}

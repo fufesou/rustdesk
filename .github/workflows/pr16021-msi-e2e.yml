@@ -1,0 +1,59 @@
+name: PR 16021 MSI upgrade dialogs
+
+on:
+  push:
+    branches: [e2e/pr16021-msi-reboot]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr16021-msi-reboot
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: pwsh
+
+jobs:
+  reference:
+    name: Official ${{ matrix.host.arch }} / ${{ matrix.scenario }} / ${{ matrix.ui }}
+    if: github.repository == 'fufesou/rustdesk'
+    runs-on: ${{ matrix.host.image }}
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        host:
+          - { image: windows-2022, arch: x86_64 }
+          - { image: windows-11-arm, arch: aarch64 }
+        scenario: [fresh, active, stopped]
+        ui: [wizard, quiet]
+    env:
+      ARCH: ${{ matrix.host.arch }}
+      SCENARIO: ${{ matrix.scenario }}
+      MSI_UI: ${{ matrix.ui }}
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          sparse-checkout: e2e/pr16021
+          persist-credentials: false
+      - name: Fetch signed installers and verify release digests
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          . ./e2e/pr16021/install.ps1
+          Get-ReleaseMsi '1.4.9'
+          if ($env:SCENARIO -ne 'fresh') { Get-ReleaseMsi '1.4.8' }
+      - name: Exercise the PR command and check the native result
+        run: |
+          . ./e2e/pr16021/install.ps1
+          Test-Upgrade "$env:RUNNER_TEMP/1.4.9.msi"
+      - name: Retain sanitized observations
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: reference-${{ env.ARCH }}-${{ env.SCENARIO }}-${{ env.MSI_UI }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/pr16021-evidence
+          if-no-files-found: error
+          retention-days: 7
