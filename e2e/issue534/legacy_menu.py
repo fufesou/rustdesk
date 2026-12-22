@@ -11,8 +11,7 @@ WHITE = bytes.fromhex("FFFFFF")
 TOP_EDGE = re.compile(b"(?:" + WHITE + b"){14,22}")
 ICON_BORDER = ((-10, 8), (10, 8), (0, 16), (0, 20))
 ICON_CENTER = 10
-MENU_WORDS = {"mute", "quality", "monitor", "codec", "keyboard", "display", "settings",
-              "refresh", "scaled", "original", "adaptive", "control", "actions", "cursor"}
+MENU_ROW_HEIGHT = 32
 SCALE = 2
 TIMEOUT = 15
 POLL_SECONDS = 0.25
@@ -35,7 +34,7 @@ def display_button(pixels, width):
     return None
 
 
-def mute_label():
+def mute_row(width):
     # Keep the image and all recognized text in memory on this runner.
     frame = subprocess.check_output(
         ["import", "-silent", "-window", "root", "-resize", f"{100 * SCALE}%", "png:-"],
@@ -45,16 +44,17 @@ def mute_label():
         ["tesseract", "stdin", "stdout", "--psm", "11", "tsv"], input=frame,
         timeout=TIMEOUT, capture_output=True, check=True,
     )
-    rows = list(csv.DictReader(result.stdout.decode().splitlines(), delimiter="\t"))
-    labels = [re.sub("[^a-z]", "", row["text"].casefold()) for row in rows]
-    matches = [row for row, label in zip(rows, labels) if label == "mute"]
+    rows = csv.DictReader(result.stdout.decode().splitlines(), delimiter="\t")
+    # toolbarDisplayToggle puts Mute immediately below Show quality monitor
+    # in both releases. The longer label remains legible beside a checkbox.
+    matches = [r for r in rows if re.sub("[^a-z]", "", r["text"].casefold()) == "monitor"]
     if not matches:
-        print("Menu markers", sorted(MENU_WORDS.intersection(labels)), flush=True)
         return None
     match, = matches
-    x = int(match["left"]) + int(match["width"]) // 2
-    y = int(match["top"]) + int(match["height"]) // 2
-    return x // SCALE, y // SCALE
+    scale = int.from_bytes(frame[16:20], "big") / width
+    x = (int(match["left"]) - int(match["width"])) / scale
+    y = (int(match["top"]) + int(match["height"]) / 2) / scale
+    return round(x), round(y) + MENU_ROW_HEIGHT
 
 
 def wait_and_click(label, locate, command):
@@ -81,4 +81,4 @@ def toggle_mute(command):
         return display_button(pixels, width)
 
     wait_and_click("Display Settings", toolbar, command)
-    wait_and_click("Mute", mute_label, command)
+    wait_and_click("Mute", lambda: mute_row(width), command)
