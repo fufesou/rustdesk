@@ -170,8 +170,10 @@ def measure():
                                            "assertion", "was thrown", "runner_surface.dart:", TEST + ":")):
                 print(line[:300])
         raise RuntimeError(f"Flutter exited with {client.returncode}")
-    if clicks != ["ready", "down", "up"]:
-        raise AssertionError("Expected one left click in the Mac target window")
+    # The Flutter test checks AppKit during the click. A successful pinch
+    # also emits a standalone left-up in onTwoFingerScaleEnd.
+    if clicks.count("down") != 1 or edges != ["down", "up"]:
+        raise AssertionError("Expected one Mac button press and release")
 
 
 if __name__ == "__main__":

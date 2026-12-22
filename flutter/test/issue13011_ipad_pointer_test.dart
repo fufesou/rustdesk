@@ -24,7 +24,7 @@ const steps = 4;
 const frame = Duration(milliseconds: 16);
 const buttonHold = Duration(milliseconds: 120);
 const clickPoint = Offset(520, 340);
-const hoverLimit = Duration(seconds: 8);
+const deliveryLimit = Duration(seconds: 8);
 const afterClick = Duration(milliseconds: 900);
 const loginLimit = Duration(seconds: 35);
 const suiteLimit = Duration(seconds: 60);
@@ -56,7 +56,6 @@ class _Sender extends RustdeskImpl {
   Future<void> sessionSendMouse(
       {required SessionID sessionId, required String msg, dynamic hint}) {
     final event = jsonDecode(msg);
-    if (event['type'] == '') record("Hover sent x=${event['x']}");
     if (event['type'] == 'down' || event['type'] == 'up') {
       buttons.add("${event['buttons']}:${event['type']}");
     }
@@ -86,7 +85,6 @@ class _Session {
         password:
             File("${env['TRACE_DIR']}/password").readAsStringSync().trim(),
         isSharedPassword: false,
-        connToken: null,
         loginMethod: '');
     expect(error, isEmpty);
     events = bind
@@ -97,12 +95,11 @@ class _Session {
     expect(gFFI.ffiModel.pi.platform, kPeerPlatformMacOS);
     expect(gFFI.ffiModel.pi.version, env['HOST_VERSION']);
     expect(gFFI.ffiModel.keyboard, isTrue);
+    const follow = 'follow-remote-cursor';
     expect(
-        bind.sessionGetToggleOptionSync(
-            sessionId: id, arg: 'follow-remote-cursor'),
-        isFalse);
+        bind.sessionGetToggleOptionSync(sessionId: id, arg: follow), isFalse);
     record(
-        'Direct Mac session, follow-remote-cursor off, display=${gFFI.ffiModel.rect?.size}');
+        'Direct Mac session, $follow off, display=${gFFI.ffiModel.rect?.size}');
     await gFFI.inputModel.moveMouse(center.dx, center.dy);
     await _waitForMacHover(center);
   }
@@ -138,7 +135,6 @@ class _Session {
     await bind.sessionClose(sessionId: id);
     // The bridge stream can wait for another native event after the session closes.
     unawaited(events.cancel());
-    record('Session closed');
   }
 }
 
@@ -196,27 +192,35 @@ Future<void> _checkTrackpad(WidgetTester tester, _Sender sender) async {
   await tester.pump(kDoubleTapTimeout);
   record(
       'Trackpad scale=$trackpadScale local=${canvas.scale} sent=${sender.scales}');
-  expect(sender.scales.first, greaterThan(0));
-  expect(sender.scales.last, 0);
+  expect(sender.scales, [greaterThan(0), 0]);
   expect(canvas.scale, initialScale);
 }
 
-Future<void> _waitForMacHover(Offset point) async {
-  final log = File("${env['TRACE_DIR']}/mouse-order.txt");
-  final x = (point.dx / gFFI.ffiModel.pi.displays.first.scale).floor();
+Future<void> _waitForMac(String label, bool Function() delivered) async {
   final elapsed = Stopwatch()..start();
-  while (!log
-      .readAsLinesSync()
-      .any((s) => s.startsWith('move ') && s.endsWith(' $x'))) {
-    if (elapsed.elapsed > hoverLimit) throw TimeoutException('Mac hover at $x');
+  while (!delivered()) {
+    if (elapsed.elapsed > deliveryLimit) throw TimeoutException(label);
     await Future<void>.delayed(frame);
   }
-  record('Mac cursor reached x=$x');
+  record(label);
+}
+
+Future<void> _waitForMacHover(Offset point) {
+  final log = File("${env['TRACE_DIR']}/mouse-order.txt");
+  final x = (point.dx / gFFI.ffiModel.pi.displays.first.scale).floor();
+  bool reached(String s) => s.startsWith('move ') && s.endsWith(' $x');
+  return _waitForMac(
+      'Mac cursor reached x=$x', () => log.readAsLinesSync().any(reached));
+}
+
+Future<void> _resizeTo(WidgetTester tester, Size size) async {
+  tester.view.physicalSize = size;
+  await tester.pump();
+  canvas.updateSize();
 }
 
 Future<void> _exercise(WidgetTester tester, _Sender sender) async {
-  final control = await pinch(tester, 'Touch only');
-  expect(control, isTrue, reason: 'The touch-only control must zoom');
+  expect(await pinch(tester, 'Touch only'), isTrue);
   canvas.update(0, 0, initialScale);
   final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
   await mouse.addPointer(location: center - spread);
@@ -227,25 +231,26 @@ Future<void> _exercise(WidgetTester tester, _Sender sender) async {
   await tester.pump();
   record('Hover with follow off: x=$offset -> ${canvas.x}');
   expect(canvas.x, lessThan(offset));
-  final hover = await pinch(tester, 'Hover without resize');
+  expect(await pinch(tester, 'Hover without resize'), isTrue);
   await mouse.moveTo(center);
-  tester.view.physicalSize = viewport + resize;
-  await tester.pump();
-  canvas.updateSize();
+  await _resizeTo(tester, viewport + resize);
   final first = await pinch(tester, 'Hover and resize, first pinch');
   final repeat = await pinch(tester, 'Hover and resize, repeat pinch');
   await mouse.moveTo(center - spread);
-  tester.view.physicalSize = viewport;
-  await tester.pump();
-  canvas.updateSize();
+  await _resizeTo(tester, viewport);
   await _checkTrackpad(tester, sender);
   sender.buttons.clear();
   await tester.runAsync(() async {
     await mouse.moveTo(clickPoint);
     await _waitForMacHover(clickPoint);
+    final target = File("${env['RUNNER_TEMP']}/target.txt");
+    final start = target.readAsLinesSync().length;
+    List<String> received() => target.readAsLinesSync().skip(start).toList();
     await mouse.down(clickPoint);
     await Future<void>.delayed(buttonHold);
     await mouse.up();
+    await _waitForMac('AppKit received click', () => received().contains('up'));
+    expect(received(), ['down', 'up']);
   });
   await tester.pump();
   record('Mouse click sent=${sender.buttons}');
@@ -254,14 +259,9 @@ Future<void> _exercise(WidgetTester tester, _Sender sender) async {
   await tester.runAsync(() => Future<void>.delayed(afterClick));
   await pinch(tester, 'After click filter expires');
   await mouse.removePointer();
-  tester.view.physicalSize = viewport + resize;
-  await tester.pump();
-  canvas.updateSize();
-  final recovered = await pinch(tester, 'Resize after returning to touch');
-  expect(hover, isTrue, reason: 'Hover alone must preserve touch zoom');
-  expect(repeat, isFalse, reason: 'Pinch still lost without another resize');
-  expect(recovered, isTrue, reason: 'Touch must still work after remounting');
-  expect(first, isFalse,
+  await _resizeTo(tester, viewport + resize);
+  expect(await pinch(tester, 'Resize after returning to touch'), isTrue);
+  expect([first, repeat], [false, false],
       reason: 'Expected to reproduce #13011 on the pinned source');
 }
 
