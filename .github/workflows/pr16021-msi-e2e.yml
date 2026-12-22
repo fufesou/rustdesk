@@ -3,6 +3,7 @@ name: PR 16021 MSI upgrade dialogs
 on:
   push:
     branches: [e2e/pr16021-msi-reboot]
+    paths-ignore: ['e2e/pr16021/screenshots/**']
 
 permissions:
   contents: read
@@ -24,7 +25,7 @@ defaults:
 jobs:
   candidate:
     name: ${{ matrix.host.arch }} / ${{ matrix.scenario }} / ${{ matrix.ui }}
-    if: github.repository == 'fufesou/rustdesk'
+    if: github.repository == 'fufesou/rustdesk' && !contains(github.event.head_commit.message, '[screenshots]')
     runs-on: ${{ matrix.host.image }}
     timeout-minutes: 15
     strategy:
@@ -72,7 +73,12 @@ jobs:
       - name: Check dialogs, validation, exit and installed state
         run: |
           . ./e2e/pr16021/install.ps1
-          Test-Upgrade "$env:RUNNER_TEMP/test.msi"
+          $package = "$env:RUNNER_TEMP/test.msi"
+          if ($env:CAPTURE_MSI -eq 'yes') {
+              Test-WizardEvidence $package
+          } else {
+              Test-Upgrade $package
+          }
       - name: Retain sanitized observations
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
@@ -81,6 +87,28 @@ jobs:
           path: ${{ runner.temp }}/pr16021-evidence
           if-no-files-found: error
           retention-days: 7
+
+  screenshots:
+    name: ${{ matrix.host.arch }} / ${{ matrix.case.variant }} / screenshot
+    if: github.repository == 'fufesou/rustdesk' && contains(github.event.head_commit.message, '[screenshots]')
+    runs-on: ${{ matrix.host.image }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        host: *hosts
+        case:
+          - { variant: before, scenario: client, source: 'a43ac7886bedd48222df67e86431adf0f838ec29' }
+          - { variant: after, scenario: client, source: '00be7a20a59bec24741047f22724ca03020dcf64' }
+          - { variant: space, scenario: low, source: '00be7a20a59bec24741047f22724ca03020dcf64' }
+    env:
+      CAPTURE_MSI: 'yes'
+      VARIANT: ${{ matrix.case.variant }}
+      ARCH: ${{ matrix.host.arch }}
+      SCENARIO: ${{ matrix.case.scenario }}
+      MSI_UI: wizard
+      MSI_SOURCE: ${{ matrix.case.source }}
+    steps: *build-test
 
   # Optional negative controls use the same acceptance criteria and should fail on the bug.
   compare:

@@ -21,6 +21,17 @@ public sealed class InstallerWindow {
     static extern IntPtr SendMessageTimeout(IntPtr handle, uint message, int count, StringBuilder text,
                                              uint flags, uint timeout, out IntPtr result);
     [DllImport("user32.dll")] static extern bool PostMessage(IntPtr handle, uint message, int w, int l);
+    [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr handle, out Bounds rect);
+    [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr handle, IntPtr dc, uint flags);
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct Bounds { public int Left, Top, Right, Bottom; }
+
+    public Bounds GetBounds() {
+        Bounds rect;
+        if (!GetWindowRect(Handle, out rect)) throw new InvalidOperationException("Cannot measure MSI window");
+        return rect;
+    }
 
     public readonly IntPtr Handle;
     public readonly string Text;
@@ -83,6 +94,59 @@ function Get-DialogKind($Text) {
     if ($Text -match 'prematurely|ended in error|error occurred|installation failed|installation package could not be opened') { return 'Failure' }
 }
 
+function Save-WizardImage($Dialog, $Kind, $Buttons) {
+    $step = switch ($env:VARIANT) {
+        'before' { if ($Kind -eq 'RebootWarning') { 'warning' } }
+        'after'  { if (!$Kind -and 'Finish' -in $Buttons.Text) { 'finish' } }
+        'space'  { if ($Kind -eq 'DiskSpace') { 'disk' } }
+    }
+    if (!$step) { return }
+    $rect = $Dialog.GetBounds()
+    $width = $rect.Right - $rect.Left
+    $height = $rect.Bottom - $rect.Top
+    $bitmap = [Drawing.Bitmap]::new($width, $height, [Drawing.Imaging.PixelFormat]::Format24bppRgb)
+    try {
+        $graphics = [Drawing.Graphics]::FromImage($bitmap)
+        $dc = $graphics.GetHdc()
+        try {
+            # Print only this installer window. The desktop may contain a running RustDesk client.
+            $fullWindow = 0
+            if (![InstallerWindow]::PrintWindow($Dialog.Handle, $dc, $fullWindow)) {
+                throw 'Failed to render the MSI dialog'
+            }
+        } finally {
+            $graphics.ReleaseHdc($dc)
+            $graphics.Dispose()
+        }
+        $bitmap.Save("$evidence/$step.png", [Drawing.Imaging.ImageFormat]::Png)
+        Write-Result "Captured the MSI $step dialog ($width x $height)"
+    } finally {
+        $bitmap.Dispose()
+    }
+}
+
+function Test-WizardEvidence($Package) {
+    if ($env:VARIANT -eq 'before') {
+        try {
+            Test-Upgrade $Package
+            throw 'Expected the original reboot warning on master'
+        } catch {
+            if ($_.Exception.Message -ne 'Visible installer dialog RebootWarning') { throw }
+            $log = Join-Path $env:RUNNER_TEMP 'target.log'
+            if (!(Select-String -LiteralPath $log -Quiet -SimpleMatch 'Note: 1: 1610')) {
+                throw 'Reboot warning did not have a matching MSI 1610 event'
+            }
+            Write-Result 'Confirmed the original warning and MSI message 1610'
+        }
+    } else {
+        Test-Upgrade $Package
+    }
+    $image = @{ before = 'warning'; after = 'finish'; space = 'disk' }[$env:VARIANT]
+    if (!(Test-Path -LiteralPath "$evidence/$image.png" -PathType Leaf)) {
+        throw "Missing $image screenshot"
+    }
+}
+
 function Exit-DiskDialog($Kind, $Text, $Buttons) {
     $choices = switch ($Kind) {
         'DiskSpace' { 'OK','No','Cancel' }
@@ -107,6 +171,7 @@ function Invoke-WizardStep($Dialog, $SawDisk) {
     $text = $labels -join ' '
     $kind = Get-DialogKind $text
     $buttons = @($controls | Where-Object { $_.ClassName -eq 'Button' -and $_.Enabled })
+    if ($env:CAPTURE_MSI -eq 'yes') { Save-WizardImage $Dialog $kind $buttons }
     if ($env:SCENARIO -eq 'low' -and ($kind -eq 'DiskSpace' -or ($SawDisk -and (!$kind -or $kind -eq 'Failure')))) {
         return Exit-DiskDialog $kind $text $buttons
     }
