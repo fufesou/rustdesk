@@ -83,12 +83,34 @@ function Get-DialogKind($Text) {
     if ($Text -match 'prematurely|ended in error|error occurred|installation failed|installation package could not be opened') { return 'Failure' }
 }
 
-function Invoke-WizardStep($Dialog) {
+function Exit-DiskDialog($Kind, $Text, $Buttons) {
+    $choices = switch ($Kind) {
+        'DiskSpace' { 'OK','No','Cancel' }
+        'Failure' { 'Finish' }
+        default {
+            if ($Text -match 'sure you want to cancel') { 'Yes' }
+            elseif ($Text -match 'interrupted') { 'Finish' }
+            else { 'Cancel' }
+        }
+    }
+    $button = $Buttons | Where-Object Text -in $choices | Select-Object -First 1
+    if ($button) {
+        $button.Press()
+        if ($Kind -eq 'DiskSpace') { return 'DiskSpace' }
+        return $button.Text
+    }
+}
+
+function Invoke-WizardStep($Dialog, $SawDisk) {
     $controls = $Dialog.Children()
     $labels = @($controls | Where-Object ClassName -in 'Static','Button' | ForEach-Object Text)
-    $kind = Get-DialogKind ($labels -join ' ')
-    if ($kind) { throw "Visible installer dialog $kind" }
+    $text = $labels -join ' '
+    $kind = Get-DialogKind $text
     $buttons = @($controls | Where-Object { $_.ClassName -eq 'Button' -and $_.Enabled })
+    if ($env:SCENARIO -eq 'low' -and ($kind -eq 'DiskSpace' -or ($SawDisk -and (!$kind -or $kind -eq 'Failure')))) {
+        return Exit-DiskDialog $kind $text $buttons
+    }
+    if ($kind) { throw "Visible installer dialog $kind" }
     $license = $buttons | Where-Object Text -like 'I accept the terms*' | Select-Object -First 1
     if ($license -and !$license.Checked()) {
         $license.Press()
@@ -116,7 +138,7 @@ function Wait-Installer($Process, $Mode) {
                 Write-Result "Visible MSI window class $lastClass"
             }
             if ($Mode -eq 'quiet') { throw 'Unexpected visible msiexec window in quiet mode' }
-            $action = Invoke-WizardStep $window
+            $action = Invoke-WizardStep $window ('DiskSpace' -in $actions)
             if ($action) {
                 Write-Result "Wizard $action"
                 $actions += $action
@@ -124,6 +146,9 @@ function Wait-Installer($Process, $Mode) {
         }
     }
     Write-Result "Raw $Mode msiexec exit $($Process.ExitCode)"
+    if ($Mode -eq 'wizard' -and $env:SCENARIO -eq 'low' -and 'DiskSpace' -notin $actions) {
+        throw 'The wizard did not report insufficient space'
+    }
     if ($Mode -eq 'wizard' -and $Process.ExitCode -eq 0) {
         if ('Accept license' -notin $actions -or 'Install' -notin $actions -or 'Finish' -notin $actions) {
             throw 'Full interactive wizard was not exercised'

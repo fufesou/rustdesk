@@ -3,6 +3,7 @@ $PSNativeCommandUseErrorActionPreference = $true
 if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:GITHUB_REPOSITORY -ne 'fufesou/rustdesk' -or
     $env:GITHUB_REF -ne 'refs/heads/e2e/pr16021-msi-reboot') { throw 'Requires the isolated MSI runner' }
 . "$PSScriptRoot/dialogs.ps1"
+. "$PSScriptRoot/disk.ps1"
 $evidence = Join-Path $env:RUNNER_TEMP 'pr16021-evidence'
 $null = New-Item -ItemType Directory -Path $evidence -Force
 $installedExe = Join-Path $env:ProgramFiles 'RustDesk\RustDesk.exe'
@@ -77,6 +78,8 @@ function Invoke-Install($Product, $Mode, $Stage) {
     $log = Join-Path $env:RUNNER_TEMP "$Stage.log"
     $argsMsi = "/i ""$($Product.File)"" REBOOT=ReallySuppress /norestart /L*V! ""$log"""
     if ($Mode -eq 'quiet') { $argsMsi += ' /qn LAUNCH_TRAY_APP=N' }
+    $lowSpace = $Stage -eq 'target' -and $env:SCENARIO -eq 'low'
+    if ($lowSpace) { $argsMsi += ' INSTALLFOLDER=V:\RustDesk' }
     $style = if ($Mode -eq 'quiet') { 'Hidden' } else { 'Normal' }
     Write-Result "Running $Stage $($Product.ProductVersion) $Mode with REBOOT=ReallySuppress /norestart"
     $process = Start-Process msiexec.exe -ArgumentList $argsMsi -WindowStyle $style -PassThru
@@ -87,6 +90,10 @@ function Invoke-Install($Product, $Mode, $Stage) {
         throw
     } finally {
         Write-Trace $log
+    }
+    if ($lowSpace) {
+        Assert-SpaceRejection $log $exitCode $Mode
+        return $log
     }
     if ($exitCode -ne 0) { throw "Unexpected $Stage msiexec exit $exitCode" }
     if ($Mode -eq 'quiet' -and (Select-String -LiteralPath $log -Pattern 'Action start [\d:.]+: LaunchApp(Tray)?\.' -Quiet)) {
@@ -116,6 +123,7 @@ function Initialize-Upgrade($Old, $New) {
     Write-Result "Distinct ProductCodes, matching UpgradeCode, same three-field version $same"
     $null = Invoke-Install $Old quiet setup
     Assert-Installed $Old
+    if ($env:SCENARIO -eq 'low') { return }
     if ($env:SCENARIO -eq 'stopped') {
         Stop-Service -Name RustDesk
         $deadline = [DateTime]::UtcNow.AddSeconds(30)
@@ -146,9 +154,26 @@ function Test-Upgrade($File) {
         $old = Read-Product "$env:RUNNER_TEMP/$previous.msi"
         Initialize-Upgrade $old $new
     }
+    if ($env:SCENARIO -eq 'low') {
+        New-LowSpaceTarget
+        $before = (Get-FileHash -LiteralPath $installedExe).Hash
+        $service = Get-CimInstance Win32_Service -Filter "Name='RustDesk'"
+        $null = Invoke-Install $new $env:MSI_UI target
+        Assert-Installed $old
+        $current = Get-CimInstance Win32_Service -Filter "Name='RustDesk'"
+        if ((Get-FileHash -LiteralPath $installedExe).Hash -ne $before -or $service.ProcessId -ne $current.ProcessId) {
+            throw 'Low-space rejection disrupted the old executable or service'
+        }
+        Write-Result 'PASS original product, executable and running service survived disk-space rejection'
+        return
+    }
     $log = Invoke-Install $new $env:MSI_UI target
     $text = Get-Content -LiteralPath $log -Raw
-    if ($text -notmatch 'Action ended [\d:.]+: InstallValidate\. Return value 1') { throw 'InstallValidate did not succeed' }
+    # The old product runs its own uninstaller inside RemoveExistingProducts.
+    $preflight = ($text -split 'Action start [\d:.]+: InstallInitialize\.', 2)[0]
+    if ($preflight -notmatch 'Action ended [\d:.]+: InstallValidate\. Return value 1') {
+        throw 'Incoming package did not complete InstallValidate before InstallInitialize'
+    }
     if ($text -match '(?:MsiRM)?FilesInUse\. Dialog created|(?:Info |Error )(?:1902|1903)\b') { throw 'Unexpected prompt or delayed file operation' }
     if ($old) {
         if ($text -notmatch 'WIX_UPGRADE_DETECTED.*' + [regex]::Escape($old.ProductCode)) { throw 'Old MSI was not detected' }
