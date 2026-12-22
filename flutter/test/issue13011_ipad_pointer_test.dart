@@ -23,6 +23,8 @@ const increment = Offset(16, 0);
 const steps = 4;
 const frame = Duration(milliseconds: 16);
 const buttonHold = Duration(milliseconds: 120);
+const clickPoint = Offset(520, 340);
+const hoverLimit = Duration(seconds: 8);
 const afterClick = Duration(milliseconds: 900);
 const loginLimit = Duration(seconds: 35);
 const suiteLimit = Duration(seconds: 60);
@@ -55,7 +57,7 @@ class _Sender extends RustdeskImpl {
       {required SessionID sessionId, required String msg, dynamic hint}) {
     final event = jsonDecode(msg);
     if (event['type'] == 'down' || event['type'] == 'up') {
-      buttons.add(event['type'] as String);
+      buttons.add("${event['buttons']}:${event['type']}");
     }
     return super.sessionSendMouse(sessionId: sessionId, msg: msg, hint: hint);
   }
@@ -69,7 +71,6 @@ class _Session {
 
   Future<void> connect() async {
     await bind.mainInit(appDir: env['RUNNER_TEMP']!, customClientConfig: '');
-    record('Native controller initialized');
     gFFI.id = endpoint;
     final error = bind.sessionAddSync(
         sessionId: id,
@@ -111,7 +112,6 @@ class _Session {
     final msg = jsonDecode(event.field0) as Map<String, dynamic>;
     if (msg['name'] == 'connection_ready') {
       direct = msg['direct'] == 'true';
-      record('Connection ready, direct=$direct');
     }
     if (msg['name'] == 'msgbox' && msg['type'] == 'error') {
       final error = StateError('Mac session reported an error');
@@ -119,7 +119,6 @@ class _Session {
       ready.completeError(error);
     }
     if (msg['name'] == 'peer_info' && !ready.isCompleted) {
-      record('Received peer info');
       try {
         await gFFI.ffiModel.handlePeerInfo(msg, endpoint, false);
         await gFFI.ffiModel.updateCurDisplay(id);
@@ -132,7 +131,9 @@ class _Session {
 
   Future<void> close() async {
     await bind.sessionClose(sessionId: id);
-    await events.cancel();
+    // The bridge stream can wait for another native event after the session closes.
+    unawaited(events.cancel());
+    record('Session closed');
   }
 }
 
@@ -201,6 +202,19 @@ Future<void> _checkTrackpad(WidgetTester tester, _Sender sender) async {
   expect(canvas.scale, initialScale);
 }
 
+Future<void> _waitForMacHover() async {
+  final log = File("${env['TRACE_DIR']}/mouse-order.txt");
+  final x = (clickPoint.dx / gFFI.ffiModel.pi.displays.first.scale).floor();
+  final elapsed = Stopwatch()..start();
+  while (!log
+      .readAsLinesSync()
+      .any((s) => s.startsWith('move ') && s.endsWith(' $x'))) {
+    if (elapsed.elapsed > hoverLimit) throw TimeoutException('Mac hover at $x');
+    await Future<void>.delayed(frame);
+  }
+  record('Mac cursor reached x=$x');
+}
+
 Future<void> _exercise(WidgetTester tester, _Sender sender) async {
   final control = await pinch(tester, 'Touch only');
   expect(control, isTrue, reason: 'The touch-only control must zoom');
@@ -214,7 +228,7 @@ Future<void> _exercise(WidgetTester tester, _Sender sender) async {
   await tester.pump();
   record('Hover with follow off: x=$offset -> ${canvas.x}');
   expect(canvas.x, lessThan(offset));
-  await pinch(tester, 'Hover without resize');
+  final hover = await pinch(tester, 'Hover without resize');
   await mouse.moveTo(center);
   tester.view.physicalSize = viewport + resize;
   await tester.pump();
@@ -227,12 +241,14 @@ Future<void> _exercise(WidgetTester tester, _Sender sender) async {
   canvas.updateSize();
   await _checkTrackpad(tester, sender);
   sender.buttons.clear();
-  await mouse.down(center - spread);
+  await mouse.moveTo(clickPoint);
+  await tester.runAsync(_waitForMacHover);
+  await mouse.down(clickPoint);
   await pause(tester, buttonHold);
   await mouse.up();
   await tester.pump();
   record('Mouse click sent=${sender.buttons}');
-  expect(sender.buttons, ['down', 'up']);
+  expect(sender.buttons, ['left:down', 'left:up']);
   await pinch(tester, 'Immediately after click');
   await pause(tester, afterClick);
   await pinch(tester, 'After click filter expires');
@@ -241,7 +257,8 @@ Future<void> _exercise(WidgetTester tester, _Sender sender) async {
   await tester.pump();
   canvas.updateSize();
   final recovered = await pinch(tester, 'Resize after returning to touch');
-  record('First zoomed=$first repeat zoomed=$repeat');
+  expect(hover, isTrue, reason: 'Hover alone must preserve touch zoom');
+  expect(repeat, isFalse, reason: 'Pinch still lost without another resize');
   expect(recovered, isTrue, reason: 'Touch must still work after remounting');
   expect(first, isFalse,
       reason: 'Expected to reproduce #13011 on the pinned source');

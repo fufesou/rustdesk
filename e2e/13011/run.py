@@ -1,6 +1,7 @@
 """Run only on a disposable macOS host. No desktop images or session logs leave it."""
 
 import os
+from contextlib import contextmanager
 from pathlib import Path
 import subprocess
 import sys
@@ -9,6 +10,35 @@ import sys
 ROOT = Path(__file__).resolve().parents[2]
 FLUTTER = ROOT / "app/flutter"
 TEST = "issue13011_ipad_pointer_test.dart"
+TARGET = r"""import AppKit
+
+func record(_ event: String) {
+    print(event)
+    fflush(stdout)
+}
+
+final class Target: NSView {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func mouseDown(with event: NSEvent) { record("down") }
+    override func mouseUp(with event: NSEvent) { record("up") }
+}
+
+let app = NSApplication.shared
+app.setActivationPolicy(.accessory)
+guard let screen = NSScreen.main, CGPreflightPostEventAccess() else {
+    fputs("A GUI session with event posting access is required\n", stderr)
+    exit(1)
+}
+let window = NSWindow(contentRect: screen.visibleFrame, styleMask: [.borderless],
+                      backing: .buffered, defer: false)
+window.contentView = Target(frame: window.contentLayoutRect)
+window.level = .floating
+window.makeKeyAndOrderFront(nil)
+app.activate(ignoringOtherApps: true)
+DispatchQueue.main.async { record("ready") }
+app.run()
+"""
+
 SURFACE = """import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -82,6 +112,22 @@ def prepare():
     (FLUTTER / "test" / TEST).write_text(test)
 
 
+@contextmanager
+def target(temp):
+    source = temp / "target.swift"
+    binary = temp / "target"
+    source.write_text(TARGET)
+    subprocess.run(["xcrun", "swiftc", str(source), "-o", str(binary)], check=True)
+    with (temp / "target.txt").open("wb") as output, subprocess.Popen([binary], stdout=output) as app:
+        try:
+            yield
+            if app.poll() is not None:
+                raise RuntimeError(f"AppKit target exited with {app.returncode}")
+        finally:
+            app.terminate()
+            app.wait(timeout=10)
+
+
 def measure():
     sys.path.insert(0, str(ROOT / "fixture/e2e"))
     from desktop import ROOT as temp, TRACE, host, observe
@@ -90,9 +136,16 @@ def measure():
                "-r", "expanded", f"test/{TEST}"]
     env = dict(os.environ, TRACE_DIR=str(TRACE), ISSUE13011="replay")
     log = temp / "controller.log"
-    with host(), log.open("wb") as output:
+    with host(), target(temp), log.open("wb") as output:
         with subprocess.Popen(command, cwd=FLUTTER, env=env, stdout=output, stderr=subprocess.STDOUT) as client:
             observe(client)
+    events = (TRACE / "mouse-order.txt").read_text().splitlines()
+    edges = [line.split()[0] for line in events if line.startswith(("down ", "up "))]
+    clicks = (temp / "target.txt").read_text().splitlines()
+    with Path(env["RESULTS"]).open("a") as output:
+        print("Mac cursor x:", [line.split()[-1] for line in events if line.startswith("move ")], file=output)
+        print(f"macOS CoreGraphics button transitions: {edges}", file=output)
+        print(f"AppKit target: {clicks}", file=output)
     if client.returncode:
         for line in log.read_text(errors="replace").splitlines():
             if any(tag in line for tag in ("Error:", "Expected:", "Actual:", "Which:", "Exception:",
@@ -100,12 +153,8 @@ def measure():
                                            "assertion", "was thrown", "runner_surface.dart:", TEST + ":")):
                 print(line[:300])
         raise RuntimeError(f"Flutter exited with {client.returncode}")
-    edges = [line.split()[0] for line in (TRACE / "mouse-order.txt").read_text().splitlines()
-             if line.startswith(("down ", "up "))]
-    with Path(env["RESULTS"]).open("a") as output:
-        print(f"macOS CoreGraphics button transitions: {edges}", file=output)
-    if edges != ["down", "up"]:
-        raise AssertionError("Expected one observed left click on the Mac")
+    if clicks != ["ready", "down", "up"]:
+        raise AssertionError("Expected one left click in the Mac target window")
 
 
 if __name__ == "__main__":
