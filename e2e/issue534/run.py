@@ -19,7 +19,7 @@ use audio_playback::{AudioPlaybackConfig, AudioPlaybackWriter as Writer};
 
 fn open(pcm: &AudioBuffer, format: Format) -> Writer {
     let config = AudioPlaybackConfig { sample_rate: format.hz, channels: format.channels };
-    Writer::new(config, pcm.0.clone(), pcm.3.clone()).unwrap()
+    Writer::new(config, pcm.0.clone(), pcm.GENERATION.clone()).unwrap()
 }
 """
 # Before #16095 the output was an inline CPAL closure. Only test a non-empty
@@ -45,6 +45,11 @@ def git(*args):
     return subprocess.check_output(["git", *args], text=True, timeout=TIMEOUT)
 
 
+def native_writer(client):
+    field, = re.findall(r"let discontinuity_generation = self\.audio_buffer\.(\d+)\.clone\(\);", client)
+    return WRITER.replace("GENERATION", field)
+
+
 def historical(name, sha):
     if not re.fullmatch("[0-9a-f]{40}", sha):
         raise ValueError("Expected a full Git commit ID")
@@ -62,7 +67,7 @@ def historical(name, sha):
         return code + QUEUE_ONLY
     writer = git("show", f"{sha}:src/client/audio_playback.rs")
     writer = writer[:writer.index('#[cfg(test)]\n#[path = "audio_playback_tests.rs"]')]
-    return code + "\nmod audio_playback {\n" + writer + "\n}\n" + WRITER
+    return code + "\nmod audio_playback {\n" + writer + "\n}\n" + native_writer(client)
 
 
 def suite(name, source, affected):
@@ -88,7 +93,8 @@ def prepare(sha, baseline):
         controls["master"] = baseline
     cases = [suite(name, historical(name, rev), True) for name, rev in controls.items()]
     name = "master" if sha == baseline else "candidate"
-    cases.append(suite(name, "use super::{audio_playback, AudioBuffer};\n" + WRITER, sha == baseline))
+    writer = native_writer(Path("src/client.rs").read_text())
+    cases.append(suite(name, "use super::{audio_playback, AudioBuffer};\n" + writer, sha == baseline))
     with Path("src/client.rs").open("a") as app:
         app.writelines(cases)
     with Path("src/client/tests/audio_state_tests.rs").open("a") as state_tests:
