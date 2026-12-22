@@ -13,7 +13,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  MSI_SOURCE: &pr '05d7587fa09f6032b76b67859864e640f1932af5'
+  MSI_SOURCE: &pr '4d7f6e58340dab01353a013fbfdbb73ff64ccb65'
 
 defaults:
   run:

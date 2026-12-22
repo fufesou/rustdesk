@@ -54,6 +54,9 @@ public sealed class InstallerWindow {
             throw new InvalidOperationException("Cannot raise the wizard");
         if (!RedrawWindow(Handle, IntPtr.Zero, IntPtr.Zero, Invalidate | AllChildren | UpdateNow))
             throw new InvalidOperationException("Cannot repaint the wizard");
+        // The dialog belongs to another process. Let the title's transparent label finish painting.
+        const int PaintIntervalMs = 250;
+        System.Threading.Thread.Sleep(PaintIntervalMs);
         var rect = GetBounds(true);
         var source = GetDC(Handle);
         if (source == IntPtr.Zero) throw new InvalidOperationException("Cannot read the wizard window");
