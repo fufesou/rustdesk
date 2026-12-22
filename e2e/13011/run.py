@@ -115,6 +115,12 @@ def prepare():
     flags = replace_once(flags, "isDesktop_ = Platform.isWindows || Platform.isMacOS || Platform.isLinux;",
                          "isDesktop_ = false;")
     native.write_text(flags)
+    # Both processes share the runner's Mac preferences. The iOS receiver's
+    # startup write would disable input on the separate Mac under test.
+    server = FLUTTER / "lib/models/server_model.dart"
+    write = "bind.mainSetOption(key: kOptionEnableKeyboard, value: 'N');"
+    server.write_text(replace_once(server.read_text(), "if (isIOS) {\n      " + write,
+                                   "if (isIOS && !isTest) {\n      " + write))
     page = (FLUTTER / "lib/mobile/pages/remote_page.dart").read_text()
     (FLUTTER / "test/runner_surface.dart").write_text(surface(page))
     test = (ROOT / "flutter/test" / TEST).read_text()
