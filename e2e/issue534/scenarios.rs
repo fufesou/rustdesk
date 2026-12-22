@@ -1,0 +1,116 @@
+const REPRESENTATIVE_RATES: [u32; 2] = [44_100, 48_000];
+const CHANNEL_COUNTS: [usize; 2] = [1, 2];
+const BURST: usize = 30;
+const JITTER: usize = 15;
+const DROPPED: usize = 5;
+const REPEATS: usize = 10;
+const SHORT_STALL: usize = 3;
+const MEDIA_MINUTES: usize = 10;
+const SECONDS_PER_MINUTE: usize = 60;
+const CLOCK_SECONDS: usize = 38;
+
+fn verify_lag(stream: &Stream, event: &str, excess: usize) {
+    let lag = stream.lag_ms();
+    let Format { hz, channels } = stream.format;
+    println!("issue534 {LABEL} {event} hz={hz} channels={channels} lag_ms={lag}");
+    if AFFECTED {
+        assert_eq!(lag, excess * BLOCK_MS);
+    } else {
+        assert!(lag <= MAX_LAG_MS, "stale audio after {event}: {lag} ms");
+    }
+}
+
+#[test]
+fn delayed_packets_and_missing_packets() {
+    for hz in REPRESENTATIVE_RATES {
+        for channels in CHANNEL_COUNTS {
+            let mut stream = Stream::new(Format { hz, channels });
+            stream.advance(SECOND);
+            for _ in 0..DROPPED {
+                stream.sent += 1;
+                stream.consume();
+            }
+            assert!(stream.output.iter().all(|value| *value == 0.0));
+            stream.advance(SECOND);
+            assert_eq!(stream.lag_ms(), 0, "loss was mistaken for delayed audio");
+            for _ in 0..BURST {
+                stream.consume();
+            }
+            for _ in 0..BURST {
+                stream.submit();
+            }
+            stream.advance(RECOVERY_BLOCKS);
+            verify_lag(&stream, "delayed_burst", BURST);
+        }
+    }
+}
+
+#[test]
+fn repeated_short_stalls_do_not_affect_the_other_stream() {
+    let mut stalled = Stream::new(STEREO);
+    let mut other = Stream::new(Format {
+        hz: 44_100,
+        channels: 1,
+    });
+    for _ in 0..REPEATS {
+        for _ in 0..SHORT_STALL {
+            stalled.submit();
+            other.advance(1);
+        }
+        stalled.advance(SECOND / REPEATS);
+        other.advance(SECOND / REPEATS);
+        assert_eq!(other.lag_ms(), 0);
+    }
+    stalled.advance(RECOVERY_BLOCKS);
+    verify_lag(&stalled, "repeated_stalls", REPEATS * SHORT_STALL);
+}
+
+#[test]
+fn jitter_that_drains_preserves_every_block() {
+    let mut stream = Stream::new(STEREO);
+    for _ in 0..REPEATS {
+        for _ in 0..JITTER {
+            stream.submit();
+        }
+        for remaining in (0..JITTER).rev() {
+            stream.consume();
+            assert_eq!(stream.lag_ms(), remaining * BLOCK_MS);
+        }
+    }
+}
+
+#[test]
+fn ten_minutes_of_uninterrupted_media() {
+    let mut stream = Stream::new(STEREO);
+    for _ in 0..MEDIA_MINUTES * SECONDS_PER_MINUTE * SECOND {
+        stream.advance(1);
+        assert_eq!(stream.lag_ms(), 0);
+    }
+}
+
+// Run this case in its own process so the old shared 12 s timer starts fresh.
+#[test]
+fn wall_clock_recovery() {
+    use std::time::{Duration, Instant};
+    let mut stream = Stream::new(STEREO);
+    let start = Instant::now();
+    for index in 0..CLOCK_SECONDS * SECOND {
+        let due = Duration::from_millis((index * BLOCK_MS) as u64);
+        std::thread::sleep(due.saturating_sub(start.elapsed()));
+        stream.submit();
+        if !(SECOND..2 * SECOND).contains(&index) {
+            stream.consume();
+        }
+        if (index + 1) % SECOND == 0 {
+            let second = (index + 1) / SECOND;
+            let lag = stream.lag_ms();
+            println!("issue534 {LABEL} elapsed_s={second} lag_ms={lag}");
+            if second >= 4 && !AFFECTED {
+                assert!(lag <= MAX_LAG_MS);
+            }
+        }
+    }
+    if AFFECTED {
+        assert!(stream.lag_ms() > MAX_LAG_MS);
+    }
+}

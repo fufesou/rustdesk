@@ -67,6 +67,8 @@ def historical(name, sha):
 
 def suite(name, source, affected):
     render = (HERE / "render.rs").read_text()
+    if name in ("master", "candidate"):
+        render += (HERE / "scenarios.rs").read_text()
     return f"""
     #[cfg(test)]
     mod issue534_{name} {{
@@ -89,6 +91,8 @@ def prepare(sha, baseline):
     cases.append(suite(name, "use super::{audio_playback, AudioBuffer};\n" + WRITER, sha == baseline))
     with Path("src/client.rs").open("a") as app:
         app.writelines(cases)
+    with Path("src/client/tests/audio_state_tests.rs").open("a") as state_tests:
+        state_tests.write("\n" + (HERE / "format.rs").read_text())
     return {**controls, name: sha}
 
 
@@ -102,8 +106,8 @@ def build():
     return binary
 
 
-def run(binary, pattern):
-    args = [binary, pattern, "--nocapture", "--test-threads=1"]
+def run(binary, pattern, *extra):
+    args = [binary, pattern, "--nocapture", "--test-threads=1", *extra]
     result = subprocess.run(args, timeout=TIMEOUT, stdout=subprocess.PIPE, text=True)
     print(result.stdout, flush=True)
     result.check_returncode()
@@ -122,10 +126,15 @@ def main():
             print(f"\n{name} {sha}", file=report)
         print("\nThe pre-16095 control exercises only the populated queue.", file=report)
         binary = build()
-        metrics = run(binary, "issue534_")
+        metrics = run(binary, "issue534_", "--skip", "wall_clock_recovery",
+                      "--skip", "ten_minutes_of_uninterrupted_media")
         for name in manifest:
             if sum(line.startswith(f"issue534 {name} stall_ms=") for line in metrics) != 3:
                 raise RuntimeError(f"Missing stall measurements for {name}")
+        for name in ("master", "candidate"):
+            if name in manifest:
+                run(binary, f"issue534_{name}::ten_minutes_of_uninterrupted_media")
+                metrics.extend(run(binary, f"issue534_{name}::wall_clock_recovery"))
         print("\n" + "\n".join(f"    {line}" for line in metrics), file=report)
         run(binary, "audio_")
 
