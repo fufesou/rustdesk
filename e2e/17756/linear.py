@@ -1,6 +1,7 @@
 import json
 import os
 import subprocess
+import sys
 import time
 from contextlib import contextmanager
 from pathlib import Path
@@ -77,5 +78,37 @@ def verify_native():
         raise RuntimeError('Invalid unshifted control')
 
 
+def capture(label):
+    trace = ROOT / f'flutter-{label}.log'
+    bundle = ROOT / 'shift_probe/build/macos/Build/Products/Release/shift_probe.app'
+    with running([bundle / 'Contents/MacOS/shift_probe'], trace) as process:
+        deadline = time.monotonic() + DEADLINE
+        while 'probe ready' not in trace.read_text():
+            if time.monotonic() > deadline or process.poll() is not None:
+                raise RuntimeError('Flutter window failed to start')
+            time.sleep(0.1)
+        script = ('import AppKit\n'
+                  f'let app = NSRunningApplication(processIdentifier: {process.pid})!\n'
+                  'guard app.activate(options: [.activateIgnoringOtherApps]) else {exit(1)}')
+        subprocess.run(['xcrun', 'swift', '-e', script], check=True, timeout=60)
+        time.sleep(SETTLE)
+        subprocess.run([ROOT / 'notch'], check=True, timeout=DEADLINE)
+        time.sleep(SETTLE)
+    rows = [line[6:] for line in trace.read_text().splitlines()
+            if line.startswith(('probe wheel ', 'probe shift '))]
+    print(label, rows)
+    wheels = [line.split() for line in rows if line.startswith('wheel ')]
+    if len(wheels) != 4 or not any(line.startswith('shift true ') for line in rows):
+        raise RuntimeError('Expected a native Shift press and four Flutter wheel events')
+    if not any(line.startswith('shift false ') for line in rows):
+        raise RuntimeError('Missing Flutter Shift release')
+    (ROOT / f'{label}.events').write_text('\n'.join(rows) + '\n')
+
+
 if __name__ == '__main__':
-    verify_native()
+    if sys.argv[1:] == ['capture']:
+        capture('off')
+        with linear():
+            capture('on')
+    else:
+        verify_native()

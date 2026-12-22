@@ -121,6 +121,26 @@ jobs:
           ditto lmdisk/LinearMouse.app LinearMouse.app
       - name: Verify native wheel transformation before testing RustDesk
         run: python3 -u e2e/17756/linear.py
+      - name: Diagnose LinearMouse permission checks
+        if: failure()
+        run: |
+          /usr/bin/log show --last 2m --info --style compact --predicate 'process == "LinearMouse" AND eventMessage BEGINSWITH "Permission check:"'
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2
+        with:
+          channel: stable
+          flutter-version: '3.44.9'
+      - name: Capture Shift transitions and deltas in a native Flutter window
+        run: |
+          flutter create --platforms=macos --no-pub "$RUNNER_TEMP/shift_probe"
+          cp e2e/17756/capture.dart "$RUNNER_TEMP/shift_probe/lib/"
+          (cd "$RUNNER_TEMP/shift_probe" && flutter build macos --release --target lib/capture.dart)
+          python3 -u e2e/17756/linear.py capture
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: native-shift
+          path: ${{ runner.temp }}/*.events
+          retention-days: 7
+          if-no-files-found: error
 
   scroll:
     if: github.repository == 'fufesou/rustdesk' && !contains(github.event.head_commit.message, '[build]') && !contains(github.event.head_commit.message, '[linear]')
