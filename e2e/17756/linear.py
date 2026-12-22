@@ -1,5 +1,6 @@
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -52,7 +53,7 @@ def linear():
             if proc.poll() is not None:
                 raise RuntimeError(f'LinearMouse failed to start ({proc.returncode})')
             first_delivery()
-            yield
+            yield proc
     for prefix in prefixes:
         count = sum(prefix in line for line in trace.read_text().splitlines()
                     if 'predicate' not in line and 'Filtering' not in line)
@@ -67,10 +68,19 @@ def linear():
                 print(line[line.index(key):][:250])
 
 
+def start_target(log):
+    deadline = time.monotonic() + DEADLINE
+    while 'offset ' not in log.read_text():
+        if time.monotonic() >= deadline:
+            raise TimeoutError('AppKit window did not become ready')
+        time.sleep(0.1)
+    time.sleep(SETTLE)
+
+
 def first_delivery():
     log = ROOT / 'first-delivery.log'
     with running([ROOT / 'target'], log):
-        time.sleep(SETTLE)
+        start_target(log)
         subprocess.run([ROOT / 'notch', '--first'], check=True, timeout=DEADLINE)
         time.sleep(FIRST_DELIVERY)
     print('First delivery:', [row for row in log.read_text().splitlines() if row.startswith('received ')])
@@ -79,7 +89,7 @@ def first_delivery():
 def native(label):
     trace = ROOT / f'{label}.txt'
     with running([ROOT / 'target'], trace):
-        time.sleep(SETTLE)
+        start_target(trace)
         subprocess.run([ROOT / 'notch'], check=True, timeout=DEADLINE)
         time.sleep(SETTLE)
     events = []
@@ -92,6 +102,24 @@ def native(label):
     return events
 
 
+def diagnose_delivery(process):
+    snapshot = ROOT / 'lm.sample'
+    result = subprocess.run(['/usr/bin/sample', str(process.pid), '1', '20', '-file', snapshot],
+                            capture_output=True, timeout=DEADLINE)
+    print('LinearMouse sample status:', result.returncode)
+    if result.returncode:
+        return
+    # Restrict output to symbols, excluding addresses, paths and process details.
+    symbols = set()
+    for line in snapshot.read_text(errors='replace').splitlines():
+        if 'Binary Images:' in line:
+            break
+        match = re.search(r'\d+ ([\w.:_$-]+).*? \(in ([\w.-]+)\)', line)
+        if match and match.groups() not in symbols:
+            print('frame', *match.groups())
+            symbols.add(match.groups())
+
+
 def verify_native():
     if os.environ.get('RUNNER_ENVIRONMENT') != 'github-hosted':
         raise RuntimeError('Use a disposable GitHub runner')
@@ -99,8 +127,10 @@ def verify_native():
     with CONFIG.open('x') as config:
         json.dump({'schemes': [{'scrolling': SCROLLING}]}, config)
     baseline = native('off')
-    with linear():
+    with linear() as process:
         transformed = native('on')
+        if not any(abs(x) == 36 for x, _, _ in transformed):
+            diagnose_delivery(process)
     if len(baseline) != 4 or len(transformed) != 4:
         raise RuntimeError('Expected four native wheel events per profile')
     if not all(event[2] for event in baseline[1:3]):
