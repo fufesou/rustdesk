@@ -1,4 +1,4 @@
-name: SDDM Wayland mixed German public input 17744
+name: SDDM Wayland German first character and Caps Lock 17744
 on:
   push:
     branches: [e2e/17744-sddm-mixed-field]
@@ -19,11 +19,15 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        layout: [de-xenv, de-logout, de-direct]
+        include:
+          - {layout: de, caps: 'off'}
+          - {layout: de, caps: 'on'}
+          - {layout: de-logout, caps: 'on'}
     env:
-      SOURCE: '24a4bf94805e6c6e7d8f71387396c01bb0f1f2c4'
-      BUILD: '50829174783'
+      SOURCE: '072099e71054f1e99617fd0909247ab769208d18'
+      BUILD: '50983839476'
       LAYOUT: ${{ matrix.layout }}
+      CAPS_LOCK: ${{ matrix.caps }}
       PR118_BACKEND: installed-wayland
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
@@ -69,9 +73,7 @@ jobs:
           sudo setfacl -m "u:$(id -u):rw" /dev/kvm
           fixture=guest/e2e/pr118
           cp e2e/17744/guest_desktop.sh "$fixture/"
-          if [[ $LAYOUT == us-sway ]]; then
-            sed -i 's| -display none | -display none -monitor unix:$state/monitor,server=on,wait=off |' "$fixture/boot_guest.sh"
-          fi
+          sed -i 's| -display none | -display none -monitor unix:$state/monitor,server=on,wait=off |' "$fixture/boot_guest.sh"
           sed -i 's/^image=noble-/image=resolute-/; s|cloud-images.ubuntu.com/noble/current|cloud-images.ubuntu.com/resolute/current|; s/guest_desktop.sh \$mode \$desktop/guest_desktop.sh $mode $desktop $LAYOUT/' "$fixture/boot_guest.sh"
           bash "$fixture/boot_guest.sh" "$RUNNER_TEMP/guest" "$RUNNER_TEMP/host/"*.deb legacy
       - name: Check the text on the remote greeter over a real Legacy session
@@ -81,24 +83,17 @@ jobs:
           PYTHONPATH="$deps" python3 -m grpc_tools.protoc -Ilibs/base/protos "--python_out=$deps" libs/base/protos/message.proto
           export PYTHONPATH="$deps:$GITHUB_WORKSPACE/controller/e2e/pr116:$GITHUB_WORKSPACE/inputs/e2e/pr120"
           state="$RUNNER_TEMP/guest"
-          cycles=1
-          if [[ $LAYOUT == de-logout || $LAYOUT == de-direct ]]; then
-            cycles=5
-          fi
-          for ((cycle=1; cycle<=cycles; cycle++)); do
-            if ((cycles > 1)); then
-              echo "Plasma Wayland logout $cycle of $cycles ($LAYOUT)"
-              ssh -i "$state/key" -p 2222 -o BatchMode=yes -o ConnectTimeout=5 -o StrictHostKeyChecking=yes \
-                -o "UserKnownHostsFile=$state/known_hosts" e2e@127.0.0.1 \
-                "bash /mnt/pr118/guest_desktop.sh legacy wayland $LAYOUT cycle"
-            fi
-            input_result=0
-            python3 e2e/17744/legacy.py || input_result=$?
+          if [[ $LAYOUT == de-logout ]]; then
             ssh -i "$state/key" -p 2222 -o BatchMode=yes -o ConnectTimeout=5 -o StrictHostKeyChecking=yes \
               -o "UserKnownHostsFile=$state/known_hosts" e2e@127.0.0.1 \
-              "bash /mnt/pr118/guest_desktop.sh legacy wayland $LAYOUT check-listener"
-            if ((input_result)); then exit "$input_result"; fi
-          done
+              "bash /mnt/pr118/guest_desktop.sh legacy wayland $LAYOUT cycle"
+          fi
+          input_result=0
+          python3 -u e2e/17744/legacy.py || input_result=$?
+          ssh -i "$state/key" -p 2222 -o BatchMode=yes -o ConnectTimeout=5 -o StrictHostKeyChecking=yes \
+            -o "UserKnownHostsFile=$state/known_hosts" e2e@127.0.0.1 \
+            "bash /mnt/pr118/guest_desktop.sh legacy wayland $LAYOUT check-listener"
+          exit "$input_result"
       - name: Collect only allowlisted guest diagnostics
         if: always()
         run: |

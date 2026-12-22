@@ -173,6 +173,37 @@ PY
     echo "PASS: SDDM listener stayed active throughout the input test"
     exit 0
 fi
+if [[ ${4:-} == caps ]]; then
+    expected=${5:?}
+    [[ $expected == on || $expected == off ]]
+    # evtest --query checks the same kernel LED bit as get_led_state().
+    for name in "AT Translated Set 2 keyboard" "RustDesk UInput Keyboard"; do
+        devices=()
+        for event in /sys/class/input/event*; do
+            if [[ $(cat "$event/device/name") == "$name" ]]; then
+                devices+=("/dev/input/${event##*/}")
+            fi
+        done
+        if (( ${#devices[@]} != 1 )); then
+            echo "Expected one $name, found ${#devices[@]}" >&2
+            exit 1
+        fi
+        for attempt in {1..30}; do
+            status=0
+            sudo evtest --query "${devices[0]}" EV_LED LED_CAPSL || status=$?
+            case $status in
+                0) observed=off ;;
+                10) observed=on ;;
+                *) echo "LED query failed for $name" >&2; exit "$status" ;;
+            esac
+            if [[ $observed == "$expected" ]]; then break; fi
+            sleep 0.1
+        done
+        echo "$name Caps Lock observed=$observed expected=$expected"
+        [[ $observed == "$expected" ]]
+    done
+    exit 0
+fi
 if [[ ${4:-} == devices ]]; then
     sudo -u sddm python3 - <<'PY'
 import json, os, pathlib, subprocess
@@ -193,7 +224,7 @@ if [[ ${4:-} == cycle ]]; then
 fi
 sudo apt-get update -qq
 install_packages sddm kwin-wayland qt6-wayland qml6-module-qtquick qml6-module-qtqml-workerscript \
-    dbus-x11 libgl1-mesa-dri libayatana-appindicator3-1
+    dbus-x11 libgl1-mesa-dri libayatana-appindicator3-1 evtest
 dpkg-query -W sddm kwin-wayland
 compositor="kwin_wayland --no-lockscreen --no-global-shortcuts"
 if [[ $scenario == us-sway ]]; then
@@ -254,9 +285,10 @@ import QtQuick 2.15
 Rectangle {
     width: 1024
     height: 768
-    readonly property string sample: "ÄÖÜäöüß-/yz@"
+    readonly property string sample: "ßäöü-/yz@"
     color: !field.activeFocus ? "yellow" : field.text === "" ? "#00ff00" :
-           field.text === sample ? "#ff00ff" : sample.indexOf(field.text) === 0 ? "#0000ff" : "#ff0000"
+           field.text === sample.slice(0, 1) ? "#0000ff" : field.text === sample ? "#ff00ff" :
+           sample.indexOf(field.text) === 0 ? "#00ffff" : "#ff0000"
     TextInput {
         id: field
         onTextChanged: {
