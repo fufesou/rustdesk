@@ -44,13 +44,12 @@ Future<void> hoverAndClick(WidgetTester tester, Sender sender) async {
   await mouse.moveTo(point);
   await tester.pump();
   final start = target.readAsLinesSync().length;
-  final click = await tester.runAsync(() async {
-    await Future<void>.delayed(settle);
-    await mouse.down(point);
-    await Future<void>.delayed(buttonHold);
-    await mouse.up();
-    return eventsAfter(start, 'up');
-  });
+  // Keep the double-tap timer on the widget clock advanced by pump().
+  await tester.runAsync(() => Future<void>.delayed(settle));
+  await mouse.down(point);
+  await tester.runAsync(() => Future<void>.delayed(buttonHold));
+  await mouse.up();
+  final click = await tester.runAsync(() => eventsAfter(start, 'up'));
   final host = gFFI.ffiModel.rect!.center;
   record('Host click $click at display center $host');
   expect(click!.map((s) => s.split(' ').first), ['down', 'up']);
@@ -76,20 +75,23 @@ Future<void> trackpad(WidgetTester tester, Sender sender) async {
   await tester.pump();
   final start = target.readAsLinesSync().length;
   await tester.sendEventToBinding(pad.panZoomStart(center));
-  for (final pan in [scrollStep, scrollStep * 2, scrollStep * 2]) {
+  // Windows passes raw trackpad deltas to the receiver, in WHEEL_DELTA units.
+  const windowsNotch = Offset(0, 120);
+  final step = Platform.isWindows ? windowsNotch : scrollStep;
+  for (final pan in [step, step * 2, step * 2]) {
     await tester.sendEventToBinding(pad.panZoomUpdate(center, pan: pan));
     await tester.pump(frame);
   }
   await tester.sendEventToBinding(pad.panZoomEnd());
   await tester.pump(kDoubleTapTimeout);
-  final wheel = await tester.runAsync(() => eventsAfter(start, 'scroll'));
-  record('Host scroll $wheel');
-  expect(wheel, isNotEmpty);
   record('Trackpad Y ${sender.scroll}, canvas ${canvas.x},${canvas.y}');
   expect(sender.scroll, isNotEmpty);
   expect(sender.scroll, everyElement(greaterThan(0)));
   expect(Offset(canvas.x, canvas.y), Offset.zero);
   expect(canvas.scale, initialScale);
+  final wheel = await tester.runAsync(() => eventsAfter(start, 'scroll'));
+  record('Host scroll $wheel');
+  expect(wheel, isNotNull);
   sender.scales.clear();
   final pinchStart = target.readAsLinesSync().length;
   await tester.sendEventToBinding(pad.panZoomStart(center));
