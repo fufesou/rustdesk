@@ -1,0 +1,59 @@
+diff --git a/src/server/connection/windows_mouse.rs b/src/server/connection/windows_mouse.rs
+index 776bff2471f84223db7d7f9db6c1e68cb6c6fa7f..31cb166c00ee0bcb0e0f3dd000cc304c18e637be 100644
+--- a/src/server/connection/windows_mouse.rs
++++ b/src/server/connection/windows_mouse.rs
+@@ -6,11 +6,12 @@ use std::{
+ };
+
+ // Limit each drain to one millisecond's worth of 8 kHz samples so continuous input keeps moving.
+-const MAX_MOVES_PER_BATCH: usize = 4;
++const MAX_MOVES_PER_BATCH: usize = 8;
+
+ pub(super) struct InputReceiver {
+     receiver: Receiver<MessageInput>,
+     pending: Option<MessageInput>,
++    drag_tail: Option<InputMouse>,
+ }
+
+ fn same_motion(a: &InputMouse, b: &InputMouse) -> bool {
+@@ -25,6 +26,7 @@ impl InputReceiver {
+         Self {
+             receiver,
+             pending: None,
++            drag_tail: None,
+         }
+     }
+
+@@ -32,6 +34,9 @@ impl InputReceiver {
+         &mut self,
+         timeout: Duration,
+     ) -> Result<MessageInput, RecvTimeoutError> {
++        if let Some(tail) = self.drag_tail.take() {
++            return Ok(MessageInput::Mouse(tail));
++        }
+         let mut event = match self.pending.take() {
+             Some(event) => event,
+             None => self.receiver.recv_timeout(timeout)?,
+@@ -45,7 +50,13 @@ impl InputReceiver {
+         // Never wait for another position or skip the target of a click, wheel or key.
+         for next in self.receiver.try_iter().take(MAX_MOVES_PER_BATCH - 1) {
+             match next {
+-                MessageInput::Mouse(m) if same_motion(mouse, &m) => *mouse = m,
++                MessageInput::Mouse(m) if same_motion(mouse, &m) => {
++                    if mouse.msg.mask >> 3 == 0 {
++                        *mouse = m;
++                    } else {
++                        self.drag_tail = Some(m);
++                    }
++                }
+                 other => {
+                     self.pending = Some(other);
+                     break;
+@@ -96,6 +107,6 @@ mod tests {
+         while let Ok(MessageInput::Mouse(event)) = input.recv_timeout(Duration::ZERO) {
+             events.push((event.msg.mask, event.msg.x));
+         }
+-        assert_eq!(events, [down, drop_at, up, target, down, up]);
++        assert_eq!(events, [down, (drag, 510), drop_at, up, target, down, up]);
+     }
+ }

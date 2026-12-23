@@ -1,0 +1,13 @@
+diff --git a/src/server/connection/windows_mouse.rs b/src/server/connection/windows_mouse.rs
+index a4e4b8bb18bd41e36eac87314f1e3bb8715851ed..776bff2471f84223db7d7f9db6c1e68cb6c6fa7f 100644
+--- a/src/server/connection/windows_mouse.rs
++++ b/src/server/connection/windows_mouse.rs
+@@ -6,7 +6,7 @@ use std::{
+ };
+
+ // Limit each drain to one millisecond's worth of 8 kHz samples so continuous input keeps moving.
+-const MAX_MOVES_PER_BATCH: usize = 8;
++const MAX_MOVES_PER_BATCH: usize = 4;
+
+ pub(super) struct InputReceiver {
+     receiver: Receiver<MessageInput>,
