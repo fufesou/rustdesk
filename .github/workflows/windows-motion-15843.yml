@@ -98,6 +98,15 @@ jobs:
           path: app
           submodules: recursive
           persist-credentials: false
+      - name: Supply the x64 Sciter runtime for the test build's connection manager
+        if: env.PROFILE_MOTION == 'true'
+        run: |
+          $sdk = '1c6b588cd090506d4b044dead06d7eae6e2235b7'
+          $out = New-Item -ItemType Directory -Path app/target/release
+          $dll = Join-Path $out.FullName 'sciter.dll'
+          Invoke-WebRequest "https://raw.githubusercontent.com/c-smile/sciter-sdk/$sdk/bin.win/x64/sciter.dll" -OutFile $dll
+          $hash = (Get-FileHash $dll -Algorithm SHA256).Hash
+          if ($hash -ne '4d97528e157c55ef1fabe9e37a9697116ab66660d7da6163f90a3a7abf80dd56') { throw "Unexpected Sciter SHA256 $hash" }
       - uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9
         if: env.PROFILE_MOTION == 'true'
         with:
@@ -119,11 +128,12 @@ jobs:
           python e2e/win_timing.py prepare
           cd app
           git diff --stat
+          python -X utf8 res/inline-sciter.py
           "$VCPKG_ROOT/vcpkg" install --classic --triplet x64-windows-static \
             --overlay-ports="$PWD/res/vcpkg" aom libvpx libyuv opus
-          cargo build --locked --release --bin rustdesk \
+          cargo build --locked --release --bin rustdesk --features inline \
             --config profile.release.lto=false --config profile.release.codegen-units=16
-          sha256sum target/release/rustdesk.exe
+          sha256sum target/release/{rustdesk.exe,sciter.dll}
           echo "OTHER_HOST=$(cygpath -w "$PWD/target/release/rustdesk.exe")" >> "$GITHUB_ENV"
           echo "OTHER_VERSION=1.4.9" >> "$GITHUB_ENV"
       - name: Drive the native Flutter viewer on the isolated Windows desktop
