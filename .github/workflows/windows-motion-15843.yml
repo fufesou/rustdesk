@@ -26,6 +26,8 @@ jobs:
       SOURCE_MOTION: ${{ contains(github.event.head_commit.message, '[source]') }}
       COMPARE_MOTION: ${{ contains(github.event.head_commit.message, '[win-pair]') }}
       TRACE_REPLAY: ${{ contains(github.event.head_commit.message, '[replay]') }}
+      POLICY_TRIAL: ${{ contains(github.event.head_commit.message, '[win-policies]') }}
+      POLICY_RUNNER: ${{ matrix.runner }}
       PR80_VIEW: adaptive
       PR80_ZOOM: 'off'
     steps:
@@ -174,7 +176,9 @@ jobs:
             sha256sum target/release/{rustdesk.exe,sciter.dll}
           }
           build_receiver
-          if [[ "$COMPARE_MOTION" == true ]]; then
+          if [[ "$POLICY_TRIAL" == true ]]; then
+            source ../e2e/win_variants.sh
+          elif [[ "$COMPARE_MOTION" == true ]]; then
             test "$SOURCE_MOTION" = true
             [[ "$TRACE_REPLAY" == true || "$RUNNER_ARCH" == ARM64 ]]
             mkdir target/base
@@ -214,6 +218,11 @@ jobs:
           $PSNativeCommandUseErrorActionPreference = $true
           if ($env:SOURCE_MOTION -eq 'true' -and $env:RUNNER_ARCH -eq 'ARM64' -and $env:CURSOR_ONLY -ne 'true') {
             throw 'Only unpressed cursor motion is permitted in the Windows 11 comparison'
+          }
+          if ($env:POLICY_TRIAL -eq 'true') {
+            python -u e2e/win_matrix.py | Tee-Object -FilePath timing.log
+            python e2e/win_matrix.py verify
+            exit $LASTEXITCODE
           }
           if ($env:SOURCE_MOTION -eq 'true') {
             $env:HOST = $env:BASE_HOST
