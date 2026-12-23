@@ -184,11 +184,14 @@ jobs:
             [[ "$TRACE_REPLAY" == true || "$RUNNER_ARCH" == ARM64 ]]
             mkdir target/base
             cp target/release/{rustdesk.exe,sciter.dll} target/base/
-            git -C .. show HEAD:e2e/win-candidate.patch | git apply --index -
+            # The patches are incremental. Build only the final receiver (D) for this pair.
+            for patch in candidate b c d; do
+              git -C .. show "HEAD:e2e/win-$patch.patch" | git apply --index -
+            done
             git diff --cached --stat
             tree=$(git write-tree)
             echo "WIN candidate tree=$tree"
-            test "$tree" = ce81d068897cb35eac7eaa8187b58ac2e35f32fd
+            test "$tree" = 6ce6249314de137f3a78b483068d5bab60b712f6
             build_receiver
             if cmp -s target/{base,release}/rustdesk.exe; then
               echo "Receiver binaries unexpectedly identical" >&2
