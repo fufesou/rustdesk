@@ -92,6 +92,26 @@ class RecoveryTiming(unittest.TestCase):
             with self.subTest(length=length), self.assertRaisesRegex(AssertionError, "Multiple output gaps"):
                 markers.compare(self.reference, output, (PAUSE, CHECK))
 
+    def test_short_first_gap_between_windows_cannot_move_the_deadline(self):
+        source = markers.marked_tone() * CAPTURE_PERIODS
+        first = markers.MIN_GAP_MS * SAMPLES_PER_MS
+        second = STALL_MS * SAMPLES_PER_MS - first
+        later = PAUSE * markers.SAMPLES + 140 * SAMPLES_PER_MS
+        late_by = 200 * SAMPLES_PER_MS
+        delay = RESIDUAL_MS * SAMPLES_PER_MS
+        for ms in range(markers.WINDOW_MS):
+            stop = PAUSE * markers.SAMPLES + ms * SAMPLES_PER_MS
+            switch = stop + first + RECOVERY * markers.SAMPLES + late_by
+            output = source[:stop] + array("h", [0]) * first + source[stop:later - first]
+            output += array("h", [0]) * second + source[later - first:switch - first - second]
+            output += source[switch - delay:-delay]
+            with self.subTest(ms=ms), tempfile.TemporaryFile(buffering=0) as host, \
+                    tempfile.TemporaryFile(buffering=0) as viewer:
+                source.tofile(host)
+                output.tofile(viewer)
+                with self.assertRaisesRegex(AssertionError, "Multiple output gaps"):
+                    markers.compare_recordings(host, viewer, (PAUSE, CHECK))
+
     def test_truncated_last_period_is_rejected(self):
         latency = 1_300
         truncated = CHECK + latency // markers.WINDOW_MS + 2 * markers.PERIOD - 1

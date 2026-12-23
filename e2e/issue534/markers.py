@@ -93,11 +93,13 @@ def trace_delay(measure, resume):
               f"{' '.join(delays)}", flush=True)
 
 
-def compare(host_markers, viewer_markers, interval, *, baseline=False):
+def compare(host_markers, viewer_markers, interval, *, baseline=False, resume_window=None):
     host = [row[0] for row in host_markers]
     viewer = [row[0] for row in viewer_markers]
     before, after = interval
     gap, end = output_gap(viewer[before:after])
+    if resume_window is not None and end != resume_window:
+        raise AssertionError("Marker and PCM playback resume times differ")
     if not MIN_GAP_MS <= gap < PERIOD_MS // 2 or min(host[before:after]) < peers.SILENCE:
         raise AssertionError(f"Expected an output-only gap, measured {gap} ms")
     original = phase(viewer, before - PERIOD, "Android") / phase(host, before - PERIOD, "Linux")
@@ -187,21 +189,35 @@ def levels(recording, skip_samples=0):
     return result
 
 
+def resume_sample(pcm):
+    # A 40 ms interruption can contain only one full 20 ms marker window.
+    minimum = peers.RATE * MIN_GAP_MS // SECOND_MS
+    threshold = peers.SILENCE * peers.INT16
+    quiet = 0
+    resume = None
+    for index, sample in enumerate(pcm):
+        if abs(sample) < threshold:
+            quiet += 1
+            if quiet == minimum and resume is not None:
+                raise AssertionError("Multiple output gaps during one playback pause")
+            continue
+        if quiet >= minimum:
+            resume = index
+        quiet = 0
+    if resume is None:
+        raise AssertionError("Missing output interruption or playback resume")
+    return resume
+
+
 def compare_recordings(host, viewer, interval, *, baseline=False):
     before, after = interval
     viewer.seek(before * BYTES)
-    segment = [peers.sample_level(viewer, SAMPLES) for _ in range(after - before)]
-    gap, end = output_gap(segment)
-    if gap < MIN_GAP_MS or end == len(segment):
-        raise AssertionError("Missing output interruption or playback resume")
-    # Anchor both recordings to the first audible sample in the resume window.
-    # Otherwise the deadline can straddle the old and recovered audio.
-    viewer.seek((before + end) * BYTES)
-    resumed = array("h", viewer.read(BYTES))
-    offset = next((i for i, x in enumerate(resumed) if abs(x) >= peers.SILENCE * peers.INT16), None)
-    if offset is None:
-        raise AssertionError("Missing signal at playback resume")
-    return compare(levels(host, offset), levels(viewer, offset), interval, baseline=baseline)
+    pcm = array("h", viewer.read((after - before) * BYTES))
+    if len(pcm) != (after - before) * SAMPLES:
+        raise AssertionError("Incomplete interruption recording")
+    end, offset = divmod(resume_sample(pcm), SAMPLES)
+    return compare(levels(host, offset), levels(viewer, offset), interval,
+                   baseline=baseline, resume_window=end)
 
 
 def verify_recovery(pause, *, baseline):
