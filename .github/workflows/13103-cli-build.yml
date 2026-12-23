@@ -11,7 +11,7 @@ permissions:
 
 env:
   BASE: 1b88b99d94e8476cc77c8be356bcfd6c7bb91733
-  FIX: 62ae04a43227609766c588db44a959a4c37842f2
+  FIX: 6263a6cfd7d9bf903bb1d9bf8e98d4edbb1b3662
   BRIDGE_SOURCE: 36e587bdfff4bb1ece3cacb19e60fd0bca86a69c
   BRIDGE_RUN: '51026651353'
   HOMEBREW_NO_AUTO_UPDATE: '1'
@@ -22,7 +22,7 @@ defaults:
 
 jobs:
   build:
-    if: github.repository == 'fufesou/rustdesk' && !contains(github.event.head_commit.message, '[intel]')
+    if: github.repository == 'fufesou/rustdesk'
     name: ${{ matrix.image }} / ${{ matrix.revision }}
     runs-on: ${{ matrix.image }}
     timeout-minutes: 120
@@ -42,10 +42,6 @@ jobs:
             revision: fix
             target: x86_64-unknown-linux-gnu
             triplet: x64-linux
-          - image: macos-26
-            revision: fix
-            target: aarch64-apple-darwin
-            triplet: arm64-osx
     env:
       VCPKG_DEFAULT_HOST_TRIPLET: ${{ matrix.triplet }}
     steps: &build-steps
@@ -64,8 +60,8 @@ jobs:
           test "$(git rev-parse HEAD)" = "$SOURCE"
           echo "SOURCE=$SOURCE" >> "$GITHUB_ENV"
           if [[ "$SOURCE" == "$FIX" ]]; then
-            test "$(git rev-parse HEAD^)" = "$BASE"
-            git diff --exit-code "$BASE" HEAD -- . ':!src/core_main.rs' ':!src/core_main/connection_uri.rs'
+            git merge-base --is-ancestor "$BASE" HEAD
+            test "$(git diff --name-only "$BASE" HEAD)" = src/core_main.rs
           fi
           git diff --exit-code "$BRIDGE_SOURCE" "$BASE" -- . ':!libs/base/src/fs.rs' ':!src/ui_cm_interface.rs'
           producer="repos/$GITHUB_REPOSITORY/actions/runs/$BRIDGE_RUN"
@@ -208,7 +204,7 @@ jobs:
           retention-days: 7
 
   intel:
-    if: github.repository == 'fufesou/rustdesk' && contains(github.event.head_commit.message, '[intel]')
+    if: github.repository == 'fufesou/rustdesk'
     name: macos-26-intel / fix
     runs-on: macos-26-intel
     timeout-minutes: 120
