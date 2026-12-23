@@ -1,0 +1,125 @@
+diff --git a/src/server/connection.rs b/src/server/connection.rs
+index 853ce55599592e0a874d75e4e27a73cd5a4bba09..236116998a51dc96e2cd3fd1a68447dfd355bde0 100644
+--- a/src/server/connection.rs
++++ b/src/server/connection.rs
+@@ -80,6 +80,8 @@ mod linux_terminal;
+ mod trusted_devices;
+ #[cfg(any(windows, all(test, not(any(target_os = "android", target_os = "ios")))))]
+ mod windows_mouse;
++#[cfg(windows)]
++mod slow_probe;
+
+ const FAILURE_IDX_ID_WHITELIST: usize = 2;
+ // How long a rejection counts, so also how long a blocked address stays blocked. Longer
+@@ -1377,6 +1379,11 @@ impl Connection<'_> {
+     fn handle_input(receiver: std_mpsc::Receiver<MessageInput>, tx: Sender) {
+         let mut block_input_mode = false;
+         let mut sent_keys = false;
++        #[cfg(windows)]
++        let Some(mut service) = slow_probe::Service::load() else {
++            log::error!("Missing service time for the isolated Windows benchmark");
++            return;
++        };
+         #[cfg(any(target_os = "windows", target_os = "macos"))]
+         {
+             rdev::set_mouse_extra_info(enigo::ENIGO_INPUT_EXTRA_VALUE);
+@@ -1390,6 +1397,8 @@ impl Connection<'_> {
+             match receiver.recv_timeout(std::time::Duration::from_millis(500)) {
+                 Ok(v) => match v {
+                     MessageInput::Mouse(mouse_input) => {
++                        #[cfg(windows)]
++                        let started = std::time::Instant::now();
+                         handle_mouse(
+                             &mouse_input.msg,
+                             mouse_input.conn_id,
+@@ -1398,6 +1407,11 @@ impl Connection<'_> {
+                             mouse_input.simulate,
+                             mouse_input.show_cursor,
+                         );
++                        #[cfg(windows)]
++                        if let Err(error) = service.record(mouse_input.msg.mask, started) {
++                            log::error!("Failed to record Windows benchmark timing: {}", error);
++                            return;
++                        }
+                     }
+                     MessageInput::Key((mut msg, press)) => {
+                         sent_keys = true;
+diff --git a/src/server/connection/slow_probe.rs b/src/server/connection/slow_probe.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..e841f21e232fe8ce65c1db8b41970e19a6f9c250
+--- /dev/null
++++ b/src/server/connection/slow_probe.rs
+@@ -0,0 +1,73 @@
++use std::{
++    fs::OpenOptions,
++    io::Write,
++    time::{Duration, Instant},
++};
++
++// Test-only minimum service time. This receiver runs only in a dedicated runner job.
++const HELD: i32 = 8;
++const DOWN: i32 = 9;
++const UP: i32 = 10;
++
++pub struct Service {
++    cost: Duration,
++    applied: usize,
++    min_us: u128,
++    total_us: u128,
++    max_us: u128,
++}
++
++impl Service {
++    pub fn load() -> Option<Self> {
++        let cost = match std::env::var("MOTION_MINIMUM_MS").as_deref() {
++            Ok("0") => 0,
++            Ok("2") => 2,
++            Ok("5") => 5,
++            _ => return None,
++        };
++        Some(Self::configured(cost))
++    }
++
++    pub fn configured(cost: u64) -> Self {
++        Self {
++            cost: Duration::from_millis(cost),
++            applied: 0,
++            min_us: u128::MAX,
++            total_us: 0,
++            max_us: 0,
++        }
++    }
++
++    pub fn record(&mut self, mask: i32, start: Instant) -> std::io::Result<()> {
++        match mask {
++            DOWN => *self = Self::configured(self.cost.as_millis() as u64),
++            HELD => {
++                while start.elapsed() < self.cost {
++                    std::hint::spin_loop();
++                }
++                let us = start.elapsed().as_micros();
++                self.applied += 1;
++                self.min_us = self.min_us.min(us);
++                self.max_us = self.max_us.max(us);
++                self.total_us += us;
++            }
++            UP => self.save()?,
++            _ => {}
++        }
++        Ok(())
++    }
++
++    fn save(&self) -> std::io::Result<()> {
++        let path = std::env::temp_dir().join("rd-17797-cost.csv");
++        let mut f = OpenOptions::new().create(true).append(true).open(path)?;
++        writeln!(
++            f,
++            "{},{},{},{},{}",
++            self.cost.as_millis(),
++            self.applied,
++            self.min_us,
++            self.total_us,
++            self.max_us
++        )
++    }
++}
