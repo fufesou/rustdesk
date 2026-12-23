@@ -14,6 +14,9 @@ HOLD_MS = 60
 SAMPLE_MS = 4
 OBSERVER_LIMIT_MS = 30000
 FOLLOW_RATES = (1000, 8000)
+SPI_GETDRAGFULLWINDOWS = 0x0026
+LEFT_BUTTON = 1
+HELD = 0x8000
 
 
 def observe(window):
@@ -21,17 +24,25 @@ def observe(window):
 
     user = api()
     user.SetProcessDPIAware()
+    full = w.BOOL()
+    if not user.SystemParametersInfoW(SPI_GETDRAGFULLWINDOWS, 0, c.byref(full), 0):
+        raise c.WinError(c.get_last_error())
     root = tk.Tk()
     root.overrideredirect(True)
     root.geometry("144x96+32+36")
     root.attributes("-topmost", True)
-    changes, buttons = [], []
+    changes, buttons, positions = [], [], []
+    errors = []
 
     def sample():
-        rect = w.RECT()
-        if not user.GetWindowRect(w.HWND(window), c.byref(rect)):
+        rect, point = w.RECT(), w.POINT()
+        if not user.GetWindowRect(w.HWND(window), c.byref(rect)) or not user.GetCursorPos(c.byref(point)):
+            errors.append(c.WinError(c.get_last_error()))
             root.quit()
             return
+        if user.GetAsyncKeyState(LEFT_BUTTON) & HELD:
+            if not positions or positions[-1][1:] != (point.x, point.y):
+                positions.append((CLOCK(), point.x, point.y))
         if not changes or changes[-1][1:] != (rect.left, rect.top):
             changes.append((CLOCK(), rect.left, rect.top))
         root.after(SAMPLE_MS, sample)
@@ -47,9 +58,26 @@ def observe(window):
     print("ready", flush=True)
     root.mainloop()
     root.destroy()
+    if errors:
+        raise errors[0]
     if len(buttons) != 2:
         raise AssertionError("Follow-up click did not reach the test target")
-    print(json.dumps(dict(buttons=buttons, changes=changes)), flush=True)
+    print(json.dumps(dict(buttons=buttons, changes=changes, positions=positions,
+                          full=bool(full.value))), flush=True)
+
+
+def drag_stats(data, down):
+    # Windows can defer moving the actual window until release in outline mode.
+    def during(rows):
+        return [t for t, _, _ in rows if down[0] < t < down[1]]
+
+    positions = during(data["positions"])
+    windows = during(data["changes"])
+    if len(positions) < 2 or (data["full"] and not windows):
+        raise AssertionError(f"Drag observation failed: full={data['full']} "
+                             f"held_positions={len(positions)} window_changes={len(windows)}")
+    return dict(full_window_drag=data["full"], changes_during_drag=len(windows),
+                held_positions=len(positions))
 
 
 def sequence(plan):
@@ -99,12 +127,9 @@ def trial(channel, target, hz):
     expected = tuple(a + b - c for a, b, c in zip(origin, end, pointer))
     if not close(target.origin(), expected) or any(not close(row[1:], CLICK) for row in data["buttons"]):
         raise AssertionError("Wrong drop or follow-up click position")
-    changes = [t for t, _, _ in data["changes"] if down[0] < t < down[1]]
-    if not changes:
-        raise AssertionError("No window movement observed during the drag")
     last = round((data["buttons"][-1][0] - stop) / MS, 2)
     print("FOLLOW", json.dumps(dict(hz=hz, drop_ok=True, click_ok=True,
-          changes_during_drag=len(changes), click_up_ms=last)), flush=True)
+          **drag_stats(data, down), click_up_ms=last)), flush=True)
 
 
 def check(channel, target):
