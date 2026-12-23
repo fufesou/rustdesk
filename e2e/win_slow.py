@@ -10,6 +10,7 @@ import tempfile
 import threading
 
 import win_stroke as stroke
+from win_compare import TAIL_LIMIT_MS
 from win_receiver import TIMEOUT, Window, close, drain, wait_for
 from win_viewer import SECOND
 
@@ -80,6 +81,11 @@ def drag(channel, panel, case):
         raise AssertionError('Cursor or button state mismatch')
     print('SLOW', json.dumps(dict(policy=name, floor_ms=cost, hz=hz, seconds=seconds,
           **counts, **stats, **values)), flush=True)
+    if name == 'D':
+        if values['up_ms'] >= TAIL_LIMIT_MS:
+            raise AssertionError(f"Delayed release at {hz} Hz with {cost} ms service: {values['up_ms']} ms")
+        if not any(row[0] == 'move' and row[1] < release and row[2:] != rows[0][2:] for row in rows):
+            raise AssertionError(f'No motion before release at {hz} Hz with {cost} ms service')
 
 
 def measure(channel, window, run):
