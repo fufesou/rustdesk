@@ -193,10 +193,15 @@ def resume_sample(pcm):
     # A 40 ms interruption can contain only one full 20 ms marker window.
     minimum = peers.RATE * MIN_GAP_MS // SECOND_MS
     threshold = peers.SILENCE * peers.INT16
+
+    def audible(index):
+        return 0 <= index < len(pcm) and abs(pcm[index]) >= threshold
+
     quiet = 0
     resume = None
-    for index, sample in enumerate(pcm):
-        if abs(sample) < threshold:
+    for index in range(len(pcm)):
+        # An isolated impulse in the monitor is not a return of the tone.
+        if not audible(index) or not (audible(index - 1) or audible(index + 1)):
             quiet += 1
             if quiet == minimum and resume is not None:
                 raise AssertionError("Multiple output gaps during one playback pause")

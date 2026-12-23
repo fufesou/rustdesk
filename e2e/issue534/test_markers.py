@@ -1,6 +1,7 @@
 """Calibrate the delay measurement against a known output and recorder lag."""
 
 from array import array
+from itertools import product
 import tempfile
 import unittest
 
@@ -20,6 +21,21 @@ MONITOR_DELAYS_MS = (0, 100, 120, 160, 240, 300, 400, 440, 460, 600, 980, 1_300,
 LATE_BY_MS = (markers.WINDOW_MS, 100, 200, 400, 600)
 SILENT = (0,) * markers.CARRIER_COUNT
 SAMPLES_PER_MS = markers.peers.RATE // markers.SECOND_MS
+IMPULSES = (0, int(markers.peers.SILENCE * markers.peers.INT16) + 1)
+
+
+def interruption(length, impulse):
+    pcm = array("h", [0]) * length
+    for sample in range(markers.SAMPLES // 2, length, markers.SAMPLES):
+        pcm[sample] = impulse
+    return pcm
+
+
+def compare_pcm(source, output):
+    with tempfile.TemporaryFile(buffering=0) as host, tempfile.TemporaryFile(buffering=0) as viewer:
+        source.tofile(host)
+        output.tofile(viewer)
+        return markers.compare_recordings(host, viewer, (PAUSE, CHECK))
 
 
 class RecoveryTiming(unittest.TestCase):
@@ -73,13 +89,12 @@ class RecoveryTiming(unittest.TestCase):
         gap = GAP * markers.SAMPLES
         delay = RESIDUAL_MS * SAMPLES_PER_MS
         transition = stop + gap + RECOVERY * markers.SAMPLES
-        output = source[:stop] + array("h", [0]) * gap + source[stop:transition - gap]
-        output += source[transition - delay:-delay]
-        with tempfile.TemporaryFile(buffering=0) as host, tempfile.TemporaryFile(buffering=0) as viewer:
-            source.tofile(host)
-            output.tofile(viewer)
-            result = markers.compare_recordings(host, viewer, (PAUSE, CHECK))
-        self.assertAlmostEqual(result[-1], RESIDUAL_MS, delta=markers.WINDOW_MS / 2)
+        for impulse in IMPULSES:
+            output = source[:stop] + interruption(gap, impulse) + source[stop:transition - gap]
+            output += source[transition - delay:-delay]
+            with self.subTest(impulse=impulse):
+                result = compare_pcm(source, output)
+                self.assertAlmostEqual(result[-1], RESIDUAL_MS, delta=markers.WINDOW_MS / 2)
 
     def test_second_gap_cannot_move_the_deadline(self):
         late_by = 400
@@ -99,18 +114,15 @@ class RecoveryTiming(unittest.TestCase):
         later = PAUSE * markers.SAMPLES + 140 * SAMPLES_PER_MS
         late_by = 200 * SAMPLES_PER_MS
         delay = RESIDUAL_MS * SAMPLES_PER_MS
-        for ms in range(markers.WINDOW_MS):
+        for ms, impulse in product(range(markers.WINDOW_MS), IMPULSES):
             stop = PAUSE * markers.SAMPLES + ms * SAMPLES_PER_MS
             switch = stop + first + RECOVERY * markers.SAMPLES + late_by
-            output = source[:stop] + array("h", [0]) * first + source[stop:later - first]
+            output = source[:stop] + interruption(first, impulse) + source[stop:later - first]
             output += array("h", [0]) * second + source[later - first:switch - first - second]
             output += source[switch - delay:-delay]
-            with self.subTest(ms=ms), tempfile.TemporaryFile(buffering=0) as host, \
-                    tempfile.TemporaryFile(buffering=0) as viewer:
-                source.tofile(host)
-                output.tofile(viewer)
+            with self.subTest(ms=ms, impulse=impulse):
                 with self.assertRaisesRegex(AssertionError, "Multiple output gaps"):
-                    markers.compare_recordings(host, viewer, (PAUSE, CHECK))
+                    compare_pcm(source, output)
 
     def test_truncated_last_period_is_rejected(self):
         latency = 1_300
