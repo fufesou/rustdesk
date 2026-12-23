@@ -9,12 +9,12 @@ jobs:
     name: ${{ contains(github.event.head_commit.message, '[receiver]') && 'receiver' || 'viewer' }} (${{ matrix.runner }}, ${{ matrix.release }})
     if: github.repository == 'fufesou/rustdesk' && contains(github.event.head_commit.message, '[win-motion]')
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 15
+    timeout-minutes: ${{ contains(github.event.head_commit.message, '[profile]') && 75 || 15 }}
     strategy:
       fail-fast: false
       matrix:
-        runner: ${{ fromJSON(contains(github.event.head_commit.message, '[x64]') && '["windows-2022","windows-2025"]' || '["windows-2022","windows-11-arm"]') }}
-        release: ['1.4.9', '1.5.5']
+        runner: ${{ fromJSON(contains(github.event.head_commit.message, '[profile]') && '["windows-2022"]' || contains(github.event.head_commit.message, '[x64]') && '["windows-2022","windows-2025"]' || '["windows-2022","windows-11-arm"]') }}
+        release: ${{ fromJSON(contains(github.event.head_commit.message, '[profile]') && '["1.4.9"]' || '["1.4.9","1.5.5"]') }}
     defaults:
       run:
         shell: pwsh
@@ -22,6 +22,7 @@ jobs:
       VERSION: ${{ matrix.release }}
       LONG_TRACE: ${{ contains(github.event.head_commit.message, '[long]') }}
       FAST_TRACE: ${{ contains(github.event.head_commit.message, '[rapid]') }}
+      PROFILE_MOTION: ${{ contains(github.event.head_commit.message, '[profile]') }}
       PR80_VIEW: adaptive
       PR80_ZOOM: 'off'
     steps:
@@ -88,6 +89,42 @@ jobs:
             $contents.Replace('Linux', 'Windows') | Set-Content $file
           }
           "PYTHONPATH=$((Resolve-Path e2e/pr80).Path)" >> $env:GITHUB_ENV
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        if: env.PROFILE_MOTION == 'true'
+        with:
+          repository: rustdesk/rustdesk
+          ref: 6c578292e8ebbbec708b76986ba8c4bc7c509747
+          path: app
+          submodules: recursive
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9
+        if: env.PROFILE_MOTION == 'true'
+        with:
+          toolchain: '1.75'
+      - uses: lukka/run-vcpkg@b1a0dd252f06b9e25b3c022a9a03bd7a427fb6a2
+        if: env.PROFILE_MOTION == 'true'
+        with:
+          vcpkgDirectory: ${{ github.workspace }}/vcpkg
+          vcpkgGitCommitId: 120deac3062162151622ca4860575a33844ba10b
+          doNotCache: true
+      - name: Build a disposable 1.4.9 server with per-stage elapsed times
+        if: env.PROFILE_MOTION == 'true'
+        env:
+          VCPKG_DEFAULT_HOST_TRIPLET: x64-windows-static
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git -C app rev-parse HEAD)" = 6c578292e8ebbbec708b76986ba8c4bc7c509747
+          python e2e/win_timing.py prepare
+          cd app
+          git diff --stat
+          "$VCPKG_ROOT/vcpkg" install --classic --triplet x64-windows-static \
+            --overlay-ports="$PWD/res/vcpkg" aom libvpx libyuv opus
+          cargo build --locked --release --bin rustdesk \
+            --config profile.release.lto=false --config profile.release.codegen-units=16
+          sha256sum target/release/rustdesk.exe
+          echo "OTHER_HOST=$(cygpath -w "$PWD/target/release/rustdesk.exe")" >> "$GITHUB_ENV"
+          echo "OTHER_VERSION=1.4.9" >> "$GITHUB_ENV"
       - name: Drive the native Flutter viewer on the isolated Windows desktop
         if: "!contains(github.event.head_commit.message, '[receiver]')"
         env:
@@ -98,4 +135,7 @@ jobs:
         env:
           MOTION_RUNNER: ${{ runner.environment }}
           CURSOR_ONLY: ${{ matrix.runner == 'windows-11-arm' && contains(github.event.head_commit.message, '[arm-motion]') }}
-        run: python -u e2e/win_receiver.py
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          python -u e2e/win_receiver.py | Tee-Object -FilePath timing.log
+          if ($env:PROFILE_MOTION -eq 'true') { python e2e/win_timing.py report }
