@@ -1741,16 +1741,20 @@ class InputModel {
 
   // https://docs.flutter.dev/release/breaking-changes/trackpad-gestures
   void onPointerPanZoomUpdate(PointerPanZoomUpdateEvent e) {
-    if (isViewOnly) return;
     if (isViewCamera) return;
-    if (isIOS && peerPlatform == kPeerPlatformMacOS && e.scale != _lastScale) {
+    if (isIOS && e.scale != _lastScale) {
       final canvas = parent.target!.canvasModel;
-      if (!canvas.locked) {
+      final localZoom = isViewOnly ||
+          peerPlatform == kPeerPlatformMacOS ||
+          peerPlatform == kPeerPlatformLinux;
+      if (localZoom && !canvas.locked) {
         final view = WidgetsBinding.instance.platformDispatcher.views.first;
         final inset = MediaQueryData.fromView(view).padding.topLeft;
         canvas.updateScale(e.scale / _lastScale, e.localPosition - inset);
       }
+      if (isViewOnly) _lastScale = e.scale;
     }
+    if (isViewOnly) return;
     if (peerPlatform != kPeerPlatformAndroid) {
       final scale = ((e.scale - _lastScale) * 1000).toInt();
       _lastScale = e.scale;
@@ -1873,6 +1877,7 @@ class InputModel {
   }
 
   void onPointerPanZoomEnd(PointerPanZoomEndEvent e) {
+    if (isIOS && isViewOnly) return;
     if (isViewCamera) return;
     if (peerPlatform == kPeerPlatformAndroid) {
       handlePointerEvent('touch', kMouseEventTypePanEnd, e.position);
@@ -1957,6 +1962,8 @@ class InputModel {
     }
 
     if (e.kind != ui.PointerDeviceKind.mouse) {
+      // Touch can move the canvas without a new mouse hover.
+      if (isIOS) _pointerMovedAfterEnter = false;
       // Ignore duplicate touch events that follow a recent mouse click (iOS Magic Mouse issue).
       if (isPhysicalMouse.value && _shouldIgnoreTouchAfterMouse(nowMs)) {
         return;
