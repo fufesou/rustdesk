@@ -59,10 +59,14 @@ fn interrupted_restart_after_delayed_packets() {
 
 #[test]
 fn partially_filled_first_callback() {
-    let lag = partial_restart_lag();
-    println!("issue534 {LABEL} partial lag_after_2s_ms={lag}");
-    let late = AFFECTED || matches!(LABEL, PREVIOUS_FIX | "before_deadline_fix");
-    assert_eq!(lag > MAX_LAG_MS, late);
+    for (first, deferred) in [(20, 0), (90, 0), (90, 190)] {
+        let lag = partial_restart_lag(first, deferred);
+        println!("issue534 {LABEL} partial first_ms={first} deferred_ms={deferred} lag_after_2s_ms={lag}");
+        let on_time = LABEL == "candidate"
+            || (matches!(LABEL, FIRST_FIX | THRESHOLD_FIX) && deferred == 0)
+            || (LABEL == "before_restart_fix" && first == 20);
+        assert_eq!(lag <= MAX_LAG_MS, on_time);
+    }
 }
 
 #[test]
@@ -71,7 +75,7 @@ fn alternating_callback_sizes() {
     let early = alternating_callback_silence(true);
     println!("issue534 {LABEL} alternating silent_frames={normal} with_early={early}");
     match LABEL {
-        "master" | "candidate" => assert_eq!((normal, early), (0, 0)),
+        "master" | "before_restart_fix" | "candidate" => assert_eq!((normal, early), (0, 0)),
         FIRST_FIX => assert!(early > 0),
         _ => assert!(early > normal),
     }

@@ -116,28 +116,35 @@ fn check_short_queue_after_jitter() {
     }
 }
 
-fn partial_restart_lag() -> usize {
+fn partial_restart_lag(first_ms: usize, deferred_ms: usize) -> usize {
     const DELAY: usize = 300 / BLOCK_MS;
-    const FIRST: usize = 20 / BLOCK_MS;
-    const CALLBACK: usize = 30 / BLOCK_MS;
+    const REFILL_GAP: usize = 20 / BLOCK_MS;
+    let first = first_ms / BLOCK_MS;
+    let callback = first + 1;
+    let deferred = deferred_ms / BLOCK_MS;
     let mut stream = Stream::new(STEREO);
     stream.advance(SECOND);
     for _ in 0..DELAY {
         stream.consume();
     }
-    for _ in 0..FIRST {
+    for _ in 0..first {
         stream.submit();
     }
     let samples = stream.output.len();
-    stream.output.resize(CALLBACK * samples, 0.0);
+    stream.output.resize(callback * samples, 0.0);
     stream.consume();
-    assert_ne!(stream.output[FIRST * samples - 1], 0.0);
+    assert_ne!(stream.output[first * samples - 1], 0.0);
     assert_eq!(stream.output.last(), Some(&0.0));
     stream.output.resize(samples, 0.0);
-    for _ in FIRST..DELAY + CALLBACK {
+    // Keep the same total audio when the backlog arrives in two batches.
+    for _ in first + deferred..DELAY + callback {
         stream.submit();
     }
-    stream.advance(RECOVERY_BLOCKS - CALLBACK);
+    stream.advance(REFILL_GAP);
+    for _ in 0..deferred {
+        stream.submit();
+    }
+    stream.advance(RECOVERY_BLOCKS - callback - REFILL_GAP);
     stream.lag_ms()
 }
 
