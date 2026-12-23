@@ -127,7 +127,13 @@ def exercise(label):
         ime.shell("wm", "size", f"{RESIZED}x{ime.HEIGHT}")
         first = pinch(RESIZED)
         repeat = pinch(RESIZED)
-        return [*control, shift, *first, *repeat]
+        # A fresh layout after touch can restore the detector. Check that the
+        # same starting width still has room to zoom without another mouse event.
+        ime.shell("wm", "size", f"{ime.WIDTH}x{ime.HEIGHT}")
+        restored = pinch(ime.WIDTH)
+        if abs(restored[0] - repeat[1]) > PIXEL_TOLERANCE or restored[1] < restored[0] * MIN_ZOOM:
+            raise AssertionError("Missing zoom control after returning to touch")
+        return [*control, shift, *first, *repeat, *restored]
 
 
 def main():
