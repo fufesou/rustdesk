@@ -21,7 +21,8 @@ MIN_HOLD = 0.06
 QUIET = 0.25
 TIMEOUT = 15
 TOLERANCE = 4
-MOVE_PACKET, LEFT_DOWN, LEFT_UP = 0, 9, 10
+TYPE_MASK = 7
+MOVE_PACKET, HELD_MOVE, LEFT_DOWN, LEFT_UP = 0, 8, 9, 10
 CLOCK = time.perf_counter_ns
 
 
@@ -114,21 +115,48 @@ class Arrivals(list):
         super().append((CLOCK(), *item))
 
 
+def is_move(row):
+    return row[1] & TYPE_MASK == MOVE_PACKET
+
+
 def matches(row, target):
-    return row[1] == MOVE_PACKET and all(abs(a - b) <= TOLERANCE for a, b in zip(row[2:], target))
+    return is_move(row) and all(abs(a - b) <= TOLERANCE for a, b in zip(row[2:], target))
 
 
 def measure(events, stop, target):
-    moves = [e for e in events if e[1] == MOVE_PACKET]
-    buttons = [e for e in events if e[1] != MOVE_PACKET]
+    moves = [e for e in events if is_move(e)]
+    buttons = [e for e in events if not is_move(e)]
     after = [e for e in moves if e[0] >= stop]
     release = next((i for i, e in enumerate(events) if e[1] == LEFT_UP), None)
-    last_at_up = next((e for e in reversed(events[:release]) if e[1] == MOVE_PACKET), None)
+    last_at_up = next((e for e in reversed(events[:release]) if is_move(e)), None)
     return dict(moves=len(moves), post_stop=len(after), buttons=[e[1] for e in buttons],
                 final_ok=bool(after and matches(after[-1], target)),
                 drop_ok=bool(release is not None and last_at_up and matches(last_at_up, target)),
                 tail_ms=round((after[-1][0] - stop) / MS, 2) if after else None,
                 up_ms=round((events[release][0] - stop) / MS, 2) if release is not None else None)
+
+
+def arc_stats(events, start, markers):
+    # Phase estimates age during motion. A missing turn makes that estimate ambiguous.
+    left, right = markers
+    cx, cy = [(a + b) / 2 for a, b in zip(left, right)]
+    radius = (right[0] - left[0]) / 3
+    phase = longest = 0
+    previous = start
+    ages = []
+    for e in events:
+        ts, _, x, y = e
+        if ts < start or not is_move(e) or abs(math.hypot(x-cx, y-cy) - radius) > TOLERANCE:
+            continue
+        phase += math.remainder(math.atan2(y-cy, x-cx) - phase, math.tau)
+        longest = max(longest, ts - previous)
+        previous = ts
+        ages.append((ts - start - phase * SECOND / (math.tau * TURNS_PER_SECOND)) / MS)
+    turns = phase / math.tau
+    valid = ages and abs(turns - SECONDS * TURNS_PER_SECOND) < 0.25
+    ages.sort()
+    return dict(turns=round(turns, 2), wire_gap_ms=round(longest/MS, 2),
+                phase_p95_ms=round(ages[int(len(ages) * 0.95)], 2) if valid else None)
 
 
 def wait_quiet(events, stop, target):
@@ -152,7 +180,9 @@ def run_case(case, events, target):
     stats = json.loads(result.stdout)
     stop = stats.pop("stop")
     drained = wait_quiet(events, stop, target)
-    row = measure(events[start:], stop, target)
+    trace = events[start:]
+    row = measure(trace, stop, target)
+    row.update(arc_stats(trace, stop - round(stats["duration_ms"] * MS), case["markers"]))
     expected = [LEFT_DOWN, LEFT_UP] if case["drag"] else []
     valid = (drained and row["moves"] > 1 and row["buttons"] == expected and row["final_ok"]
              and (not case["drag"] or row["drop_ok"]))
@@ -161,11 +191,15 @@ def run_case(case, events, target):
     return valid
 
 
-def exercise(peer, viewer, target_points, driver):
+def exercise(peer, viewer, driver):
+    from scene import MARKERS
+    from win_surface import calibrate, verify_surface
+
     peer.connection()
     events = Arrivals()
     peer.mouse_events = events
-    points = viewer.wait_for("video markers", lambda: viewer.video_targets(driver.size[0]))
+    target_points = [p for p, _ in MARKERS]
+    points = calibrate(viewer, driver)
     print("VIEW calibration", driver.size, points, flush=True)
     for point, target in zip(reversed(points), reversed(target_points)):
         start = len(events)
@@ -176,7 +210,8 @@ def exercise(peer, viewer, target_points, driver):
     cases.extend((hz, True, True) for hz in (4000, 8000))
     results = []
     for hz, drag, unmerged in cases:
-        case = dict(points=points, hz=hz, drag=drag, unmerged=unmerged)
+        verify_surface(driver.pid, [*points, circle(points, 0)])
+        case = dict(points=points, markers=target_points, hz=hz, drag=drag, unmerged=unmerged)
         results.append(run_case(case, events, target_points[1]))
     print("VIEW summary", sum(results), "/", len(results), flush=True)
     if not all(results):
@@ -186,7 +221,6 @@ def exercise(peer, viewer, target_points, driver):
 def main():
     import imageio_ffmpeg
     import native_viewer as viewer
-    from scene import MARKERS
 
     driver = Driver(False)
     viewer.configure()
@@ -196,7 +230,8 @@ def main():
         process = subprocess.Popen([binary, "--connect", viewer.ADDRESS, "--password", password],
                                    cwd=binary.parent, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         try:
-            exercise(peer, viewer, [p for p, _ in MARKERS], driver)
+            driver.pid = process.pid
+            exercise(peer, viewer, driver)
         finally:
             if process.poll() is None:
                 process.terminate()
