@@ -13,6 +13,7 @@ BEFORE_SPLIT_FIX = "before_split_fix"
 BEFORE_CONTINUOUS_FIX = "before_continuous_fix"
 BEFORE_PREFETCH_FIX = "before_prefetch_fix"
 BEFORE_PAIRED_FIX = "before_paired_fix"
+PRE_EXPIRY = "pre_expiry"
 BUFFERED_FIXES = (BEFORE_BUFFERED_FIX, BEFORE_SPLIT_FIX, BEFORE_CONTINUOUS_FIX,
                   BEFORE_PREFETCH_FIX, BEFORE_PAIRED_FIX)
 CONTROLS = {
@@ -29,8 +30,10 @@ CONTROLS = {
     BEFORE_CONTINUOUS_FIX: "b4ccd6a59ebc7e43b4037d5ceca937b653959b64",
     BEFORE_PREFETCH_FIX: "579a7edf875df1fcfe1ae582d11747487c79f51b",
     BEFORE_PAIRED_FIX: "28b675becb1a34a2acb3a90d6aa767c5ffc2dd1f",
+    PRE_EXPIRY: "e6e01d3c2a1d56c4218ddce4728eb3f1e40d8618",
 }
-EARLIER_FIXES = ("initial_fix", "previous_fix", "before_deadline_fix", "threshold_fix", "before_restart_fix")
+EARLIER_FIXES = ("initial_fix", "previous_fix", "before_deadline_fix", "threshold_fix",
+                 "before_restart_fix", PRE_EXPIRY)
 TIMING_CASES = ("master", *EARLIER_FIXES, "candidate")
 STALLS_MS = [100, 120, 200, 300, 1000]
 TIMEOUT = 60
@@ -99,6 +102,8 @@ def suite(name, source, affected):
         render += (HERE / "scenarios.rs").read_text()
     if name in TIMING_CASES:
         render += (HERE / "timing.rs").read_text()
+    if name in ("master", PRE_EXPIRY, "candidate"):
+        render += (HERE / "early.rs").read_text()
     if name in ("master", *BUFFERED_FIXES, "candidate"):
         render += (HERE / "buffered.rs").read_text()
     return f"""

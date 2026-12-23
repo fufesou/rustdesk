@@ -62,7 +62,7 @@ fn partially_filled_first_callback() {
     for (first, deferred) in [(20, 0), (90, 0), (90, 190)] {
         let lag = partial_restart_lag(first, deferred);
         println!("issue534 {LABEL} partial first_ms={first} deferred_ms={deferred} lag_after_2s_ms={lag}");
-        let on_time = LABEL == "candidate"
+        let on_time = matches!(LABEL, "candidate" | "pre_expiry")
             || (matches!(LABEL, FIRST_FIX | THRESHOLD_FIX) && deferred == 0)
             || (LABEL == "before_restart_fix" && first == 20);
         assert_eq!(lag <= MAX_LAG_MS, on_time);
@@ -75,9 +75,9 @@ fn alternating_callback_sizes() {
     let early = alternating_callback_silence(true);
     println!("issue534 {LABEL} alternating silent_frames={normal} with_early={early}");
     match LABEL {
-        "master" | "before_restart_fix" | "candidate" => assert_eq!((normal, early), (0, 0)),
         FIRST_FIX => assert!(early > 0),
-        _ => assert!(early > normal),
+        PREVIOUS_FIX | "before_deadline_fix" | THRESHOLD_FIX => assert!(early > normal),
+        _ => assert_eq!((normal, early), (0, 0)),
     }
 }
 
@@ -239,10 +239,9 @@ impl Gaps {
 
 fn late_packets(
     frames: usize,
-    (delay, period, early): (usize, usize, bool),
+    (delay, period, early): (usize, usize, &[(usize, usize)]),
     mut submit: impl FnMut(&mut Stream),
 ) -> [usize; EVENTS] {
-    const EARLY_AT: usize = RATE + RATE / 2;
     let mut stream = callbacks(frames);
     let mut gaps = Gaps::default();
     let mut shifted = 0;
@@ -252,8 +251,8 @@ fn late_packets(
         let pos = tick * frames;
         let phase = pos * MILLIS / RATE % (period * MILLIS);
         if !(MILLIS..MILLIS + delay).contains(&phase) {
-            // Move the next packet forward by one callback without duplicating it.
-            let advance = usize::from(early && (pos + frames) % (period * RATE) == EARLY_AT);
+            let offset = (pos + frames).saturating_sub(RATE) % (period * RATE);
+            let advance = early.iter().find(|p| p.0 == offset).map_or(0, |p| p.1);
             shifted += advance;
             let due = (pos + frames).div_ceil(PACKET) + advance;
             while stream.sent < due {
@@ -265,7 +264,7 @@ fn late_packets(
             gaps.observe((pos - RATE) / (period * RATE), &stream.output);
         }
     }
-    assert_eq!(shifted, if early { EVENTS } else { 0 });
+    assert_eq!(shifted, EVENTS * early.iter().map(|p| p.1).sum::<usize>());
     assert_eq!(stream.sent, duration * SECOND, "lost or duplicated packet");
     gaps.milliseconds(period)
 }
@@ -277,7 +276,8 @@ fn periodic_opus_delivery() {
             let packets = encode_tone(hz, period);
             let prefix = if early { "early_packet " } else { "" };
             for frames in CALLBACKS {
-                let gaps = late_packets(frames, (delay, period, early), receiver(hz, &packets));
+                let batches = if early { &[(RATE / 2, 1)][..] } else { &[] };
+                let gaps = late_packets(frames, (delay, period, batches), receiver(hz, &packets));
                 println!("issue534 {LABEL} {prefix}opus_hz={hz} frames={frames} delay_ms={delay} period_s={period} gaps_ms={gaps:?}");
                 verify_gaps((delay, period, early), gaps);
             }
