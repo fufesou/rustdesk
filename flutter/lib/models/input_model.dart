@@ -486,6 +486,8 @@ class InputModel {
   String? get peerPlatform => parent.target?.ffiModel.pi.platform;
   String get peerVersion => parent.target?.ffiModel.pi.version ?? '';
   bool get isViewOnly => parent.target!.ffiModel.viewOnly;
+  bool get canRefreshMouseAfterZoom =>
+      _pointerMovedAfterEnter && !isViewOnly && !relativeMouseMode.value;
   bool get showMyCursor => parent.target!.ffiModel.showMyCursor;
   double get devicePixelRatio => parent.target!.canvasModel.devicePixelRatio;
   bool get isViewCamera => parent.target!.connType == ConnType.viewCamera;
@@ -1744,10 +1746,8 @@ class InputModel {
     if (isViewCamera) return;
     if (isIOS && e.scale != _lastScale) {
       final canvas = parent.target!.canvasModel;
-      final localZoom = isViewOnly ||
-          peerPlatform == kPeerPlatformMacOS ||
-          peerPlatform == kPeerPlatformLinux;
-      if (localZoom && !canvas.locked) {
+      const localPeers = {kPeerPlatformMacOS, kPeerPlatformLinux};
+      if (!canvas.locked && (isViewOnly || localPeers.contains(peerPlatform))) {
         final view = WidgetsBinding.instance.platformDispatcher.views.first;
         final inset = MediaQueryData.fromView(view).padding.topLeft;
         canvas.updateScale(e.scale / _lastScale, e.localPosition - inset);
@@ -1962,8 +1962,6 @@ class InputModel {
     }
 
     if (e.kind != ui.PointerDeviceKind.mouse) {
-      // Touch can move the canvas without a new mouse hover.
-      if (isIOS) _pointerMovedAfterEnter = false;
       // Ignore duplicate touch events that follow a recent mouse click (iOS Magic Mouse issue).
       if (isPhysicalMouse.value && _shouldIgnoreTouchAfterMouse(nowMs)) {
         return;
@@ -2353,7 +2351,6 @@ class InputModel {
       type,
       onExit: onExit,
       buttons: evt['buttons'],
-      // A click uses the last hover position. Keep the iOS canvas under it.
       moveCanvas: moveCanvas && !isIOS,
       edgeScroll: edgeScroll,
     );
