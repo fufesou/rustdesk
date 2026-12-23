@@ -1,0 +1,166 @@
+name: Issue 13011 Android comparison
+
+on:
+  push:
+    branches: [e2e/issue13011-ipad-pointer]
+    paths:
+      - .github/workflows/issue13011-android.yml
+      - e2e/13011/android.py
+      - e2e/13011/Pinch.java
+
+permissions:
+  actions: read
+  contents: read
+
+concurrency:
+  group: issue13011-android
+  cancel-in-progress: true
+
+env:
+  BASE: 8a77b3764616af6d53b0374ceb5c804a355ac3bd
+  SOURCE: 4f279479fb5b1f5dba841986ccfdbc5eaf6d7ddf
+  NATIVE_RUN: '50647060481'
+
+jobs:
+  android:
+    name: Android 14 to X11 / master and PR
+    if: github.repository == 'fufesou/rustdesk'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          persist-credentials: false
+          sparse-checkout: e2e/13011
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          ref: ${{ env.BASE }}
+          persist-credentials: false
+          submodules: recursive
+          path: app
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          ref: ${{ env.SOURCE }}
+          persist-credentials: false
+          sparse-checkout: flutter/lib
+          path: candidate
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          ref: b45cc38b2be82767262ad5f2ce0deb6c17227270
+          persist-credentials: false
+          sparse-checkout: e2e/pr17002
+          path: reference
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          ref: 4b3e35a17f44206e863d18709ac7376f54400f23
+          persist-credentials: false
+          sparse-checkout: e2e/trackpad
+          path: driver
+      - name: Verify the bridge, Android native library and Linux host
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "$(git -C app rev-parse HEAD)" = "$BASE"
+          test "$(git -C candidate rev-parse HEAD)" = "$SOURCE"
+          echo "$ImageOS $ImageVersion $RUNNER_ARCH. Master $BASE with and without the four input files from $SOURCE."
+          api="repos/$GITHUB_REPOSITORY/actions"
+          gh api "$api/runs/$NATIVE_RUN/artifacts?per_page=100" > "$RUNNER_TEMP/artifacts.json"
+          fetch_input() {
+            local id
+            id=$(jq -er --arg name "$1" '.artifacts[] | select(.name==$name and .expired==false) | .id' "$RUNNER_TEMP/artifacts.json")
+            gh api "$api/artifacts/$id/zip" > "$RUNNER_TEMP/$1.zip"
+            echo "$2  $RUNNER_TEMP/$1.zip" | sha256sum -c -
+            unzip -q "$RUNNER_TEMP/$1.zip" -d "$3"
+          }
+          fetch_input bridge-artifact 8f096fa75c62bfafa846f0f90cde1aeb331c22c54f155da95eb0b893d350e47d "$RUNNER_TEMP/bridge"
+          cp "$RUNNER_TEMP"/bridge/flutter/lib/generated_bridge*.dart app/flutter/lib/
+          fetch_input librustdesk.so.x86_64-linux-android f97e7df527f134db7e98a04510066a0e2dbc660105e8f2e13c5c0f7a531f7d06 "$RUNNER_TEMP/native"
+          fetch_input rustdesk-1.5.5-x86_64.deb 4f9fe34efa902550f001c2c054db01fa52cd87edb0af1c2e43eecb31e2421392 "$RUNNER_TEMP/host"
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
+        with:
+          flutter-version: '3.24.5'
+          channel: stable
+      - uses: nttld/setup-ndk@ed92fe6cadad69be94a966a7ee3271275e62f779 # v1
+        id: ndk
+        with:
+          ndk-version: r28c
+          add-to-path: false
+      - name: Build both controllers with the same Android instrumentation
+        env:
+          NDK: ${{ steps.ndk.outputs.ndk-path }}
+          CARGO_NET_GIT_FETCH_WITH_CLI: 'true'
+          GRADLE_USER_HOME: ${{ runner.temp }}/android-gradle
+        run: |
+          export JAVA_HOME="$JAVA_HOME_17_X64"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          mkdir -p "$GRADLE_USER_HOME/init.d"
+          cat > "$GRADLE_USER_HOME/init.d/central.gradle" <<'GRADLE'
+          def configureCentral = { repositories ->
+              repositories.withType(MavenArtifactRepository).configureEach { repository ->
+                  if (repository.url?.host in ['repo.maven.apache.org', 'jcenter.bintray.com']) {
+                      repository.url = URI.create('https://maven-central.storage-download.googleapis.com/maven2/')
+                  }
+              }
+          }
+          gradle.beforeSettings { settings ->
+              configureCentral(settings.dependencyResolutionManagement.repositories)
+              configureCentral(settings.pluginManagement.repositories)
+          }
+          gradle.beforeProject { project ->
+              configureCentral(project.repositories)
+              configureCentral(project.buildscript.repositories)
+          }
+          GRADLE
+          cargo metadata --manifest-path app/Cargo.toml --locked --format-version 1 > "$RUNNER_TEMP/metadata.json"
+          sdk=$(dirname "$(dirname "$(command -v flutter)")")
+          git -C "$sdk" apply "$PWD/app/.github/patches/flutter_3.24.4_dropdown_menu_enableFilter.diff"
+          cd app/flutter
+          flutter pub get --enforce-lockfile
+          sed -i 's/signingConfigs.release/signingConfigs.debug/' android/app/build.gradle
+          sed -i 's/-Xmx1024M/-Xmx2g/' android/gradle.properties
+          main=android/app/src/main
+          jni="$main/jniLibs/x86_64"
+          java="$main/java/com/carriez/flutter_hbb"
+          mkdir -p "$jni" "$java"
+          cp "$RUNNER_TEMP/native/liblibrustdesk.so" "$jni/librustdesk.so"
+          cp "$NDK/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/x86_64-linux-android/libc++_shared.so" "$jni/"
+          cp ../../driver/e2e/trackpad/Replay.java ../../e2e/13011/Pinch.java "$java/"
+          sed -i '/String kind = parts\[0\];/a\        if ("pair".equals(kind)) return Pinch.frame(parts, down);' "$java/Replay.java"
+          grep -Fq 'return Pinch.frame(parts, down)' "$java/Replay.java"
+          sed -i '/<application$/a\        android:testOnly="true"' "$main/AndroidManifest.xml"
+          sed -i '/<\/manifest>/i\    <instrumentation android:name=".Replay" android:targetPackage="com.carriez.flutter_hbb" />' "$main/AndroidManifest.xml"
+          grep -Fq 'android:testOnly="true"' "$main/AndroidManifest.xml"
+          build_apk() {
+            flutter build apk --no-pub --release --target-platform android-x64 --split-per-abi
+            cp build/app/outputs/flutter-apk/app-x86_64-release.apk "$RUNNER_TEMP/$1.apk"
+          }
+          build_apk master
+          git -C ../../candidate archive HEAD:flutter lib/common/widgets/{gestures,remote_input}.dart \
+            lib/mobile/pages/remote_page.dart lib/models/input_model.dart | tar -xf -
+          build_apk candidate
+          digest() { unzip -p "$RUNNER_TEMP/$1.apk" "lib/x86_64/$2.so" | sha256sum; }
+          test "$(digest master libapp)" != "$(digest candidate libapp)"
+          test "$(digest master librustdesk)" = "$(digest candidate librustdesk)"
+          sha256sum "$RUNNER_TEMP"/{master,candidate}.apk
+      - name: Prepare the X11 receiver and emulator acceleration
+        run: |
+          deb=("$RUNNER_TEMP"/host/*.deb)
+          test "${#deb[@]}" -eq 1
+          src=/etc/apt/sources.list.d/ubuntu.sources
+          sudo apt-get -o Dir::Etc::sourcelist="$src" -o Dir::Etc::sourceparts=- update -qq
+          sudo apt-get -y -qq satisfy "$(dpkg-deb -f "${deb[0]}" Depends)"
+          sudo apt-get install -y -qq xvfb xauth openbox dbus-x11 xinput xdotool python3-pil python3-tk acl \
+            libayatana-appindicator3-1 libegl1 libgl1-mesa-dri
+          dpkg-deb -x "${deb[0]}" "$RUNNER_TEMP/desktop"
+          sudo setfacl -m "u:$(id -u):rw" /dev/kvm
+          [[ -c /dev/kvm && -r /dev/kvm && -w /dev/kvm ]]
+      - uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          ram-size: 3072M
+          disk-size: 4096M
+          emulator-options: -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -camera-back none
+          script: PYTHONPATH="$PWD:$PWD/reference/e2e/pr17002" dbus-run-session -- xvfb-run -a -s '-screen 0 1280x800x24 -nolisten tcp' /usr/bin/python3 -u e2e/13011/android.py
