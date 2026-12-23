@@ -1,5 +1,5 @@
 diff --git a/src/server/connection/windows_mouse.rs b/src/server/connection/windows_mouse.rs
-index 31cb166c00ee0bcb0e0f3dd000cc304c18e637be..728000c569b204e51ab7a180027db937db654223 100644
+index 31cb166c00ee0bcb0e0f3dd000cc304c18e637be..aedc56cd2d92804dcd1e32b14acf9189c2ce532c 100644
 --- a/src/server/connection/windows_mouse.rs
 +++ b/src/server/connection/windows_mouse.rs
 @@ -5,13 +5,9 @@ use std::{
@@ -52,7 +52,18 @@ index 31cb166c00ee0bcb0e0f3dd000cc304c18e637be..728000c569b204e51ab7a180027db937
                  other => {
                      self.pending = Some(other);
                      break;
-@@ -107,6 +93,6 @@ mod tests {
+@@ -98,7 +84,9 @@ mod tests {
+         let drag = left | MOUSE_TYPE_MOVE;
+         let drop_at = (drag, 640);
+         let target = (MOUSE_TYPE_MOVE, 320);
+-        for (mask, x) in [down, (drag, 510), drop_at, up, target, down, up] {
++        let moves = (1..=drop_at.1).map(|x| (drag, x));
++        let stroke = [down].into_iter().chain(moves).chain([up]);
++        for (mask, x) in stroke.chain([target, down, up]) {
+             tx.send(mouse(mask, x)).unwrap();
+         }
+         drop(tx);
+@@ -107,6 +95,6 @@ mod tests {
          while let Ok(MessageInput::Mouse(event)) = input.recv_timeout(Duration::ZERO) {
              events.push((event.msg.mask, event.msg.x));
          }

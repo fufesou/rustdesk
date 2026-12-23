@@ -20,7 +20,7 @@ if [[ "$SLOW_POLICY" == true ]]; then
     [A]=23da5e5eb85308141c6fe6ae9425b068f00a66f8
     [B]=2e224511ee69ed86679d39d4600a72306e985703
     [C]=2e28860351a225bc65432487974bf3876e912c89
-    [D]=8ba1c14fb8208bb0e662b8f95b486ff1bec03280
+    [D]=edee6dce7db3f8f3369d0b983407b91d9b714231
   )
   total=4
 else
@@ -45,6 +45,6 @@ done <<'POLICIES'
 A candidate ce81d068897cb35eac7eaa8187b58ac2e35f32fd
 B b a8369d0fda72d9f6ebf9dcdfc494313f1123358d
 C c 38848320235f01a1d87e8c8179308282f7f6e497
-D d 92e75294b97110cde87a7ec5314dd0d94b0f9b63
+D d 6ce6249314de137f3a78b483068d5bab60b712f6
 POLICIES
 test "$(sha256sum target/policy-*/rustdesk.exe | cut -d' ' -f1 | sort -u | wc -l)" = "$total"
