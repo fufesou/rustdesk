@@ -57,6 +57,7 @@ def tk_target():
     window.bind("<ButtonPress-1>", lambda e: print("down background", e.x_root, e.y_root))
     window.bind("<ButtonRelease-1>", lambda e: print("up background", e.x_root, e.y_root))
     window.bind("<MouseWheel>", lambda e: print("scroll", e.delta))
+    window.bind("<Control-MouseWheel>", lambda e: print("zoom", e.delta))
     if not WINDOWS:
         window.bind("<Button-4>", lambda _: print("scroll", 1))
         window.bind("<Button-5>", lambda _: print("scroll", -1))

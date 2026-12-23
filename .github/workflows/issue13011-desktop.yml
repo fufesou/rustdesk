@@ -80,11 +80,13 @@ jobs:
           gh api "$api/artifacts/$artifact/zip" > bridge.zip
           package="rustdesk-$HOST_VERSION-x86_64.$SUFFIX"
           gh release download "$HOST_VERSION" -R rustdesk/rustdesk -p "$package"
-          python3 -c 'import hashlib, pathlib, sys
+          python3 -c 'import hashlib, pathlib, sys, zipfile
           for file, expected in zip(sys.argv[1::2], sys.argv[2::2]):
               if hashlib.sha256(pathlib.Path(file).read_bytes()).hexdigest() != expected:
-                  raise SystemExit("Digest mismatch for " + file)' bridge.zip "$BRIDGE_SHA256" "$package" "$DIGEST"
-          unzip -q bridge.zip 'flutter/lib/generated_bridge*.dart' -d app
+                  raise SystemExit("Digest mismatch for " + file)
+          with zipfile.ZipFile("bridge.zip") as bridge:
+              for name in ["generated_bridge.dart", "generated_bridge.freezed.dart"]:
+                  bridge.extract("flutter/lib/" + name, "app")' bridge.zip "$BRIDGE_SHA256" "$package" "$DIGEST"
       - name: Extract Flutter and the portable Windows host
         if: runner.os == 'Windows'
         shell: pwsh

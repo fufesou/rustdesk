@@ -91,6 +91,7 @@ Future<void> trackpad(WidgetTester tester, Sender sender) async {
   expect(Offset(canvas.x, canvas.y), Offset.zero);
   expect(canvas.scale, initialScale);
   sender.scales.clear();
+  final pinchStart = target.readAsLinesSync().length;
   await tester.sendEventToBinding(pad.panZoomStart(center));
   await tester
       .sendEventToBinding(pad.panZoomUpdate(center, scale: trackpadScale));
@@ -99,6 +100,14 @@ Future<void> trackpad(WidgetTester tester, Sender sender) async {
   record('Trackpad pinch local ${canvas.scale}, sent ${sender.scales}');
   expect(sender.scales, [greaterThan(0), 0]);
   expect(canvas.scale, initialScale);
+  await checkWindowsZoom(tester, pinchStart);
+}
+
+Future<void> checkWindowsZoom(WidgetTester tester, int start) async {
+  if (!Platform.isWindows) return;
+  final zoom = await tester.runAsync(() => eventsAfter(start, 'zoom'));
+  record('Windows Ctrl+wheel $zoom');
+  expect(zoom, isNotEmpty);
 }
 
 Future<void> replay(WidgetTester tester, Sender sender) async {
@@ -122,12 +131,14 @@ Future<void> replay(WidgetTester tester, Sender sender) async {
     await tester.pump();
     canvas.updateSize();
     sender.scales.clear();
+    final start = target.readAsLinesSync().length;
     final local = await pinch(tester, 'Touch pinch after mouse and resize');
     record('Touch scale sent ${sender.scales}');
     expect(local, initialScale);
     expect(sender.scales, contains(greaterThan(0)));
     expect(sender.scales.last, 0);
     expect(sender.buttons.where((s) => s == 'left:down'), hasLength(1));
+    await checkWindowsZoom(tester, start);
   }
   await tester.runAsync(() => Future<void>.delayed(settle));
 }
@@ -139,13 +150,17 @@ void main() {
     final sender = Sender(DynamicLibrary.open(env['LIBRARY']!));
     platformFFI.setBindingForTesting(sender);
     await initGlobalFFI();
-    final session = DirectSession();
-    await tester.runAsync(() => session.connect(platform.$1));
+    final session = await tester.runAsync(() async {
+      final connection = DirectSession();
+      await connection.connect(platform.$1);
+      return connection;
+    });
+    expect(session, isNotNull);
     try {
       await replay(tester, sender);
     } finally {
       await tester.pumpWidget(const SizedBox.shrink());
-      await tester.runAsync(session.close);
+      await tester.runAsync(session!.close);
       tester.view.reset();
     }
   },
