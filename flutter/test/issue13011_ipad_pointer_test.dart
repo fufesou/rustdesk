@@ -31,8 +31,6 @@ const clickFilter = Duration(milliseconds: 700);
 const afterClick = Duration(milliseconds: 900);
 const suiteLimit = Duration(seconds: 60);
 const initialScale = 1.0;
-const trackpadScale = 1.25;
-const trackpadDevice = 99;
 const scrollStep = Offset(0, 40);
 final env = Platform.environment;
 final results = File(env['RESULTS']!);
@@ -87,7 +85,7 @@ Future<double> pinch(WidgetTester tester, String label,
   return canvas.scale;
 }
 
-Future<Offset> _checkTrackpad(WidgetTester tester, _Sender sender) async {
+Future<List<double>> _checkTrackpad(WidgetTester tester, _Sender sender) async {
   final pad = TestPointer(trackpadDevice, PointerDeviceKind.trackpad);
   canvas.update(0, 0, initialScale);
   await tester.pump();
@@ -108,25 +106,23 @@ Future<Offset> _checkTrackpad(WidgetTester tester, _Sender sender) async {
   await tester.pump();
   final origin = tester.getTopLeft(find.byKey(const ValueKey('remote-image')));
   expect(origin, const Offset(0, topInset));
-  final pointer = origin + center;
-  sender.scales.clear();
-  await tester.sendEventToBinding(pad.panZoomStart(pointer));
-  const halfway = (initialScale + trackpadScale) / 2;
-  for (final scale in [halfway, trackpadScale]) {
-    await tester.sendEventToBinding(pad.panZoomUpdate(pointer, scale: scale));
-    await tester.pump(frame);
-  }
-  await tester.sendEventToBinding(pad.panZoomEnd());
-  await tester.pump(kDoubleTapTimeout);
-  record(
-      'Trackpad scale=$trackpadScale local=${canvas.scale} sent=${sender.scales}');
-  expect(sender.scales, [greaterThan(0), greaterThan(0), 0]);
-  expect(canvas.scale, trackpadScale,
-      reason: 'Trackpad pinch must zoom locally');
+  await _trackpadPinch(tester, sender, origin + center);
+  expect(canvas.scale, trackpadScale);
   final focus = Offset(canvas.x, canvas.y) + center * canvas.scale;
   record('Trackpad pinch with top inset $topInset: focus=$focus');
+  expect(focus, center, reason: 'Keep the marker under the pointer');
   tester.view.resetPadding();
-  return focus;
+  final model = gFFI.ffiModel;
+  // Only the Flutter routing flag changes. The loopback host stays a Mac.
+  model.pi.platform = kPeerPlatformLinux;
+  await _trackpadPinch(tester, sender, center);
+  final linux = canvas.scale;
+  model.pi.platform = kPeerPlatformMacOS;
+  model.setViewOnly(endpoint, true);
+  expect(model.viewOnly, isTrue);
+  await _trackpadPinch(tester, sender, center);
+  model.setViewOnly(endpoint, false);
+  return [linux, canvas.scale];
 }
 
 Future<void> _resizeTo(WidgetTester tester, Size size) async {
@@ -181,11 +177,17 @@ Future<Stopwatch> _click(WidgetTester tester, TestGesture mouse, _Sender sender,
   await mouse.moveTo(at);
   await tester.pump();
   if (target == _beforePan) await _capture(tester, 'hover');
-  await _expectPaint(tester, at, target);
+  final hover = target == _afterPinch ? _beforePan : target;
+  await _expectPaint(tester, at, hover);
   await tester.runAsync(() => _waitForMac(
       'Fresh hover at $at',
       () => _cursorLog.readAsLinesSync().skip(start).any((s) =>
-          s.startsWith('move ') && s.endsWith(' ${target.point.dx.round()}'))));
+          s.startsWith('move ') && s.endsWith(' ${hover.point.dx.round()}'))));
+  if (target == _afterPinch) {
+    await _resizeTo(tester, viewport + resize);
+    await pinch(tester, 'Touch pinch with a stationary mouse');
+    await _expectPaint(tester, at, target);
+  }
   final observed = _Click();
   sender.buttons.clear();
   final sinceDown = Stopwatch();
@@ -242,7 +244,7 @@ Future<void> _exercise(WidgetTester tester, _Sender sender) async {
   final zooms = await _resizeSequence(tester, mouse);
   await mouse.moveTo(center);
   await _resizeTo(tester, viewport + resize);
-  final trackpadFocus = await _checkTrackpad(tester, sender);
+  final trackpadZooms = await _checkTrackpad(tester, sender);
   await _resizeTo(tester, viewport);
   canvas.update(0, 0, initialScale);
   await tester.pump();
@@ -253,10 +255,14 @@ Future<void> _exercise(WidgetTester tester, _Sender sender) async {
   canvas.update(origin.dx, origin.dy, initialScale);
   await tester.pump();
   await _click(tester, mouse, sender, at: clickPoint, target: _afterPan);
+  await tester.runAsync(() => Future<void>.delayed(afterClick));
+  canvas.update(0, 0, initialScale);
+  await mouse.moveTo(center);
+  await _click(tester, mouse, sender, at: clickPoint, target: _afterPinch);
   await mouse.removePointer();
   expect(positions, [0, 0], reason: 'Hover must not move the viewport');
   expect(zooms, everyElement(greaterThan(initialScale)));
-  expect(trackpadFocus, center, reason: 'Keep the marker under the pointer');
+  expect(trackpadZooms, [trackpadScale, trackpadScale]);
 }
 
 void main() {

@@ -1,6 +1,8 @@
 part of 'issue13011_ipad_pointer_test.dart';
 
 const _markerSide = 32.0;
+const trackpadScale = 1.25;
+const trackpadDevice = 99;
 const _rgbaStride = 4;
 const _channelMax = 255;
 const _deliveryLimit = Duration(seconds: 8);
@@ -150,6 +152,7 @@ class _Marker {
 const _cursor = _Marker('cursor', center, Color(0xffff0000));
 const _finger = _Marker('finger', Offset(200, 180), Color(0xff00ff00));
 const _beforePan = _Marker('beforePan', clickPoint, Color(0xff0000ff));
+const _afterPinch = _Marker('afterPinch', Offset(478, 326), Color(0xff00ffff));
 final _display = gFFI.ffiModel.rect!;
 final _steady = _Marker('steady', _display.center, const Color(0xffffff00));
 final _afterPan = _Marker(
@@ -161,7 +164,14 @@ final _afterPan = _Marker(
     const Color(0xffff00ff));
 
 Future<void> _loadMarkers(WidgetTester tester) async {
-  final targets = [_cursor, _finger, _steady, _beforePan, _afterPan];
+  final targets = [
+    _cursor,
+    _finger,
+    _steady,
+    _beforePan,
+    _afterPan,
+    _afterPinch
+  ];
   final layout = File("${env['RUNNER_TEMP']}/targets.json");
   File('${layout.path}.tmp').writeAsStringSync(jsonEncode(targets));
   File('${layout.path}.tmp').renameSync(layout.path);
@@ -220,6 +230,30 @@ Future<void> _expectPaint(
       reason: 'Expected ${target.name} under $at after painting');
   record(
       'Painted ${target.name} at $at, remote=${target.point} offset=(${canvas.x}, ${canvas.y})');
+}
+
+Future<void> _trackpadPinch(
+    WidgetTester tester, _Sender sender, Offset pointer) async {
+  final pad = TestPointer(trackpadDevice, PointerDeviceKind.trackpad);
+  final model = gFFI.ffiModel;
+  canvas.update(0, 0, initialScale);
+  await tester.pump();
+  sender.scales.clear();
+  await tester.sendEventToBinding(pad.panZoomStart(pointer));
+  const halfway = (initialScale + trackpadScale) / 2;
+  for (final scale in [halfway, trackpadScale]) {
+    await tester.sendEventToBinding(pad.panZoomUpdate(pointer, scale: scale));
+    await tester.pump(frame);
+  }
+  await tester.sendEventToBinding(pad.panZoomEnd());
+  await tester.pump(kDoubleTapTimeout);
+  record('Trackpad route=${model.pi.platform} viewOnly=${model.viewOnly} '
+      'local=${canvas.scale} sent=${sender.scales}');
+  if (model.viewOnly) {
+    expect(sender.scales.where((s) => s != 0), isEmpty);
+  } else {
+    expect(sender.scales, [greaterThan(0), greaterThan(0), 0]);
+  }
 }
 
 class _Click {
