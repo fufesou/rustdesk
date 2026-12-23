@@ -12,8 +12,8 @@ import time
 RATES = (125, 250, 1000, 4000, 8000)
 SECOND = 1_000_000_000
 MS = 1_000_000
-SECONDS = 3
-TURNS_PER_SECOND = 3
+SECONDS = 6 if os.environ.get("LONG_TRACE") == "true" else 3
+TURNS_PER_SECOND = 9 if os.environ.get("FAST_TRACE") == "true" else 3
 MOVE, DOWN, UP = 1, 2, 4
 ABSOLUTE, UNMERGED = 0x8000, 0x2000
 PIXEL_RANGE = 65536
@@ -200,7 +200,7 @@ def exercise(peer, viewer, driver):
     peer.mouse_events = events
     target_points = [p for p, _ in MARKERS]
     points = calibrate(viewer, driver)
-    print("VIEW calibration", driver.size, points, flush=True)
+    print("VIEW calibration", driver.size, points, "seconds", SECONDS, "turns/s", TURNS_PER_SECOND, flush=True)
     for point, target in zip(reversed(points), reversed(target_points)):
         start = len(events)
         driver.move(point)

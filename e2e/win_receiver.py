@@ -10,7 +10,8 @@ import threading
 import time
 
 from win_surface import GA_ROOT, TOPMOST, api, describe, root_at
-from win_viewer import CLOCK, MS, SECOND, HELD_MOVE, LEFT_DOWN, LEFT_UP, MOVE_PACKET, RATES, circle, pace
+from win_viewer import (CLOCK, MS, SECOND, SECONDS, TURNS_PER_SECOND, HELD_MOVE, LEFT_DOWN, LEFT_UP,
+                        MOVE_PACKET, RATES, circle, pace)
 
 TIMEOUT = 15
 PAUSE = 0.25
@@ -194,7 +195,9 @@ def verify(channel, target, version):
     failures = []
     threading.Thread(target=drain, args=(channel, failures), daemon=True).start()
     results = []
-    for drag in (False, True):
+    cursor_only = os.environ.get("CURSOR_ONLY") == "true"
+    print("HOST cursor only", cursor_only, "seconds", SECONDS, "turns/s", TURNS_PER_SECOND, flush=True)
+    for drag in ((False,) if cursor_only else (False, True)):
         for hz in HOST_RATES:
             results.append(exercise(channel, target, (hz, drag)))
             if failures:
