@@ -125,11 +125,12 @@ def matches(row, target):
 
 def measure(events, stop, target):
     moves = [e for e in events if is_move(e)]
+    changed = sum(a[2:] != b[2:] for a, b in zip(moves, moves[1:]))
     buttons = [e for e in events if not is_move(e)]
     after = [e for e in moves if e[0] >= stop]
     release = next((i for i, e in enumerate(events) if e[1] == LEFT_UP), None)
     last_at_up = next((e for e in reversed(events[:release]) if is_move(e)), None)
-    return dict(moves=len(moves), post_stop=len(after), buttons=[e[1] for e in buttons],
+    return dict(moves=len(moves), changed=changed, post_stop=len(after), buttons=[e[1] for e in buttons],
                 final_ok=bool(after and matches(after[-1], target)),
                 drop_ok=bool(release is not None and last_at_up and matches(last_at_up, target)),
                 tail_ms=round((after[-1][0] - stop) / MS, 2) if after else None,
