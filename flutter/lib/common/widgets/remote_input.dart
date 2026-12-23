@@ -509,6 +509,9 @@ class _RawTouchGestureDetectorRegionState
               PointerEventToRust(kPointerEventKindTouch, 'scale', 0).toJson()));
     } else {
       // mobile
+      if (isIOS && _scale != 1 && inputModel.canRefreshMouseAfterZoom) {
+        inputModel.refreshMousePos();
+      }
       _scale = 1;
       // No idea why we need to set the view style to "" here.
       // bind.sessionSetViewStyle(sessionId: sessionId, value: "");
