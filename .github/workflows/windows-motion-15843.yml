@@ -9,12 +9,12 @@ jobs:
     name: ${{ contains(github.event.head_commit.message, '[receiver]') && 'receiver' || 'viewer' }} (${{ matrix.runner }}, ${{ matrix.release }})
     if: github.repository == 'fufesou/rustdesk' && contains(github.event.head_commit.message, '[win-motion]')
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: ${{ contains(github.event.head_commit.message, '[profile]') && 75 || 15 }}
+    timeout-minutes: ${{ (contains(github.event.head_commit.message, '[profile]') || contains(github.event.head_commit.message, '[source]')) && 75 || 15 }}
     strategy:
       fail-fast: false
       matrix:
         runner: ${{ fromJSON(contains(github.event.head_commit.message, '[profile]') && '["windows-2022"]' || contains(github.event.head_commit.message, '[arm-title]') && '["windows-11-arm"]' || contains(github.event.head_commit.message, '[x64]') && '["windows-2022","windows-2025"]' || '["windows-2022","windows-11-arm"]') }}
-        release: ${{ fromJSON((contains(github.event.head_commit.message, '[profile]') || contains(github.event.head_commit.message, '[arm-title]')) && '["1.4.9"]' || '["1.4.9","1.5.5"]') }}
+        release: ${{ fromJSON((contains(github.event.head_commit.message, '[profile]') || contains(github.event.head_commit.message, '[source]') || contains(github.event.head_commit.message, '[arm-title]')) && '["1.4.9"]' || '["1.4.9","1.5.5"]') }}
     defaults:
       run:
         shell: pwsh
@@ -23,6 +23,7 @@ jobs:
       LONG_TRACE: ${{ contains(github.event.head_commit.message, '[long]') }}
       FAST_TRACE: ${{ contains(github.event.head_commit.message, '[rapid]') }}
       PROFILE_MOTION: ${{ contains(github.event.head_commit.message, '[profile]') }}
+      SOURCE_MOTION: ${{ contains(github.event.head_commit.message, '[source]') }}
       TRACE_REPLAY: ${{ contains(github.event.head_commit.message, '[replay]') }}
       PR80_VIEW: adaptive
       PR80_ZOOM: 'off'
@@ -91,15 +92,15 @@ jobs:
           }
           "PYTHONPATH=$((Resolve-Path e2e/pr80).Path)" >> $env:GITHUB_ENV
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
-        if: env.PROFILE_MOTION == 'true'
+        if: env.PROFILE_MOTION == 'true' || env.SOURCE_MOTION == 'true'
         with:
           repository: rustdesk/rustdesk
-          ref: 6c578292e8ebbbec708b76986ba8c4bc7c509747
+          ref: ${{ env.SOURCE_MOTION == 'true' && '0f52884c2675cb8c0e5ac6c750c12ce139150c9a' || '6c578292e8ebbbec708b76986ba8c4bc7c509747' }}
           path: app
           submodules: recursive
           persist-credentials: false
       - name: Supply the x64 Sciter runtime for the test build's connection manager
-        if: env.PROFILE_MOTION == 'true'
+        if: env.PROFILE_MOTION == 'true' || env.SOURCE_MOTION == 'true'
         run: |
           $sdk = '1c6b588cd090506d4b044dead06d7eae6e2235b7'
           $out = New-Item -ItemType Directory -Path app/target/release
@@ -108,25 +109,33 @@ jobs:
           $hash = (Get-FileHash $dll -Algorithm SHA256).Hash
           if ($hash -ne '4d97528e157c55ef1fabe9e37a9697116ab66660d7da6163f90a3a7abf80dd56') { throw "Unexpected Sciter SHA256 $hash" }
       - uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9
-        if: env.PROFILE_MOTION == 'true'
+        if: env.PROFILE_MOTION == 'true' || env.SOURCE_MOTION == 'true'
         with:
           toolchain: '1.75'
       - uses: lukka/run-vcpkg@b1a0dd252f06b9e25b3c022a9a03bd7a427fb6a2
-        if: env.PROFILE_MOTION == 'true'
+        if: env.PROFILE_MOTION == 'true' || env.SOURCE_MOTION == 'true'
         with:
           vcpkgDirectory: ${{ github.workspace }}/vcpkg
-          vcpkgGitCommitId: 120deac3062162151622ca4860575a33844ba10b
+          vcpkgGitCommitId: ${{ env.SOURCE_MOTION == 'true' && '9e593bb18ea69cc5095e012465dcd675a822ed0d' || '120deac3062162151622ca4860575a33844ba10b' }}
           doNotCache: true
-      - name: Build a disposable 1.4.9 server with per-stage elapsed times
-        if: env.PROFILE_MOTION == 'true'
+      - name: Build the pinned Windows receiver
+        if: env.PROFILE_MOTION == 'true' || env.SOURCE_MOTION == 'true'
         env:
           VCPKG_DEFAULT_HOST_TRIPLET: x64-windows-static
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git -C app rev-parse HEAD)" = 6c578292e8ebbbec708b76986ba8c4bc7c509747
-          python e2e/win_timing.py prepare
+          if [[ "$SOURCE_MOTION" == true ]]; then
+            test "$PROFILE_MOTION" = false
+            test "$RUNNER_ARCH" = X64
+            test "$(git -C app rev-parse HEAD)" = 0f52884c2675cb8c0e5ac6c750c12ce139150c9a
+            git -C app diff --exit-code HEAD
+          else
+            test "$(git -C app rev-parse HEAD)" = 6c578292e8ebbbec708b76986ba8c4bc7c509747
+            python e2e/win_timing.py prepare
+          fi
           cd app
+          git show -s --format='WIN source=%H tree=%T'
           git diff --stat
           python -X utf8 res/inline-sciter.py
           "$VCPKG_ROOT/vcpkg" install --classic --triplet x64-windows-static \
@@ -134,8 +143,12 @@ jobs:
           cargo build --locked --release --bin rustdesk --features inline \
             --config profile.release.lto=false --config profile.release.codegen-units=16
           sha256sum target/release/{rustdesk.exe,sciter.dll}
-          echo "OTHER_HOST=$(cygpath -w "$PWD/target/release/rustdesk.exe")" >> "$GITHUB_ENV"
-          echo "OTHER_VERSION=1.4.9" >> "$GITHUB_ENV"
+          if [[ "$SOURCE_MOTION" == true ]]; then
+            echo "BASE_HOST=$(cygpath -w "$PWD/target/release/rustdesk.exe")" >> "$GITHUB_ENV"
+          else
+            echo "OTHER_HOST=$(cygpath -w "$PWD/target/release/rustdesk.exe")" >> "$GITHUB_ENV"
+            echo "OTHER_VERSION=1.4.9" >> "$GITHUB_ENV"
+          fi
       - name: Drive the native Flutter viewer on the isolated Windows desktop
         if: "!contains(github.event.head_commit.message, '[receiver]') || env.TRACE_REPLAY == 'true'"
         env:
@@ -150,5 +163,9 @@ jobs:
           RATE_CONTROL: ${{ contains(github.event.head_commit.message, '[control]') }}
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
+          if ($env:SOURCE_MOTION -eq 'true') {
+            $env:HOST = $env:BASE_HOST
+            $env:VERSION = '1.5.5'
+          }
           python -u e2e/win_receiver.py | Tee-Object -FilePath timing.log
           if ($env:PROFILE_MOTION -eq 'true') { python e2e/win_timing.py report }

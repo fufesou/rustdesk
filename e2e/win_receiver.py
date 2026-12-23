@@ -8,6 +8,7 @@ import subprocess
 import sys
 import threading
 import time
+import win_follow
 
 from win_control import timeline, trials
 from win_surface import GA_ROOT, TOPMOST, api, describe, root_at
@@ -266,6 +267,7 @@ def verify(channel, target, version):
     print("HOST summary", sum(results), "/", len(results), flush=True)
     if not all(results):
         raise AssertionError("Unexpected final cursor, release or window position")
+    win_follow.check(channel, target)
 
 
 def run_receiver(version, binary):
