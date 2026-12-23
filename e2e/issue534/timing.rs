@@ -62,7 +62,7 @@ fn partially_filled_first_callback() {
     for (first, deferred) in [(20, 0), (90, 0), (90, 190)] {
         let lag = partial_restart_lag(first, deferred);
         println!("issue534 {LABEL} partial first_ms={first} deferred_ms={deferred} lag_after_2s_ms={lag}");
-        let on_time = matches!(LABEL, "candidate" | "pre_expiry")
+        let on_time = matches!(LABEL, "candidate" | "pre_expiry" | "before_batch_fix")
             || (matches!(LABEL, FIRST_FIX | THRESHOLD_FIX) && deferred == 0)
             || (LABEL == "before_restart_fix" && first == 20);
         assert_eq!(lag <= MAX_LAG_MS, on_time);
