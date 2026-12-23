@@ -136,6 +136,9 @@ def check(channel, target):
     if os.environ.get("SOURCE_MOTION") == "true" and REPLAY:
         for hz in FOLLOW_RATES:
             trial(channel, target, hz)
+        if os.environ.get("POLICY_TRIAL") == "true":
+            from win_stroke import run
+            run(channel, target)
 
 
 if __name__ == "__main__":
