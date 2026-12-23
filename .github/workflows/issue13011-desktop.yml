@@ -1,0 +1,143 @@
+name: Issue 13011 desktop comparison
+
+on:
+  push:
+    branches: [e2e/issue13011-ipad-pointer]
+    paths:
+      - .github/workflows/issue13011-desktop.yml
+      - e2e/13011/compare.py
+      - e2e/13011/run.py
+      - flutter/test/issue13011*.dart
+
+permissions:
+  actions: read
+  contents: read
+
+concurrency:
+  group: issue13011-desktop
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  BASE: 8a77b3764616af6d53b0374ceb5c804a355ac3bd
+  SOURCE: 4f279479fb5b1f5dba841986ccfdbc5eaf6d7ddf
+  BRIDGE_RUN: '50647060481'
+  BRIDGE_SHA256: 8f096fa75c62bfafa846f0f90cde1aeb331c22c54f155da95eb0b893d350e47d
+  HOST_VERSION: '1.5.5'
+
+jobs:
+  compare:
+    name: ${{ matrix.runner }} / master and PR
+    if: github.repository == 'fufesou/rustdesk'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            package: deb
+            digest: 351ad84e10042e061170287ef5332c9fd8d2c8a41596441ea1fefbc452f4f26f
+          - runner: windows-2022
+            package: msi
+            digest: ce62a2b8a9071c295eb7a8661854005caeca502a27d99fee377ebc5e775efa8b
+          - runner: macos-26-intel
+            package: dmg
+            digest: 394f9951c073bc5c6e26a99fe91da84f97287fb4ba933f626bd1afeb90a0120c
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            e2e/13011
+            flutter/test
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          ref: ${{ env.BASE }}
+          persist-credentials: false
+          path: app
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          ref: ${{ env.SOURCE }}
+          persist-credentials: false
+          sparse-checkout: flutter/lib
+          path: candidate
+      - name: Verify inputs and fetch the official desktop release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SUFFIX: ${{ matrix.package }}
+          DIGEST: ${{ matrix.digest }}
+        run: |
+          test "$(git -C app rev-parse HEAD)" = "$BASE"
+          test "$(git -C candidate rev-parse HEAD)" = "$SOURCE"
+          echo "$ImageOS $ImageVersion $RUNNER_ARCH. Master $BASE with and without the four input files from $SOURCE."
+          api="repos/$GITHUB_REPOSITORY/actions"
+          artifact=$(gh api "$api/runs/$BRIDGE_RUN/artifacts?per_page=100" --jq '.artifacts[] | select(.name=="bridge-artifact" and .expired==false) | .id')
+          test -n "$artifact"
+          gh api "$api/artifacts/$artifact/zip" > bridge.zip
+          package="rustdesk-$HOST_VERSION-x86_64.$SUFFIX"
+          gh release download "$HOST_VERSION" -R rustdesk/rustdesk -p "$package"
+          python3 -c 'import hashlib, pathlib, sys
+          for file, expected in zip(sys.argv[1::2], sys.argv[2::2]):
+              if hashlib.sha256(pathlib.Path(file).read_bytes()).hexdigest() != expected:
+                  raise SystemExit("Digest mismatch for " + file)' bridge.zip "$BRIDGE_SHA256" "$package" "$DIGEST"
+          unzip -q bridge.zip 'flutter/lib/generated_bridge*.dart' -d app
+      - name: Extract Flutter and the portable Windows host
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $archive = Join-Path $env:RUNNER_TEMP 'flutter.zip'
+          Invoke-WebRequest -Uri 'https://storage.googleapis.com/flutter_infra_release/releases/stable/windows/flutter_windows_3.24.5-stable.zip' -OutFile $archive
+          & "$env:SystemRoot\System32\tar.exe" -xf $archive -C $env:RUNNER_TEMP
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Join-Path $env:RUNNER_TEMP 'flutter\bin' | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+          $msi = (Resolve-Path "rustdesk-$env:HOST_VERSION-x86_64.msi").Path
+          $dest = Join-Path $env:RUNNER_TEMP 'release'
+          $job = Start-Process msiexec -ArgumentList "/a `"$msi`" /qn TARGETDIR=`"$dest`"" -Wait -PassThru -WindowStyle Hidden
+          if ($job.ExitCode -ne 0) { throw "Extraction failed $($job.ExitCode)" }
+          "HOST=$((Get-ChildItem -Path $dest -Filter rustdesk.exe -Recurse | Select-Object -First 1).FullName)" >> $env:GITHUB_ENV
+          "LIBRARY=$((Get-ChildItem -Path $dest -Filter librustdesk.dll -Recurse | Select-Object -First 1).FullName)" >> $env:GITHUB_ENV
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
+        if: runner.os != 'Windows'
+        with:
+          flutter-version: '3.24.5'
+          channel: stable
+      - name: Mount the Mac release
+        if: runner.os == 'macOS'
+        run: |
+          hdiutil attach "rustdesk-$HOST_VERSION-x86_64.dmg" -nobrowse -mountpoint "$RUNNER_TEMP/disk"
+          bundle="$RUNNER_TEMP/disk/RustDesk.app/Contents"
+          lib=$(find "$bundle" -name liblibrustdesk.dylib)
+          test -f "$lib"
+          echo "HOST=$bundle/MacOS/RustDesk" >> "$GITHUB_ENV"
+          echo "LIBRARY=$lib" >> "$GITHUB_ENV"
+      - name: Prepare the X11 host
+        if: runner.os == 'Linux'
+        run: |
+          deb="rustdesk-$HOST_VERSION-x86_64.deb"
+          src=/etc/apt/sources.list.d/ubuntu.sources
+          sudo apt-get -o Dir::Etc::sourcelist="$src" -o Dir::Etc::sourceparts=- update -qq
+          sudo apt-get -y -qq satisfy "$(dpkg-deb -f "$deb" Depends)"
+          sudo apt-get -y -qq install dbus-x11 libayatana-appindicator3-1 libegl1 libgl1-mesa-dri xvfb xauth python3-tk
+          dpkg-deb -x "$deb" "$RUNNER_TEMP/release"
+          bundle="$RUNNER_TEMP/release/usr/share/rustdesk"
+          echo "HOST=$bundle/rustdesk" >> "$GITHUB_ENV"
+          echo "LIBRARY=$bundle/lib/librustdesk.so" >> "$GITHUB_ENV"
+      - name: Resolve locked Flutter dependencies
+        working-directory: app/flutter
+        run: flutter pub get --enforce-lockfile
+      - name: Compare input, viewport and native receiver events
+        timeout-minutes: 8
+        run: |
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            export XDG_CONFIG_HOME="$RUNNER_TEMP/settings" XDG_RUNTIME_DIR="$RUNNER_TEMP/runtime"
+            export XDG_SESSION_TYPE=x11 GDK_BACKEND=x11 RUSTDESK_FORCED_DISPLAY_SERVER=x11
+            export NO_AT_BRIDGE=1 LIBGL_ALWAYS_SOFTWARE=1 LD_LIBRARY_PATH="$(dirname "$LIBRARY")"
+            mkdir -m 700 "$XDG_RUNTIME_DIR"
+            dbus-run-session -- xvfb-run -a -s '-screen 0 1280x800x24 -nolisten tcp' /usr/bin/python3 -u e2e/13011/compare.py
+          else
+            python3 -u e2e/13011/compare.py
+          fi
