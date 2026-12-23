@@ -72,9 +72,10 @@ def mac_cursor():
 
 
 @contextmanager
-def host():
-    configure()
-    exe = Path(os.environ["HOST"])
+def host(*, reuse_config_with=None):
+    if reuse_config_with is None:
+        configure()
+    exe = Path(reuse_config_with if reuse_config_with is not None else os.environ["HOST"])
     with subprocess.Popen([str(exe), "--server"], cwd=exe.parent,
                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as server:
         try:

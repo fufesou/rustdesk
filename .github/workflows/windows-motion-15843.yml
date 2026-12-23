@@ -40,6 +40,8 @@ jobs:
           python-version: '3.12'
           architecture: x64
       - name: Verify and extract the official Windows release
+        env:
+          PAIRED: ${{ contains(github.event.head_commit.message, '[paired]') }}
         run: |
           $ErrorActionPreference = 'Stop'
           $pins = @{
@@ -50,19 +52,28 @@ jobs:
           }
           $arch = if ($env:RUNNER_ARCH -eq 'ARM64') { 'aarch64' } else { 'x86_64' }
           $os = Get-CimInstance Win32_OperatingSystem
-          $id = "$env:VERSION-$arch"
-          Write-Host "WIN package=$id os=$($os.Caption) build=$($os.BuildNumber) image=$env:ImageVersion test=$env:GITHUB_SHA"
-          $msi = Join-Path $env:RUNNER_TEMP "rustdesk-$id.msi"
-          Invoke-WebRequest -Uri "https://github.com/rustdesk/rustdesk/releases/download/$env:VERSION/rustdesk-$id.msi" -OutFile $msi
-          $hash = (Get-FileHash $msi -Algorithm SHA256).Hash
-          if ($hash -ne $pins[$id]) { throw "Unexpected package SHA256 $hash" }
-          $dest = Join-Path $env:RUNNER_TEMP 'official'
-          $job = Start-Process msiexec -ArgumentList "/a `"$msi`" /qn TARGETDIR=`"$dest`"" -Wait -PassThru
-          if ($job.ExitCode -ne 0) { throw "MSI extraction failed $($job.ExitCode)" }
-          $binary = (Get-ChildItem -Path $dest -Filter rustdesk.exe -Recurse | Select-Object -First 1).FullName
-          if (!$binary) { throw 'RustDesk executable missing' }
-          Write-Host "WIN sha256=$hash release=$((Get-Item $binary).VersionInfo.ProductVersion)"
-          "HOST=$binary" >> $env:GITHUB_ENV
+          $versions = @($env:VERSION)
+          if ($env:PAIRED -eq 'true') {
+            $other = if ($env:VERSION -eq '1.4.9') { '1.5.5' } else { '1.4.9' }
+            $versions += $other
+            "OTHER_VERSION=$other" >> $env:GITHUB_ENV
+          }
+          foreach ($version in $versions) {
+            $id = "$version-$arch"
+            Write-Host "WIN package=$id os=$($os.Caption) build=$($os.BuildNumber) image=$env:ImageVersion test=$env:GITHUB_SHA"
+            $msi = Join-Path $env:RUNNER_TEMP "rustdesk-$id.msi"
+            Invoke-WebRequest -Uri "https://github.com/rustdesk/rustdesk/releases/download/$version/rustdesk-$id.msi" -OutFile $msi
+            $hash = (Get-FileHash $msi -Algorithm SHA256).Hash
+            if ($hash -ne $pins[$id]) { throw "Unexpected package SHA256 $hash" }
+            $dest = Join-Path $env:RUNNER_TEMP "official-$id"
+            $job = Start-Process msiexec -ArgumentList "/a `"$msi`" /qn TARGETDIR=`"$dest`"" -Wait -PassThru
+            if ($job.ExitCode -ne 0) { throw "MSI extraction failed $($job.ExitCode)" }
+            $binary = (Get-ChildItem -Path $dest -Filter rustdesk.exe -Recurse | Select-Object -First 1).FullName
+            if (!$binary) { throw 'RustDesk executable missing' }
+            Write-Host "WIN sha256=$hash release=$((Get-Item $binary).VersionInfo.ProductVersion)"
+            $key = if ($version -eq $env:VERSION) { 'HOST' } else { 'OTHER_HOST' }
+            "$key=$binary" >> $env:GITHUB_ENV
+          }
       - name: Prepare the existing loopback viewer fixture
         working-directory: fixture
         run: |
