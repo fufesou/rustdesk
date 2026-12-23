@@ -13,7 +13,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        runner: ${{ fromJSON(contains(github.event.head_commit.message, '[profile]') && '["windows-2022"]' || contains(github.event.head_commit.message, '[arm-title]') && '["windows-11-arm"]' || contains(github.event.head_commit.message, '[x64]') && '["windows-2022","windows-2025"]' || '["windows-2022","windows-11-arm"]') }}
+        runner: ${{ fromJSON(contains(github.event.head_commit.message, '[profile]') && '["windows-2022"]' || (contains(github.event.head_commit.message, '[arm-title]') || contains(github.event.head_commit.message, '[arm-pair]')) && '["windows-11-arm"]' || contains(github.event.head_commit.message, '[x64]') && '["windows-2022","windows-2025"]' || '["windows-2022","windows-11-arm"]') }}
         release: ${{ fromJSON((contains(github.event.head_commit.message, '[profile]') || contains(github.event.head_commit.message, '[source]') || contains(github.event.head_commit.message, '[arm-title]')) && '["1.4.9"]' || '["1.4.9","1.5.5"]') }}
     defaults:
       run:
@@ -100,19 +100,30 @@ jobs:
           path: app
           submodules: recursive
           persist-credentials: false
-      - name: Supply the x64 Sciter runtime for the test build's connection manager
+      - name: Supply the native Sciter runtime for the test build's connection manager
         if: env.PROFILE_MOTION == 'true' || env.SOURCE_MOTION == 'true'
         run: |
           $sdk = '1c6b588cd090506d4b044dead06d7eae6e2235b7'
           $out = New-Item -ItemType Directory -Path app/target/release
           $dll = Join-Path $out.FullName 'sciter.dll'
-          Invoke-WebRequest "https://raw.githubusercontent.com/c-smile/sciter-sdk/$sdk/bin.win/x64/sciter.dll" -OutFile $dll
+          $arch = if ($env:RUNNER_ARCH -eq 'ARM64') { 'arm64' } else { 'x64' }
+          Invoke-WebRequest "https://raw.githubusercontent.com/c-smile/sciter-sdk/$sdk/bin.win/$arch/sciter.dll" -OutFile $dll
           $hash = (Get-FileHash $dll -Algorithm SHA256).Hash
-          if ($hash -ne '4d97528e157c55ef1fabe9e37a9697116ab66660d7da6163f90a3a7abf80dd56') { throw "Unexpected Sciter SHA256 $hash" }
+          $pins = @{
+            'x64' = '4d97528e157c55ef1fabe9e37a9697116ab66660d7da6163f90a3a7abf80dd56'
+            'arm64' = '3fb04109186e84c6b0539d1b16f5d6d4bb86842af4b28b64c35d4ff642651caa'
+          }
+          if ($hash -ne $pins[$arch]) { throw "Unexpected Sciter SHA256 $hash" }
+          Write-Host "WIN runtime=$arch sha256=$hash"
+      - uses: KyleMayes/install-llvm-action@ebc0426251bc40c7cd31162802432c68818ab8f0
+        if: env.SOURCE_MOTION == 'true' && matrix.runner == 'windows-11-arm'
+        with:
+          version: '15.0.6'
       - uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9
         if: env.PROFILE_MOTION == 'true' || env.SOURCE_MOTION == 'true'
         with:
           toolchain: '1.75'
+          targets: ${{ matrix.runner == 'windows-11-arm' && 'aarch64-pc-windows-msvc' || 'x86_64-pc-windows-msvc' }}
       - uses: lukka/run-vcpkg@b1a0dd252f06b9e25b3c022a9a03bd7a427fb6a2
         if: env.PROFILE_MOTION == 'true' || env.SOURCE_MOTION == 'true'
         with:
@@ -122,13 +133,18 @@ jobs:
       - name: Build the pinned Windows receiver
         if: env.PROFILE_MOTION == 'true' || env.SOURCE_MOTION == 'true'
         env:
-          VCPKG_DEFAULT_HOST_TRIPLET: x64-windows-static
+          VCPKG_DEFAULT_HOST_TRIPLET: ${{ matrix.runner == 'windows-11-arm' && 'arm64-windows-static' || 'x64-windows-static' }}
         shell: bash
         run: |
           set -euo pipefail
           if [[ "$SOURCE_MOTION" == true ]]; then
             test "$PROFILE_MOTION" = false
-            test "$RUNNER_ARCH" = X64
+            if [[ "$RUNNER_ARCH" == ARM64 ]]; then
+              test "$COMPARE_MOTION" = true
+              test "$TRACE_REPLAY" = false
+            else
+              test "$RUNNER_ARCH" = X64
+            fi
             test "$(git -C app rev-parse HEAD)" = 0f52884c2675cb8c0e5ac6c750c12ce139150c9a
             git -C app diff --exit-code HEAD
           else
@@ -139,17 +155,28 @@ jobs:
           git show -s --format='WIN source=%H tree=%T'
           git diff --stat
           python -X utf8 res/inline-sciter.py
-          "$VCPKG_ROOT/vcpkg" install --classic --triplet x64-windows-static \
-            --overlay-ports="$PWD/res/vcpkg" aom libvpx libyuv opus
+          ports=(aom libvpx libyuv opus)
+          build_args=()
+          if [[ "$RUNNER_ARCH" == ARM64 ]]; then
+            ports+=(libsodium)
+            export SODIUM_LIB_DIR="$VCPKG_ROOT/installed/$VCPKG_DEFAULT_HOST_TRIPLET/lib"
+            build_args+=(--target aarch64-pc-windows-msvc)
+          fi
+          "$VCPKG_ROOT/vcpkg" install --classic --triplet "$VCPKG_DEFAULT_HOST_TRIPLET" \
+            --overlay-ports="$PWD/res/vcpkg" "${ports[@]}"
           build_receiver() {
-            cargo build --locked --release --bin rustdesk --features inline \
+            cargo build --locked --release --bin rustdesk --features inline "${build_args[@]}" \
               --config profile.release.lto=false --config profile.release.codegen-units=16
+            if [[ "$RUNNER_ARCH" == ARM64 ]]; then
+              cp target/aarch64-pc-windows-msvc/release/rustdesk.exe target/release/
+              python -c 'from pathlib import Path; import struct; d=Path("target/release/rustdesk.exe").read_bytes(); assert struct.unpack_from("<H",d,struct.unpack_from("<I",d,60)[0]+4)[0]==0xaa64; print("WIN native ARM64 receiver")'
+            fi
             sha256sum target/release/{rustdesk.exe,sciter.dll}
           }
           build_receiver
           if [[ "$COMPARE_MOTION" == true ]]; then
             test "$SOURCE_MOTION" = true
-            test "$TRACE_REPLAY" = true
+            [[ "$TRACE_REPLAY" == true || "$RUNNER_ARCH" == ARM64 ]]
             mkdir target/base
             cp target/release/{rustdesk.exe,sciter.dll} target/base/
             git -C .. show HEAD:e2e/win-candidate.patch | git apply --index -
@@ -185,6 +212,9 @@ jobs:
           RATE_CONTROL: ${{ contains(github.event.head_commit.message, '[control]') }}
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
+          if ($env:SOURCE_MOTION -eq 'true' -and $env:RUNNER_ARCH -eq 'ARM64' -and $env:CURSOR_ONLY -ne 'true') {
+            throw 'Only unpressed cursor motion is permitted in the Windows 11 comparison'
+          }
           if ($env:SOURCE_MOTION -eq 'true') {
             $env:HOST = $env:BASE_HOST
             $env:VERSION = '1.5.5'

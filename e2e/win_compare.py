@@ -1,5 +1,6 @@
-"""Compare two Windows receivers using one set of recorded synthetic traces."""
+"""Compare two Windows receivers, keeping the ARM cursor-only experiment separate."""
 import json
+import os
 from pathlib import Path
 
 from win_follow import FOLLOW_RATES
@@ -34,10 +35,29 @@ def compare(before, after):
     check_motion(after)
 
 
+def compare_cursor(rows):
+    from win_receiver import HOST_RATES
+
+    if [row["hz"] for row in rows] != HOST_RATES * 2:
+        raise AssertionError("Incomplete or unmatched ARM cursor trials")
+    if any(r["drag"] or r["up_ms"] is not None or r.get("replay") or
+           not r["valid"] or not r["final_ok"] or r["version"] != "1.5.5" for r in rows):
+        raise AssertionError("Unexpected ARM cursor result")
+    size = len(HOST_RATES)
+    for base, fix in zip(rows[:size], rows[size:], strict=True):
+        print("ARM CURSOR", fix["hz"], base["injected"], fix["injected"], tail(base), tail(fix))
+        if tail(fix) >= TAIL_LIMIT_MS:
+            raise AssertionError(f"ARM cursor backlog at {fix['hz']} Hz: {tail(fix)} ms")
+
+
 def verify():
     lines = Path("timing.log").read_text(encoding="utf-8").splitlines()
     motion = [json.loads(s[5:]) for s in lines if s.startswith("HOST {")]
     clicks = [json.loads(s[7:]) for s in lines if s.startswith("FOLLOW {")]
+    if os.environ.get("CURSOR_ONLY") == "true":
+        if clicks:
+            raise AssertionError("Unexpected click in cursor-only run")
+        return compare_cursor(motion)
     if len(motion) != 2 * len(CASES) or [r["hz"] for r in clicks] != list(FOLLOW_RATES) * 2:
         raise AssertionError("Missing comparison results")
     for base, fix in zip(clicks, clicks[len(FOLLOW_RATES):]):
