@@ -23,6 +23,7 @@ jobs:
       LONG_TRACE: ${{ contains(github.event.head_commit.message, '[long]') }}
       FAST_TRACE: ${{ contains(github.event.head_commit.message, '[rapid]') }}
       PROFILE_MOTION: ${{ contains(github.event.head_commit.message, '[profile]') }}
+      TRACE_REPLAY: ${{ contains(github.event.head_commit.message, '[replay]') }}
       PR80_VIEW: adaptive
       PR80_ZOOM: 'off'
     steps:
@@ -126,7 +127,7 @@ jobs:
           echo "OTHER_HOST=$(cygpath -w "$PWD/target/release/rustdesk.exe")" >> "$GITHUB_ENV"
           echo "OTHER_VERSION=1.4.9" >> "$GITHUB_ENV"
       - name: Drive the native Flutter viewer on the isolated Windows desktop
-        if: "!contains(github.event.head_commit.message, '[receiver]')"
+        if: "!contains(github.event.head_commit.message, '[receiver]') || env.TRACE_REPLAY == 'true'"
         env:
           MOTION_RUNNER: ${{ runner.environment }}
         run: python -u e2e/win_viewer.py

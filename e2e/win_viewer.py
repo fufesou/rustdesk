@@ -24,6 +24,11 @@ TOLERANCE = 4
 TYPE_MASK = 7
 MOVE_PACKET, HELD_MOVE, LEFT_DOWN, LEFT_UP = 0, 8, 9, 10
 CLOCK = time.perf_counter_ns
+REPLAY = os.environ.get("TRACE_REPLAY") == "true"
+
+
+def trace_path(hz, drag):
+    return Path(os.environ["RUNNER_TEMP"]) / f"synthetic-{hz}-{int(drag)}.json"
 
 
 class Mouse(c.Structure):
@@ -189,6 +194,9 @@ def run_case(case, events, target):
              and (not case["drag"] or row["drop_ok"]))
     label = {k: case[k] for k in ("drag", "hz", "unmerged")}
     print("VIEW", json.dumps(dict(**label, **stats, **row, valid=valid)), flush=True)
+    if REPLAY and valid and not case["unmerged"]:
+        with trace_path(case["hz"], case["drag"]).open("x") as out:
+            json.dump(trace, out)
     return valid
 
 
@@ -208,7 +216,8 @@ def exercise(peer, viewer, driver):
         viewer.wait_for("calibrated input", lambda: any(matches(e, target) for e in events[start:]))
     time.sleep(QUIET)
     cases = [(hz, drag, False) for hz in RATES for drag in (False, True)]
-    cases.extend((hz, True, True) for hz in (4000, 8000))
+    if not REPLAY:
+        cases.extend((hz, True, True) for hz in (4000, 8000))
     results = []
     for hz, drag, unmerged in cases:
         verify_surface(driver.pid, [*points, circle(points, 0)])
@@ -237,6 +246,10 @@ def main():
             if process.poll() is None:
                 process.terminate()
                 process.wait(timeout=TIMEOUT)
+    if REPLAY:
+        # configure() created this disposable profile and refused any existing one.
+        profile = Path(os.environ["APPDATA"]) / "RustDesk" / "config"
+        profile.rename(profile.with_name("synthetic-viewer-config"))
 
 
 if __name__ == "__main__":

@@ -11,7 +11,7 @@ import time
 
 from win_surface import GA_ROOT, TOPMOST, api, describe, root_at
 from win_viewer import (CLOCK, MS, SECOND, SECONDS, TURNS_PER_SECOND, HELD_MOVE, LEFT_DOWN, LEFT_UP,
-                        MOVE_PACKET, RATES, circle, pace)
+                        MOVE_PACKET, RATES, REPLAY, circle, pace, trace_path)
 
 TIMEOUT = 15
 PAUSE = 0.25
@@ -73,6 +73,9 @@ class Window:
             raise RuntimeError(f"Small desktop {self.width}x{self.height}")
         cx, cy = self.width // 2, self.height // 2
         self.points = ((cx - 2 * RADIUS, cy - RADIUS), (cx + RADIUS, cy + RADIUS))
+        if REPLAY:
+            from scene import MARKERS
+            self.points = tuple(p for p, _ in MARKERS)
 
     def origin(self):
         rect = w.RECT()
@@ -125,17 +128,49 @@ class Window:
                     final=final, final_ok=bool(up and cursor_at is not None and not pressed and close(final, target)))
 
 
-def exercise(channel, target, case):
-    import message_pb2 as proto
+def motion_plan(trace, drag):
+    if len(trace) < 2 or trace[0][1] != MOVE_PACKET:
+        raise ValueError("Missing initial viewer move")
+    buttons = [k for _, k, _, _ in trace if k not in (MOVE_PACKET, HELD_MOVE)]
+    if buttons != ([LEFT_DOWN, LEFT_UP] if drag else []) or (drag and trace[-1][1] != LEFT_UP):
+        raise ValueError("Invalid viewer buttons")
+    if any(a[0] > b[0] for a, b in zip(trace, trace[1:])):
+        raise ValueError("Non-monotonic input timestamps")
+    for _, kind, x, y in trace:
+        if kind in (MOVE_PACKET, HELD_MOVE) and not (250 <= x <= 700 and 150 <= y <= 500):
+            raise ValueError("Motion outside the synthetic scene")
+    return [(ts-trace[0][0], k, (x,y)) for ts, k, x, y in trace[1:]]
 
-    def send(kind, point=(0, 0)):
-        channel.send(mouse_event=proto.MouseEvent(mask=kind, x=point[0], y=point[1]))
 
+def replay(send, plan):
+    # The first position is already on screen. Keep every subsequent packet.
+    start = CLOCK()
+    late = []
+    held = False
+    count = 0
+    try:
+        for elapsed, kind, point in plan:
+            due = start + elapsed
+            now = CLOCK()
+            while now < due:
+                now = CLOCK()
+            send(kind, point)
+            if kind in (LEFT_DOWN, LEFT_UP):
+                held = kind == LEFT_DOWN
+            else:
+                count += 1
+            late.append(now - due)
+    finally:
+        if held:
+            send(LEFT_UP, (0, 0))
+    late.sort()
+    counts = dict(injected=count, replay=True, duration_ms=round((now-start)/MS, 2),
+                  late_p99_ms=round(late[int(0.99*len(late))]/MS, 3), max_late_ms=round(late[-1]/MS, 3))
+    return counts, now
+
+
+def generated(send, target, case):
     hz, drag = case
-    start = circle(target.points, 0)
-    send(MOVE_PACKET, start)
-    wait_for("initial pointer", lambda: close(target.state()[0], start))
-    origin, pointer = target.prepare(start) if drag else (target.origin(), start)
     move = HELD_MOVE if drag else MOVE_PACKET
     if drag:
         send(LEFT_DOWN)
@@ -149,6 +184,28 @@ def exercise(channel, target, case):
     finally:
         if drag:
             send(LEFT_UP)
+    return counts, stop
+
+
+def exercise(channel, target, case):
+    import message_pb2 as proto
+
+    def send(kind, point=(0, 0)):
+        channel.send(mouse_event=proto.MouseEvent(mask=kind, x=point[0], y=point[1]))
+
+    hz, drag = case
+    if REPLAY:
+        trace = json.loads(trace_path(hz, drag).read_text())
+        plan = motion_plan(trace, drag)
+        start = trace[0][2:]
+        if not close(start, circle(target.points, 0)) or not close(trace[-1-int(drag)][2:], target.points[1]):
+            raise ValueError("Wrong viewer endpoints")
+    else:
+        start = circle(target.points, 0)
+    send(MOVE_PACKET, start)
+    wait_for("initial pointer", lambda: close(target.state()[0], start))
+    origin, pointer = target.prepare(start) if drag else (target.origin(), start)
+    counts, stop = replay(send, plan) if REPLAY else generated(send, target, case)
     # This message follows the final move and optional up on the same TCP stream.
     channel.send(test_delay=proto.TestDelay(from_client=True, time=stop))
     result = target.observe(stop, drag)
@@ -198,7 +255,7 @@ def verify(channel, target, version):
     cursor_only = os.environ.get("CURSOR_ONLY") == "true"
     print("HOST cursor only", cursor_only, "seconds", SECONDS, "turns/s", TURNS_PER_SECOND, flush=True)
     for drag in ((False,) if cursor_only else (False, True)):
-        for hz in HOST_RATES:
+        for hz in (RATES if REPLAY else HOST_RATES):
             results.append(exercise(channel, target, (hz, drag)))
             if failures:
                 raise failures[0]
