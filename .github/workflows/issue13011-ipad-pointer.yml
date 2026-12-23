@@ -13,16 +13,17 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  SOURCE: 4053a556654bdf87cf10bf32620ca6adc0a40820
+  SOURCE: 99ee8851c0e4931fbf5de2c915f70779830cfaad
   BRIDGE_SOURCE: 0d0ed8b3ebaffb79f996c24dd583f84fc1c8ce37
   BRIDGE_RUN: '50647060481'
   BRIDGE_SHA256: 8f096fa75c62bfafa846f0f90cde1aeb331c22c54f155da95eb0b893d350e47d
-  HOST_VERSION: '1.5.5'
+  LIBRARY_VERSION: '1.5.5'
   DMG_SHA256: 394f9951c073bc5c6e26a99fe91da84f97287fb4ba933f626bd1afeb90a0120c
+  OLD_DMG_SHA256: 076abcc0ee6924a1e2285b132c3441fee1697877f1ec37eca0fa44dd918baff4
 
 jobs:
   replay:
-    name: Flutter iOS input in ${{ matrix.mode }} mode to macOS
+    name: Flutter iOS input in ${{ matrix.mode }} mode to macOS ${{ matrix.host }}
     if: github.repository == 'fufesou/rustdesk'
     runs-on: macos-26-intel
     timeout-minutes: 20
@@ -30,8 +31,13 @@ jobs:
       fail-fast: false
       matrix:
         mode: [mouse, touch]
+        host: ['1.5.5']
+        include:
+          - mode: mouse
+            host: '1.4.2'
     env:
       MODE: ${{ matrix.mode }}
+      HOST_VERSION: ${{ matrix.host }}
       RESULTS: ${{ github.workspace }}/measurements.txt
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
@@ -59,7 +65,7 @@ jobs:
           test "$(git -C app rev-parse HEAD)" = "$SOURCE"
           test "$(uname -m)" = x86_64
           echo "$MODE mode, $ImageOS $ImageVersion $RUNNER_ARCH" > "$RESULTS"
-          echo "Flutter source $SOURCE, bridge run $BRIDGE_RUN, macOS host and library $HOST_VERSION" >> "$RESULTS"
+          echo "Flutter source $SOURCE, bridge run $BRIDGE_RUN, macOS host $HOST_VERSION, library $LIBRARY_VERSION" >> "$RESULTS"
           echo "Injected Flutter events with iOS platform flags and a display-sized test image. No physical iPad." >> "$RESULTS"
           run="repos/$GITHUB_REPOSITORY/actions/runs/$BRIDGE_RUN"
           test "$(gh api "$run" --jq '.head_sha')" = "$BRIDGE_SOURCE"
@@ -68,14 +74,22 @@ jobs:
           gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$artifact/zip" > bridge.zip
           echo "$BRIDGE_SHA256  bridge.zip" | shasum -a 256 -c -
           unzip -q bridge.zip 'flutter/lib/generated_bridge*.dart' -d app
-          dmg="rustdesk-$HOST_VERSION-x86_64.dmg"
-          gh release download "$HOST_VERSION" -R rustdesk/rustdesk -p "$dmg"
+          dmg="rustdesk-$LIBRARY_VERSION-x86_64.dmg"
+          gh release download "$LIBRARY_VERSION" -R rustdesk/rustdesk -p "$dmg"
           echo "$DMG_SHA256  $dmg" | shasum -a 256 -c -
           hdiutil attach "$dmg" -nobrowse -mountpoint "$RUNNER_TEMP/disk"
           bundle="$RUNNER_TEMP/disk/RustDesk.app/Contents"
           lib=$(find "$bundle" -name liblibrustdesk.dylib)
           test -f "$lib"
           echo "LIBRARY=$lib" >> "$GITHUB_ENV"
+          if [[ "$HOST_VERSION" != "$LIBRARY_VERSION" ]]; then
+            dmg="rustdesk-$HOST_VERSION-x86_64.dmg"
+            gh release download "$HOST_VERSION" -R rustdesk/rustdesk -p "$dmg"
+            echo "$OLD_DMG_SHA256  $dmg" | shasum -a 256 -c -
+            hdiutil attach "$dmg" -nobrowse -mountpoint "$RUNNER_TEMP/old"
+            bundle="$RUNNER_TEMP/old/RustDesk.app/Contents"
+          fi
+          test -x "$bundle/MacOS/RustDesk"
           echo "HOST=$bundle/MacOS/RustDesk" >> "$GITHUB_ENV"
 
       - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
@@ -100,7 +114,7 @@ jobs:
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         if: always()
         with:
-          name: issue13011-${{ matrix.mode }}-attempt-${{ github.run_attempt }}
+          name: issue13011-${{ matrix.mode }}-${{ matrix.host }}-attempt-${{ github.run_attempt }}
           path: |
             ${{ env.RESULTS }}
             ${{ github.workspace }}/pinch.png
