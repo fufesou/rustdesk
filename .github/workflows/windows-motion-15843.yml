@@ -137,6 +137,7 @@ jobs:
           MOTION_RUNNER: ${{ runner.environment }}
           CURSOR_ONLY: ${{ matrix.runner == 'windows-11-arm' && contains(github.event.head_commit.message, '[arm-motion]') }}
           UPPER_TITLE: ${{ contains(github.event.head_commit.message, '[arm-title]') }}
+          RATE_CONTROL: ${{ contains(github.event.head_commit.message, '[control]') }}
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
           python -u e2e/win_receiver.py | Tee-Object -FilePath timing.log

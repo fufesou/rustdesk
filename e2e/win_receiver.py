@@ -9,6 +9,7 @@ import sys
 import threading
 import time
 
+from win_control import timeline, trials
 from win_surface import GA_ROOT, TOPMOST, api, describe, root_at
 from win_viewer import (CLOCK, MS, SECOND, SECONDS, TURNS_PER_SECOND, HELD_MOVE, LEFT_DOWN, LEFT_UP,
                         MOVE_PACKET, RATES, REPLAY, circle, pace, trace_path)
@@ -196,10 +197,10 @@ def exercise(channel, target, case):
     def send(kind, point=(0, 0)):
         channel.send(mouse_event=proto.MouseEvent(mask=kind, x=point[0], y=point[1]))
 
-    hz, drag = case
+    hz, drag, group = case
     if REPLAY:
         trace = json.loads(trace_path(hz, drag).read_text())
-        plan = motion_plan(trace, drag)
+        plan = timeline(motion_plan(trace, drag), group)
         start = trace[0][2:]
         if not close(start, circle(target.points, 0)) or not close(trace[-1-int(drag)][2:], target.points[1]):
             raise ValueError("Wrong viewer endpoints")
@@ -208,7 +209,7 @@ def exercise(channel, target, case):
     send(MOVE_PACKET, start)
     wait_for("initial pointer", lambda: close(target.state()[0], start))
     origin, pointer = target.prepare(start) if drag else (target.origin(), start)
-    counts, stop = replay(send, plan) if REPLAY else generated(send, target, case)
+    counts, stop = replay(send, plan) if REPLAY else generated(send, target, (hz, drag))
     # This message follows the final move and optional up on the same TCP stream.
     channel.send(test_delay=proto.TestDelay(from_client=True, time=stop))
     result = target.observe(stop, drag)
@@ -218,7 +219,7 @@ def exercise(channel, target, case):
     delta = tuple(a - b for a, b in zip(target.origin(), expected))
     valid = (result["final_ok"] and close(delta, (0, 0))
              and (not drag or close(result["up_pos"], target.points[1])))
-    print("HOST", json.dumps(dict(version=channel.version, hz=hz, drag=drag, **counts, **result,
+    print("HOST", json.dumps(dict(version=channel.version, hz=hz, drag=drag, group=group, **counts, **result,
                                   window_error=delta, valid=valid)),
           flush=True)
     return valid
@@ -257,11 +258,11 @@ def verify(channel, target, version):
     results = []
     cursor_only = os.environ.get("CURSOR_ONLY") == "true"
     print("HOST cursor only", cursor_only, "seconds", SECONDS, "turns/s", TURNS_PER_SECOND, flush=True)
-    for drag in ((False,) if cursor_only else (False, True)):
-        for hz in (RATES if REPLAY else HOST_RATES):
-            results.append(exercise(channel, target, (hz, drag)))
-            if failures:
-                raise failures[0]
+    control = REPLAY and os.environ.get("RATE_CONTROL") == "true"
+    for case in trials(control, cursor_only, RATES if REPLAY else HOST_RATES):
+        results.append(exercise(channel, target, case))
+        if failures:
+            raise failures[0]
     print("HOST summary", sum(results), "/", len(results), flush=True)
     if not all(results):
         raise AssertionError("Unexpected final cursor, release or window position")
