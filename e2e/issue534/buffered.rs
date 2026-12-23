@@ -36,7 +36,7 @@ fn resume_with_buffered_sound() {
         println!("issue534 {LABEL} buffered callback_ms={callback_ms} refill_ms={refill_ms} deferred_ms={deferred_ms} lag_after_2s_ms={lag}");
         if matches!(
             LABEL,
-            "candidate" | "before_continuous_fix" | "before_prefetch_fix"
+            "candidate" | "before_continuous_fix" | "before_prefetch_fix" | "before_paired_fix"
         ) || (LABEL == "before_split_fix" && previously_on_time)
         {
             assert!(lag <= MAX_LAG_MS, "playback still lags by {lag} ms");
@@ -92,36 +92,72 @@ fn uninterrupted_refill() {
     println!("issue534 {LABEL} continuous lag_after_2s_ms={lag}");
     assert_eq!(
         lag <= MAX_LAG_MS,
-        matches!(LABEL, "candidate" | "before_prefetch_fix")
+        matches!(
+            LABEL,
+            "candidate" | "before_prefetch_fix" | "before_paired_fix"
+        )
     );
 }
 
-#[test]
-fn larger_callback_after_prefetch() {
+fn prefetched_stream(steady: usize, early: usize) -> Stream {
     const BUFFERED: usize = 110 / BLOCK_MS;
-    const STEADY: usize = 850 / BLOCK_MS;
-    const EARLY: usize = 150 / BLOCK_MS;
-    const DRAIN: usize = 130 / BLOCK_MS;
-    const LARGE: usize = 80 / BLOCK_MS;
     let mut stream = Stream::new(STEREO);
     for _ in 0..BUFFERED {
         stream.submit();
     }
-    stream.advance(STEADY);
-    for _ in 0..EARLY {
+    stream.advance(steady);
+    for _ in 0..early {
         stream.submit();
     }
     stream.advance(1);
+    stream
+}
+
+fn silent_frames(stream: &Stream) -> usize {
+    stream
+        .output
+        .chunks_exact(STEREO.channels)
+        .filter(|frame| frame[0] == 0.0 || frame[1] == 0.0)
+        .count()
+}
+
+#[test]
+fn larger_callback_after_prefetch() {
+    const STEADY: usize = 850 / BLOCK_MS;
+    const EARLY: usize = 150 / BLOCK_MS;
+    const DRAIN: usize = 130 / BLOCK_MS;
+    const LARGE: usize = 80 / BLOCK_MS;
+    let mut stream = prefetched_stream(STEADY, EARLY);
     for _ in 0..DRAIN {
         stream.consume();
     }
     stream.output.resize(LARGE * stream.input.len(), 0.0);
     stream.consume();
-    let silent = stream
-        .output
-        .chunks_exact(STEREO.channels)
-        .filter(|frame| frame[0] == 0.0)
-        .count();
+    let silent = silent_frames(&stream);
     println!("issue534 {LABEL} prefetch silent_frames={silent}");
     assert_eq!(silent > 0, LABEL == "before_prefetch_fix");
+}
+
+#[test]
+fn repeated_delays_after_prefetch() {
+    const EARLY: usize = 100 / BLOCK_MS;
+    const FIRST: usize = 910 / BLOCK_MS;
+    const NEXT: usize = 1_940 / BLOCK_MS;
+    const DELAY: usize = 80 / BLOCK_MS;
+    let mut stream = prefetched_stream(FIRST - 1, EARLY);
+    for _ in 0..DELAY {
+        stream.consume();
+        assert_eq!(silent_frames(&stream), 0);
+    }
+    for _ in 0..DELAY {
+        stream.submit();
+    }
+    stream.advance(NEXT - FIRST - DELAY);
+    let mut silent = 0;
+    for _ in 0..DELAY {
+        stream.consume();
+        silent += silent_frames(&stream);
+    }
+    println!("issue534 {LABEL} paired silent_frames={silent}");
+    assert_eq!(silent > 0, LABEL == "before_paired_fix");
 }

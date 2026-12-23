@@ -12,7 +12,9 @@ BEFORE_BUFFERED_FIX = "before_buffered_fix"
 BEFORE_SPLIT_FIX = "before_split_fix"
 BEFORE_CONTINUOUS_FIX = "before_continuous_fix"
 BEFORE_PREFETCH_FIX = "before_prefetch_fix"
-BUFFERED_FIXES = (BEFORE_BUFFERED_FIX, BEFORE_SPLIT_FIX, BEFORE_CONTINUOUS_FIX, BEFORE_PREFETCH_FIX)
+BEFORE_PAIRED_FIX = "before_paired_fix"
+BUFFERED_FIXES = (BEFORE_BUFFERED_FIX, BEFORE_SPLIT_FIX, BEFORE_CONTINUOUS_FIX,
+                  BEFORE_PREFETCH_FIX, BEFORE_PAIRED_FIX)
 CONTROLS = {
     "before_16095": "978e2e28b9d3e12b0d3589604bb6f04f13afdeda",
     "pr_16095": "c4221469d88c28545a33e5e81c4112ff375789f7",
@@ -26,6 +28,7 @@ CONTROLS = {
     BEFORE_SPLIT_FIX: "a1ba09cab7646b7276f4726fd8f3268175d6fd0f",
     BEFORE_CONTINUOUS_FIX: "b4ccd6a59ebc7e43b4037d5ceca937b653959b64",
     BEFORE_PREFETCH_FIX: "579a7edf875df1fcfe1ae582d11747487c79f51b",
+    BEFORE_PAIRED_FIX: "28b675becb1a34a2acb3a90d6aa767c5ffc2dd1f",
 }
 EARLIER_FIXES = ("initial_fix", "previous_fix", "before_deadline_fix", "threshold_fix", "before_restart_fix")
 TIMING_CASES = ("master", *EARLIER_FIXES, "candidate")
