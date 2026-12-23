@@ -25,6 +25,8 @@ COLD = "127.0.0.1"
 SECOND = "127.0.0.1:21118" if MAC else "127.0.0.2:21118"
 WAIT = 45
 PROMPT_WAIT = 10
+# Only the session tabs and viewport, excluding the runner's host details.
+MAC_SESSION_BOUNDS = (320, 78, 1170, 560)
 FRAME = "Received first video frame"
 LOGIN = "peer info supported_encoding: "
 ACCEPT = "direct access from "
@@ -159,6 +161,8 @@ def snapshot(name, gui=None, bounds=None):
             user = ctypes.windll.user32
             width, height = user.GetSystemMetrics(0), user.GetSystemMetrics(1)
             bounds = (0, 15, width // 2 + 165, height // 2 + 165)
+        elif MAC and name == "connected":
+            bounds = MAC_SESSION_BOUNDS
         screen = ImageGrab.grab(bbox=bounds)
     if all(low == high for low, high in screen.getextrema()):
         raise AssertionError(f"Blank capture of {name}")
@@ -225,8 +229,7 @@ def authenticated(host, gui, *, target, previous):
     wait_for("server login", lambda: count(LOGIN) > previous, host, gui)
     wait_for("new peer profile", lambda: has_peer(target), host, gui)
     record("Host accepted the password and the client saved the new peer's platform.")
-    if not MAC:
-        wait_for("first video frame", lambda: count(FRAME) > previous, host, gui)
+    wait_for("first video frame", lambda: count(FRAME) > previous, host, gui)
 
 
 def first_window(host, password, case):
