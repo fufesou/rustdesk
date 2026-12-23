@@ -26,6 +26,7 @@ X_OFFSET = FRAME_WIDTH // 3
 Y_OFFSET = 20
 MIN_WIDTH, MIN_HEIGHT = 880, 600
 RADIUS = 88
+UPPER_TITLE_Y = 128
 VIEWER_RATE = 3100
 INTERMEDIATE_RATE = 6000
 HOST_RATES = sorted((*RATES, VIEWER_RATE, INTERMEDIATE_RATE))
@@ -72,6 +73,8 @@ class Window:
         if self.width < MIN_WIDTH or self.height < MIN_HEIGHT:
             raise RuntimeError(f"Small desktop {self.width}x{self.height}")
         cx, cy = self.width // 2, self.height // 2
+        if os.environ.get("UPPER_TITLE") == "true":
+            cy = UPPER_TITLE_Y
         self.points = ((cx - 2 * RADIUS, cy - RADIUS), (cx + RADIUS, cy + RADIUS))
         if REPLAY:
             from scene import MARKERS

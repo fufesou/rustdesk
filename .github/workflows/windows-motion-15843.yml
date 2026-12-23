@@ -13,8 +13,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        runner: ${{ fromJSON(contains(github.event.head_commit.message, '[profile]') && '["windows-2022"]' || contains(github.event.head_commit.message, '[x64]') && '["windows-2022","windows-2025"]' || '["windows-2022","windows-11-arm"]') }}
-        release: ${{ fromJSON(contains(github.event.head_commit.message, '[profile]') && '["1.4.9"]' || '["1.4.9","1.5.5"]') }}
+        runner: ${{ fromJSON(contains(github.event.head_commit.message, '[profile]') && '["windows-2022"]' || contains(github.event.head_commit.message, '[arm-title]') && '["windows-11-arm"]' || contains(github.event.head_commit.message, '[x64]') && '["windows-2022","windows-2025"]' || '["windows-2022","windows-11-arm"]') }}
+        release: ${{ fromJSON((contains(github.event.head_commit.message, '[profile]') || contains(github.event.head_commit.message, '[arm-title]')) && '["1.4.9"]' || '["1.4.9","1.5.5"]') }}
     defaults:
       run:
         shell: pwsh
@@ -136,6 +136,7 @@ jobs:
         env:
           MOTION_RUNNER: ${{ runner.environment }}
           CURSOR_ONLY: ${{ matrix.runner == 'windows-11-arm' && contains(github.event.head_commit.message, '[arm-motion]') }}
+          UPPER_TITLE: ${{ contains(github.event.head_commit.message, '[arm-title]') }}
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
           python -u e2e/win_receiver.py | Tee-Object -FilePath timing.log
