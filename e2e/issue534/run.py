@@ -9,6 +9,7 @@ import subprocess
 
 HERE = Path(__file__).resolve().parent
 BEFORE_BUFFERED_FIX = "before_buffered_fix"
+BEFORE_SPLIT_FIX = "before_split_fix"
 CONTROLS = {
     "before_16095": "978e2e28b9d3e12b0d3589604bb6f04f13afdeda",
     "pr_16095": "c4221469d88c28545a33e5e81c4112ff375789f7",
@@ -19,6 +20,7 @@ CONTROLS = {
     "threshold_fix": "fbb2702efca649c60182440c0756933e9c944efb",
     "before_restart_fix": "34e993130662ca9c3bd65f77e877658b437cbac5",
     BEFORE_BUFFERED_FIX: "de61edea9581bec57d2cb41fcd021472a2f25328",
+    BEFORE_SPLIT_FIX: "a1ba09cab7646b7276f4726fd8f3268175d6fd0f",
 }
 EARLIER_FIXES = ("initial_fix", "previous_fix", "before_deadline_fix", "threshold_fix", "before_restart_fix")
 TIMING_CASES = ("master", *EARLIER_FIXES, "candidate")
@@ -77,6 +79,9 @@ def historical(name, sha):
         return code + QUEUE_ONLY
     writer = git("show", f"{sha}:src/client/audio_playback.rs")
     writer = writer[:writer.index('#[cfg(test)]\n#[path = "audio_playback_tests.rs"]')]
+    if "mod backlog;" in writer:
+        backlog = git("show", f"{sha}:src/client/audio_playback/backlog.rs")
+        writer = writer.replace("mod backlog;", "mod backlog {\n" + backlog + "\n}")
     return code + "\nmod audio_playback {\n" + writer + "\n}\n" + native_writer(client)
 
 
@@ -86,7 +91,7 @@ def suite(name, source, affected):
         render += (HERE / "scenarios.rs").read_text()
     if name in TIMING_CASES:
         render += (HERE / "timing.rs").read_text()
-    if name in ("master", BEFORE_BUFFERED_FIX, "candidate"):
+    if name in ("master", BEFORE_BUFFERED_FIX, BEFORE_SPLIT_FIX, "candidate"):
         render += (HERE / "buffered.rs").read_text()
     return f"""
     #[cfg(test)]
@@ -106,7 +111,7 @@ def prepare(sha, baseline):
     controls = dict(CONTROLS)
     if sha != baseline:
         controls["master"] = baseline
-    cases = [suite(name, historical(name, rev), name not in (*EARLIER_FIXES, BEFORE_BUFFERED_FIX))
+    cases = [suite(name, historical(name, rev), name not in (*EARLIER_FIXES, BEFORE_BUFFERED_FIX, BEFORE_SPLIT_FIX))
              for name, rev in controls.items()]
     name = "master" if sha == baseline else "candidate"
     writer = native_writer(Path("src/client.rs").read_text())

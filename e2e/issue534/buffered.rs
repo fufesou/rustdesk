@@ -6,9 +6,16 @@ const BETWEEN_BATCHES: usize = 20 / BLOCK_MS;
 
 #[test]
 fn resume_with_buffered_sound() {
-    for (callback_ms, refill_ms, deferred_ms) in
-        [(10, 50, 0), (30, 60, 0), (10, 70, 0), (10, 90, 190)]
-    {
+    // Moving one packet to the second batch drops the initial surplus from 140 to 130 ms.
+    for (callback_ms, refill_ms, deferred_ms, previously_on_time) in [
+        (10, 50, 0, true),
+        (30, 60, 0, true),
+        (10, 70, 0, true),
+        (10, 90, 190, true),
+        (10, 90, 200, false),
+        (10, 90, 230, false),
+        (10, 90, 300, false),
+    ] {
         let mut stream = Stream::new(STEREO);
         stream.advance(SECOND);
         for _ in 0..RESERVE_BLOCKS {
@@ -27,7 +34,7 @@ fn resume_with_buffered_sound() {
         stream.advance(RECOVERY_BLOCKS - refill - BETWEEN_BATCHES);
         let lag = stream.lag_ms();
         println!("issue534 {LABEL} buffered callback_ms={callback_ms} refill_ms={refill_ms} deferred_ms={deferred_ms} lag_after_2s_ms={lag}");
-        if LABEL == "candidate" {
+        if LABEL == "candidate" || (LABEL == "before_split_fix" && previously_on_time) {
             assert!(lag <= MAX_LAG_MS, "playback still lags by {lag} ms");
         } else {
             assert_eq!(lag, PAUSE_BLOCKS * BLOCK_MS + refill_ms);
