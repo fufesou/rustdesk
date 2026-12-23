@@ -1,62 +1,129 @@
-diff --git a/src/platform/windows.rs b/src/platform/windows.rs
-index 3b84e83deb8ba0e31badecf6e243d261c7afb400..a537cc81d1e30a21a029e7223392c3bef6b4d662 100644
---- a/src/platform/windows.rs
-+++ b/src/platform/windows.rs
-@@ -45,8 +45,8 @@ use winapi::{
-         },
-         minwinbase::STILL_ACTIVE,
-         processthreadsapi::{
--            GetCurrentProcess, GetCurrentProcessId, GetExitCodeProcess, OpenProcess,
--            OpenProcessToken, ProcessIdToSessionId, PROCESS_INFORMATION, STARTUPINFOW,
-+            GetCurrentProcess, GetCurrentProcessId, GetCurrentThreadId, GetExitCodeProcess,
-+            OpenProcess, OpenProcessToken, ProcessIdToSessionId, PROCESS_INFORMATION, STARTUPINFOW,
-         },
-         securitybaseapi::{
-             AllocateAndInitializeSid, DuplicateToken, EqualSid, FreeSid, GetTokenInformation,
-@@ -1031,6 +1031,27 @@ pub fn desktop_changed() -> bool {
-     unsafe { inputDesktopSelected() == FALSE }
- }
+diff --git a/src/server/connection.rs b/src/server/connection.rs
+index 40efeed4c7864da7ffc2ca9210d4ad7c32747bd3..853ce55599592e0a874d75e4e27a73cd5a4bba09 100644
+--- a/src/server/connection.rs
++++ b/src/server/connection.rs
+@@ -78,6 +78,8 @@ pub type Sender = mpsc::UnboundedSender<(Instant, Arc<Message>)>;
+ #[cfg(target_os = "linux")]
+ mod linux_terminal;
+ mod trusted_devices;
++#[cfg(any(windows, all(test, not(any(target_os = "android", target_os = "ios")))))]
++mod windows_mouse;
 
-+// Avoid opening the input desktop and comparing names on every absolute move.
-+pub(crate) fn current_desktop_receives_input() -> bool {
-+    let mut active = FALSE;
-+    unsafe {
-+        let desktop = GetThreadDesktop(GetCurrentThreadId());
-+        if desktop.is_null()
-+            || GetUserObjectInformationW(
-+                desktop.cast(),
-+                UOI_IO as _,
-+                (&mut active as *mut BOOL).cast(),
-+                mem::size_of::<BOOL>() as _,
-+                null_mut(),
-+            ) == FALSE
-+        {
-+            log::trace!("Desktop query failed: {}", io::Error::last_os_error());
-+            return false;
-+        }
-+    }
-+    active != FALSE
+ const FAILURE_IDX_ID_WHITELIST: usize = 2;
+ // How long a rejection counts, so also how long a blocked address stays blocked. Longer
+@@ -1382,6 +1384,8 @@ impl Connection<'_> {
+         }
+         #[cfg(target_os = "macos")]
+         reset_input_ondisconn();
++        #[cfg(windows)]
++        let mut receiver = windows_mouse::InputReceiver::new(receiver);
+         loop {
+             match receiver.recv_timeout(std::time::Duration::from_millis(500)) {
+                 Ok(v) => match v {
+diff --git a/src/server/connection/windows_mouse.rs b/src/server/connection/windows_mouse.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..a4e4b8bb18bd41e36eac87314f1e3bb8715851ed
+--- /dev/null
++++ b/src/server/connection/windows_mouse.rs
+@@ -0,0 +1,101 @@
++use super::{InputMouse, MessageInput};
++use crate::input::{MOUSE_TYPE_MASK, MOUSE_TYPE_MOVE};
++use std::{
++    sync::mpsc::{Receiver, RecvTimeoutError},
++    time::Duration,
++};
++
++// Limit each drain to one millisecond's worth of 8 kHz samples so continuous input keeps moving.
++const MAX_MOVES_PER_BATCH: usize = 8;
++
++pub(super) struct InputReceiver {
++    receiver: Receiver<MessageInput>,
++    pending: Option<MessageInput>,
 +}
 +
- pub fn try_change_desktop() -> bool {
-     unsafe {
-         if inputDesktopSelected() == FALSE {
-diff --git a/src/server/input_service.rs b/src/server/input_service.rs
-index f4c1cbb862aa62a5c09c92e34d9d4cb749c4df67..55062002880120bf99338e6411548df63b5127ba 100644
---- a/src/server/input_service.rs
-+++ b/src/server/input_service.rs
-@@ -1307,10 +1307,12 @@ pub fn handle_mouse_simulation_(evt: &MouseEvent, conn: i32) {
-         return;
-     }
-
--    #[cfg(windows)]
--    crate::platform::windows::try_change_desktop();
-     let buttons = evt.mask >> 3;
-     let evt_type = evt.mask & MOUSE_TYPE_MASK;
-+    #[cfg(windows)]
-+    if evt_type != MOUSE_TYPE_MOVE || !crate::platform::windows::current_desktop_receives_input() {
-+        crate::platform::windows::try_change_desktop();
++fn same_motion(a: &InputMouse, b: &InputMouse) -> bool {
++    a.simulate == b.simulate
++        && a.show_cursor == b.show_cursor
++        && a.msg.mask == b.msg.mask
++        && a.msg.modifiers == b.msg.modifiers
++}
++
++impl InputReceiver {
++    pub(super) fn new(receiver: Receiver<MessageInput>) -> Self {
++        Self {
++            receiver,
++            pending: None,
++        }
 +    }
-     let mut en = ENIGO.lock().unwrap();
-     #[cfg(target_os = "macos")]
-     en.set_ignore_flags(enigo_ignore_flags());
++
++    pub(super) fn recv_timeout(
++        &mut self,
++        timeout: Duration,
++    ) -> Result<MessageInput, RecvTimeoutError> {
++        let mut event = match self.pending.take() {
++            Some(event) => event,
++            None => self.receiver.recv_timeout(timeout)?,
++        };
++        let MessageInput::Mouse(mouse) = &mut event else {
++            return Ok(event);
++        };
++        if !mouse.simulate || mouse.msg.mask & MOUSE_TYPE_MASK != MOUSE_TYPE_MOVE {
++            return Ok(event);
++        }
++        // Never wait for another position or skip the target of a click, wheel or key.
++        for next in self.receiver.try_iter().take(MAX_MOVES_PER_BATCH - 1) {
++            match next {
++                MessageInput::Mouse(m) if same_motion(mouse, &m) => *mouse = m,
++                other => {
++                    self.pending = Some(other);
++                    break;
++                }
++            }
++        }
++        Ok(event)
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::super::{InputMouse, MessageInput, MouseEvent};
++    use super::InputReceiver;
++    use crate::input::{MOUSE_BUTTON_LEFT, MOUSE_TYPE_DOWN, MOUSE_TYPE_MOVE, MOUSE_TYPE_UP};
++    use std::{sync::mpsc, time::Duration};
++
++    fn mouse(mask: i32, x: i32) -> MessageInput {
++        MessageInput::Mouse(InputMouse {
++            msg: MouseEvent {
++                mask,
++                x,
++                ..Default::default()
++            },
++            conn_id: 1,
++            username: String::new(),
++            argb: 0,
++            simulate: true,
++            show_cursor: false,
++        })
++    }
++
++    #[test]
++    fn queued_drag_keeps_the_drop_and_next_click_targets() {
++        let (tx, rx) = mpsc::channel();
++        let left = MOUSE_BUTTON_LEFT << 3;
++        let down = (left | MOUSE_TYPE_DOWN, 0);
++        let up = (left | MOUSE_TYPE_UP, 0);
++        let drag = left | MOUSE_TYPE_MOVE;
++        let drop_at = (drag, 640);
++        let target = (MOUSE_TYPE_MOVE, 320);
++        for (mask, x) in [down, (drag, 510), drop_at, up, target, down, up] {
++            tx.send(mouse(mask, x)).unwrap();
++        }
++        drop(tx);
++        let mut input = InputReceiver::new(rx);
++        let mut events = Vec::new();
++        while let Ok(MessageInput::Mouse(event)) = input.recv_timeout(Duration::ZERO) {
++            events.push((event.msg.mask, event.msg.x));
++        }
++        assert_eq!(events, [down, drop_at, up, target, down, up]);
++    }
++}

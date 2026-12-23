@@ -156,7 +156,7 @@ jobs:
             git diff --cached --stat
             tree=$(git write-tree)
             echo "WIN candidate tree=$tree"
-            test "$tree" = 2e0d95d0110ceb8ccb5cebfff6497d45e1eefbff
+            test "$tree" = ce81d068897cb35eac7eaa8187b58ac2e35f32fd
             build_receiver
             if cmp -s target/{base,release}/rustdesk.exe; then
               echo "Receiver binaries unexpectedly identical" >&2
