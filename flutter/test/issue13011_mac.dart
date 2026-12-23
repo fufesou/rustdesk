@@ -10,10 +10,11 @@ const _loginLimit = Duration(seconds: 35);
 final _macLog = File("${env['RUNNER_TEMP']}/target.txt");
 final _cursorLog = File("${env['TRACE_DIR']}/mouse-order.txt");
 
-class _Sender extends RustdeskImpl {
-  _Sender(DynamicLibrary lib) : super.raw(RustdeskPlatform(lib));
+class Sender extends RustdeskImpl {
+  Sender(DynamicLibrary lib) : super.raw(RustdeskPlatform(lib));
 
   final scales = <int>[];
+  final scroll = <int>[];
   final buttons = <String>[];
 
   @override
@@ -28,6 +29,7 @@ class _Sender extends RustdeskImpl {
   Future<void> sessionSendMouse(
       {required SessionID sessionId, required String msg, dynamic hint}) {
     final event = jsonDecode(msg);
+    if (event['type'] == 'trackpad') scroll.add(int.parse(event['y']));
     if (event['type'] == 'down' || event['type'] == 'up') {
       buttons.add("${event['buttons']}:${event['type']}");
     }
@@ -35,13 +37,13 @@ class _Sender extends RustdeskImpl {
   }
 }
 
-class _Session {
+class DirectSession {
   final id = gFFI.sessionId;
   final ready = Completer<void>();
   late final StreamSubscription<EventToUI> events;
   bool direct = false;
 
-  Future<void> connect() async {
+  Future<void> connect(String host) async {
     await bind.mainInit(appDir: env['RUNNER_TEMP']!, customClientConfig: '');
     gFFI.id = endpoint;
     final error = bind.sessionAddSync(
@@ -64,16 +66,16 @@ class _Session {
         .listen(receive, onError: ready.completeError);
     await ready.future.timeout(_loginLimit);
     expect(direct, isTrue);
-    expect(gFFI.ffiModel.pi.platform, kPeerPlatformMacOS);
+    expect(gFFI.ffiModel.pi.platform, host);
     expect(gFFI.ffiModel.pi.version, env['HOST_VERSION']);
     expect(gFFI.ffiModel.keyboard, isTrue);
     const follow = 'follow-remote-cursor';
     expect(
         bind.sessionGetToggleOptionSync(sessionId: id, arg: follow), isFalse);
     record(
-        'Direct Mac session, $follow off, display=${gFFI.ffiModel.rect?.size}');
+        'Direct $host session, $follow off, display=${gFFI.ffiModel.rect?.size}');
     expect(gFFI.ffiModel.pi.displays.first.scale, 1);
-    await _parkCursor();
+    if (isIOS) await _parkCursor();
   }
 
   Future<void> receive(EventToUI event) async {
@@ -88,7 +90,7 @@ class _Session {
       expect(msg['keyboard'], 'true', reason: 'Host keyboard permission');
     }
     if (msg['name'] == 'msgbox' && msg['type'] == 'error') {
-      final error = StateError('Mac session reported an error');
+      final error = StateError('Direct session reported an error');
       if (ready.isCompleted) throw error;
       ready.completeError(error);
     }
@@ -233,7 +235,7 @@ Future<void> _expectPaint(
 }
 
 Future<void> _trackpadPinch(
-    WidgetTester tester, _Sender sender, Offset pointer) async {
+    WidgetTester tester, Sender sender, Offset pointer) async {
   final pad = TestPointer(trackpadDevice, PointerDeviceKind.trackpad);
   final model = gFFI.ffiModel;
   canvas.update(0, 0, initialScale);

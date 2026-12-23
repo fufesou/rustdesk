@@ -85,7 +85,7 @@ Future<double> pinch(WidgetTester tester, String label,
   return canvas.scale;
 }
 
-Future<List<double>> _checkTrackpad(WidgetTester tester, _Sender sender) async {
+Future<List<double>> _checkTrackpad(WidgetTester tester, Sender sender) async {
   final pad = TestPointer(trackpadDevice, PointerDeviceKind.trackpad);
   canvas.update(0, 0, initialScale);
   await tester.pump();
@@ -131,7 +131,7 @@ Future<void> _resizeTo(WidgetTester tester, Size size) async {
   canvas.updateSize();
 }
 
-Future<void> _modeTap(WidgetTester tester, _Sender sender) async {
+Future<void> _modeTap(WidgetTester tester, Sender sender) async {
   canvas.update(0, 0, initialScale);
   await tester.pump();
   await _expectPaint(tester, center, _cursor);
@@ -171,7 +171,7 @@ Future<List<double>> _hover(WidgetTester tester, TestGesture mouse) async {
   return positions;
 }
 
-Future<Stopwatch> _click(WidgetTester tester, TestGesture mouse, _Sender sender,
+Future<Stopwatch> _click(WidgetTester tester, TestGesture mouse, Sender sender,
     {required Offset at, required _Marker target}) async {
   final start = _cursorLog.readAsLinesSync().length;
   await mouse.moveTo(at);
@@ -204,7 +204,7 @@ Future<Stopwatch> _click(WidgetTester tester, TestGesture mouse, _Sender sender,
 }
 
 Future<void> _afterClick(
-    WidgetTester tester, TestGesture mouse, _Sender sender) async {
+    WidgetTester tester, TestGesture mouse, Sender sender) async {
   final origin = center - _steady.point;
   canvas.update(origin.dx, origin.dy, initialScale);
   await tester.pump();
@@ -232,7 +232,7 @@ Future<List<double>> _resizeSequence(
   return [first, repeat];
 }
 
-Future<void> _exercise(WidgetTester tester, _Sender sender) async {
+Future<void> _exercise(WidgetTester tester, Sender sender) async {
   expect(await pinch(tester, 'Touch only'), greaterThan(initialScale));
   final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
   await mouse.addPointer(location: center - spread);
@@ -270,13 +270,13 @@ void main() {
       (tester) async {
     isTest = true;
     expect(isMobile && isIOS && !isDesktop, isTrue);
-    final sender = _Sender(DynamicLibrary.open(env['LIBRARY']!));
+    final sender = Sender(DynamicLibrary.open(env['LIBRARY']!));
     platformFFI.setBindingForTesting(sender);
     await initGlobalFFI();
     // The login completer must run on the same real event loop as the native stream.
     final session = await tester.runAsync(() async {
-      final connection = _Session();
-      await connection.connect();
+      final connection = DirectSession();
+      await connection.connect(kPeerPlatformMacOS);
       return connection;
     });
     expect(session, isNotNull);
