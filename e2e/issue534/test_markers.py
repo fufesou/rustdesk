@@ -81,6 +81,17 @@ class RecoveryTiming(unittest.TestCase):
             result = markers.compare_recordings(host, viewer, (PAUSE, CHECK))
         self.assertAlmostEqual(result[-1], RESIDUAL_MS, delta=markers.WINDOW_MS / 2)
 
+    def test_second_gap_cannot_move_the_deadline(self):
+        late_by = 400
+        second = PAUSE + GAP + 500 // markers.WINDOW_MS
+        late = CHECK + late_by // markers.WINDOW_MS
+        for length in (GAP + 1, GAP, markers.MIN_GAP_MS // markers.WINDOW_MS):
+            output = self.playback(0, 0, late_by=late_by)
+            output[second:second + length] = [SILENT] * length
+            output[second + length:late] = self.delayed(GAP + length)[second + length:late]
+            with self.subTest(length=length), self.assertRaisesRegex(AssertionError, "Multiple output gaps"):
+                markers.compare(self.reference, output, (PAUSE, CHECK))
+
     def test_truncated_last_period_is_rejected(self):
         latency = 1_300
         truncated = CHECK + latency // markers.WINDOW_MS + 2 * markers.PERIOD - 1

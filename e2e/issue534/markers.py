@@ -97,7 +97,7 @@ def compare(host_markers, viewer_markers, interval, *, baseline=False):
     host = [row[0] for row in host_markers]
     viewer = [row[0] for row in viewer_markers]
     before, after = interval
-    gap, end = longest_gap(viewer[before:after])
+    gap, end = output_gap(viewer[before:after])
     if not MIN_GAP_MS <= gap < PERIOD_MS // 2 or min(host[before:after]) < peers.SILENCE:
         raise AssertionError(f"Expected an output-only gap, measured {gap} ms")
     original = phase(viewer, before - PERIOD, "Android") / phase(host, before - PERIOD, "Linux")
@@ -137,6 +137,15 @@ def longest_gap(levels):
         if current > longest:
             longest, end = current, index
     return longest, end
+
+
+def output_gap(levels):
+    gap, end = longest_gap(levels)
+    start = end - gap // WINDOW_MS
+    # A second interruption would let the deadline move to a later restart.
+    if longest_gap(levels[:start])[0] >= MIN_GAP_MS or longest_gap(levels[end:])[0] >= MIN_GAP_MS:
+        raise AssertionError("Multiple output gaps during one playback pause")
+    return gap, end
 
 
 def record(files, processes, args):
@@ -182,7 +191,7 @@ def compare_recordings(host, viewer, interval, *, baseline=False):
     before, after = interval
     viewer.seek(before * BYTES)
     segment = [peers.sample_level(viewer, SAMPLES) for _ in range(after - before)]
-    gap, end = longest_gap(segment)
+    gap, end = output_gap(segment)
     if gap < MIN_GAP_MS or end == len(segment):
         raise AssertionError("Missing output interruption or playback resume")
     # Anchor both recordings to the first audible sample in the resume window.
