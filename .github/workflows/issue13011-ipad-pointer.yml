@@ -3,6 +3,11 @@ name: Issue 13011 iPad pointer replay
 on:
   push:
     branches: [e2e/issue13011-ipad-pointer]
+    paths:
+      - .github/workflows/issue13011-ipad-pointer.yml
+      - e2e/13011/run.py
+      - flutter/test/issue13011_ipad_pointer_test.dart
+      - flutter/test/issue13011_mac.dart
 
 permissions:
   actions: read
