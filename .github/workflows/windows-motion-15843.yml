@@ -24,6 +24,7 @@ jobs:
       FAST_TRACE: ${{ contains(github.event.head_commit.message, '[rapid]') }}
       PROFILE_MOTION: ${{ contains(github.event.head_commit.message, '[profile]') }}
       SOURCE_MOTION: ${{ contains(github.event.head_commit.message, '[source]') }}
+      COMPARE_MOTION: ${{ contains(github.event.head_commit.message, '[win-pair]') }}
       TRACE_REPLAY: ${{ contains(github.event.head_commit.message, '[replay]') }}
       PR80_VIEW: adaptive
       PR80_ZOOM: 'off'
@@ -140,10 +141,31 @@ jobs:
           python -X utf8 res/inline-sciter.py
           "$VCPKG_ROOT/vcpkg" install --classic --triplet x64-windows-static \
             --overlay-ports="$PWD/res/vcpkg" aom libvpx libyuv opus
-          cargo build --locked --release --bin rustdesk --features inline \
-            --config profile.release.lto=false --config profile.release.codegen-units=16
-          sha256sum target/release/{rustdesk.exe,sciter.dll}
-          if [[ "$SOURCE_MOTION" == true ]]; then
+          build_receiver() {
+            cargo build --locked --release --bin rustdesk --features inline \
+              --config profile.release.lto=false --config profile.release.codegen-units=16
+            sha256sum target/release/{rustdesk.exe,sciter.dll}
+          }
+          build_receiver
+          if [[ "$COMPARE_MOTION" == true ]]; then
+            test "$SOURCE_MOTION" = true
+            test "$TRACE_REPLAY" = true
+            mkdir target/base
+            cp target/release/{rustdesk.exe,sciter.dll} target/base/
+            git -C .. show HEAD:e2e/win-candidate.patch | git apply --index -
+            git diff --cached --stat
+            tree=$(git write-tree)
+            echo "WIN candidate tree=$tree"
+            test "$tree" = 2e0d95d0110ceb8ccb5cebfff6497d45e1eefbff
+            build_receiver
+            if cmp -s target/{base,release}/rustdesk.exe; then
+              echo "Receiver binaries unexpectedly identical" >&2
+              exit 1
+            fi
+            echo "BASE_HOST=$(cygpath -w "$PWD/target/base/rustdesk.exe")" >> "$GITHUB_ENV"
+            echo "OTHER_HOST=$(cygpath -w "$PWD/target/release/rustdesk.exe")" >> "$GITHUB_ENV"
+            echo "OTHER_VERSION=1.5.5" >> "$GITHUB_ENV"
+          elif [[ "$SOURCE_MOTION" == true ]]; then
             echo "BASE_HOST=$(cygpath -w "$PWD/target/release/rustdesk.exe")" >> "$GITHUB_ENV"
           else
             echo "OTHER_HOST=$(cygpath -w "$PWD/target/release/rustdesk.exe")" >> "$GITHUB_ENV"
@@ -169,3 +191,4 @@ jobs:
           }
           python -u e2e/win_receiver.py | Tee-Object -FilePath timing.log
           if ($env:PROFILE_MOTION -eq 'true') { python e2e/win_timing.py report }
+          if ($env:COMPARE_MOTION -eq 'true') { python e2e/win_compare.py }

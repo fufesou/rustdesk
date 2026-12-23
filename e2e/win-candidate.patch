@@ -1,0 +1,62 @@
+diff --git a/src/platform/windows.rs b/src/platform/windows.rs
+index 3b84e83deb8ba0e31badecf6e243d261c7afb400..a537cc81d1e30a21a029e7223392c3bef6b4d662 100644
+--- a/src/platform/windows.rs
++++ b/src/platform/windows.rs
+@@ -45,8 +45,8 @@ use winapi::{
+         },
+         minwinbase::STILL_ACTIVE,
+         processthreadsapi::{
+-            GetCurrentProcess, GetCurrentProcessId, GetExitCodeProcess, OpenProcess,
+-            OpenProcessToken, ProcessIdToSessionId, PROCESS_INFORMATION, STARTUPINFOW,
++            GetCurrentProcess, GetCurrentProcessId, GetCurrentThreadId, GetExitCodeProcess,
++            OpenProcess, OpenProcessToken, ProcessIdToSessionId, PROCESS_INFORMATION, STARTUPINFOW,
+         },
+         securitybaseapi::{
+             AllocateAndInitializeSid, DuplicateToken, EqualSid, FreeSid, GetTokenInformation,
+@@ -1031,6 +1031,27 @@ pub fn desktop_changed() -> bool {
+     unsafe { inputDesktopSelected() == FALSE }
+ }
+
++// Avoid opening the input desktop and comparing names on every absolute move.
++pub(crate) fn current_desktop_receives_input() -> bool {
++    let mut active = FALSE;
++    unsafe {
++        let desktop = GetThreadDesktop(GetCurrentThreadId());
++        if desktop.is_null()
++            || GetUserObjectInformationW(
++                desktop.cast(),
++                UOI_IO as _,
++                (&mut active as *mut BOOL).cast(),
++                mem::size_of::<BOOL>() as _,
++                null_mut(),
++            ) == FALSE
++        {
++            log::trace!("Desktop query failed: {}", io::Error::last_os_error());
++            return false;
++        }
++    }
++    active != FALSE
++}
++
+ pub fn try_change_desktop() -> bool {
+     unsafe {
+         if inputDesktopSelected() == FALSE {
+diff --git a/src/server/input_service.rs b/src/server/input_service.rs
+index f4c1cbb862aa62a5c09c92e34d9d4cb749c4df67..55062002880120bf99338e6411548df63b5127ba 100644
+--- a/src/server/input_service.rs
++++ b/src/server/input_service.rs
+@@ -1307,10 +1307,12 @@ pub fn handle_mouse_simulation_(evt: &MouseEvent, conn: i32) {
+         return;
+     }
+
+-    #[cfg(windows)]
+-    crate::platform::windows::try_change_desktop();
+     let buttons = evt.mask >> 3;
+     let evt_type = evt.mask & MOUSE_TYPE_MASK;
++    #[cfg(windows)]
++    if evt_type != MOUSE_TYPE_MOVE || !crate::platform::windows::current_desktop_receives_input() {
++        crate::platform::windows::try_change_desktop();
++    }
+     let mut en = ENIGO.lock().unwrap();
+     #[cfg(target_os = "macos")]
+     en.set_ignore_flags(enigo_ignore_flags());
