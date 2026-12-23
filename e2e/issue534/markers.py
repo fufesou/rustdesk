@@ -32,6 +32,7 @@ MAX_EXTRA_MS = 100
 MIN_GAP_MS = 40
 RECOVERY_MS = 2_000
 RECOVERY_WINDOWS = RECOVERY_MS // WINDOW_MS
+TRACE_WINDOWS = 200 // WINDOW_MS
 SETTLE_SECONDS = 1
 REFERENCE = "/home/rdhost/.rd534-runtime/pulse"
 MONITOR = ["parec", "--device=rd534.monitor", "--channels=1", "--format=s16le",
@@ -78,6 +79,20 @@ def phase(levels, start, device):
     return component / abs(component)
 
 
+def trace_delay(measure, resume):
+    def reading(index):
+        try:
+            return f"{measure(index):+.0f}"
+        except AssertionError as error:
+            return f"[{error}]"
+
+    for center in (0, RECOVERY_WINDOWS // 2, RECOVERY_WINDOWS):
+        start = max(0, center - TRACE_WINDOWS)
+        delays = (reading(resume + i) for i in range(start, center + TRACE_WINDOWS))
+        print(f"Marker delay from {start * WINDOW_MS} ms in steps of {WINDOW_MS} ms · "
+              f"{' '.join(delays)}", flush=True)
+
+
 def compare(host_markers, viewer_markers, interval, *, baseline=False):
     host = [row[0] for row in host_markers]
     viewer = [row[0] for row in viewer_markers]
@@ -91,6 +106,10 @@ def compare(host_markers, viewer_markers, interval, *, baseline=False):
         resumed = phase(viewer, start, "Android") / phase(host, start, "Linux")
         return cmath.phase(resumed / original) * PERIOD_MS / math.tau
 
+    def instant_shift(index):
+        instant = position(host_markers[index]) / position(viewer_markers[index])
+        return cmath.phase(instant / original) * PERIOD_MS / math.tau
+
     # The device and the recording path buffer audio after the app is resumed.
     # Count two seconds of playback from the end of the recorded gap.
     first = before + end + RECOVERY_WINDOWS
@@ -99,8 +118,8 @@ def compare(host_markers, viewer_markers, interval, *, baseline=False):
     print(f"Playback resume offset {offset} ms. "
           f"Change measured from process resume {from_process:+.1f} ms", flush=True)
     measurements = [shift(first), shift(first + PERIOD)]
-    instant = position(host_markers[first]) / position(viewer_markers[first])
-    deadline = cmath.phase(instant / original) * PERIOD_MS / math.tau
+    trace_delay(instant_shift, before + end)
+    deadline = instant_shift(first)
     print(f"Deadline change {deadline:+.1f} ms in the first {WINDOW_MS} ms at {RECOVERY_MS} ms", flush=True)
     print(f"Output gap {gap} ms, change in audio delay {measurements} ms", flush=True)
     readings = [deadline, *measurements]
