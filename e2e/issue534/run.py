@@ -10,6 +10,9 @@ import subprocess
 HERE = Path(__file__).resolve().parent
 BEFORE_BUFFERED_FIX = "before_buffered_fix"
 BEFORE_SPLIT_FIX = "before_split_fix"
+BEFORE_CONTINUOUS_FIX = "before_continuous_fix"
+BEFORE_PREFETCH_FIX = "before_prefetch_fix"
+BUFFERED_FIXES = (BEFORE_BUFFERED_FIX, BEFORE_SPLIT_FIX, BEFORE_CONTINUOUS_FIX, BEFORE_PREFETCH_FIX)
 CONTROLS = {
     "before_16095": "978e2e28b9d3e12b0d3589604bb6f04f13afdeda",
     "pr_16095": "c4221469d88c28545a33e5e81c4112ff375789f7",
@@ -21,6 +24,8 @@ CONTROLS = {
     "before_restart_fix": "34e993130662ca9c3bd65f77e877658b437cbac5",
     BEFORE_BUFFERED_FIX: "de61edea9581bec57d2cb41fcd021472a2f25328",
     BEFORE_SPLIT_FIX: "a1ba09cab7646b7276f4726fd8f3268175d6fd0f",
+    BEFORE_CONTINUOUS_FIX: "b4ccd6a59ebc7e43b4037d5ceca937b653959b64",
+    BEFORE_PREFETCH_FIX: "579a7edf875df1fcfe1ae582d11747487c79f51b",
 }
 EARLIER_FIXES = ("initial_fix", "previous_fix", "before_deadline_fix", "threshold_fix", "before_restart_fix")
 TIMING_CASES = ("master", *EARLIER_FIXES, "candidate")
@@ -91,7 +96,7 @@ def suite(name, source, affected):
         render += (HERE / "scenarios.rs").read_text()
     if name in TIMING_CASES:
         render += (HERE / "timing.rs").read_text()
-    if name in ("master", BEFORE_BUFFERED_FIX, BEFORE_SPLIT_FIX, "candidate"):
+    if name in ("master", *BUFFERED_FIXES, "candidate"):
         render += (HERE / "buffered.rs").read_text()
     return f"""
     #[cfg(test)]
@@ -111,7 +116,7 @@ def prepare(sha, baseline):
     controls = dict(CONTROLS)
     if sha != baseline:
         controls["master"] = baseline
-    cases = [suite(name, historical(name, rev), name not in (*EARLIER_FIXES, BEFORE_BUFFERED_FIX, BEFORE_SPLIT_FIX))
+    cases = [suite(name, historical(name, rev), name not in (*EARLIER_FIXES, *BUFFERED_FIXES))
              for name, rev in controls.items()]
     name = "master" if sha == baseline else "candidate"
     writer = native_writer(Path("src/client.rs").read_text())
