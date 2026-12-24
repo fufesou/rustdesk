@@ -12,7 +12,7 @@ Future<void> _pinchClicks(
     await tester.runAsync(() => Future<void>.delayed(afterClick));
     if (drift) await _resizeTo(tester, viewport);
     canvas.update(0, 0, initialScale);
-    await mouse.moveTo(center);
+    await _hoverAt(tester, mouse, center);
     await _click(tester, mouse, sender,
         at: clickPoint, target: _afterPinch, drift: drift);
   }
