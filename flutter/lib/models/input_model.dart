@@ -486,7 +486,7 @@ class InputModel {
   String? get peerPlatform => parent.target?.ffiModel.pi.platform;
   String get peerVersion => parent.target?.ffiModel.pi.version ?? '';
   bool get isViewOnly => parent.target!.ffiModel.viewOnly;
-  bool get canRefreshMouseAfterZoom =>
+  bool get canRefreshMouseAfterTouch =>
       _pointerMovedAfterEnter && !isViewOnly && !relativeMouseMode.value;
   bool get showMyCursor => parent.target!.ffiModel.showMyCursor;
   double get devicePixelRatio => parent.target!.canvasModel.devicePixelRatio;
@@ -1917,6 +1917,10 @@ class InputModel {
   /// of a recent mouse event (iOS Magic Mouse issue).
   bool shouldIgnoreTouchTap(ui.Offset pos) {
     if (!isIOS) return false;
+    // Android starts the press on touch-down. Honor a switch back to touch.
+    if (peerPlatform == kPeerPlatformAndroid && !isPhysicalMouse.value) {
+      return false;
+    }
     final nowMs = DateTime.now().millisecondsSinceEpoch;
     final dt = nowMs - _lastMouseDownTimeMs;
     final distance = (_lastMouseDownPos - pos).distance;
@@ -2048,6 +2052,15 @@ class InputModel {
   Offset _pointerPositionForRemoteCanvas(PointerEvent event) {
     if (isDesktop || isWebDesktop) {
       return event.position;
+    }
+    if (isIOS && event is PointerMoveEvent && !isViewOnly && keyboardPerm) {
+      final ffi = parent.target!;
+      if (!ffi.ffiModel.touchMode) {
+        // A pinch or finger move can leave the cursor away from the mouse.
+        final c = ffi.canvasModel;
+        final m = ffi.cursorModel;
+        return Offset(c.x, c.y) + Offset(m.x, m.y) * c.scale + event.localDelta;
+      }
     }
     final mediaData = MediaQueryData.fromView(
         WidgetsBinding.instance.platformDispatcher.views.first);
