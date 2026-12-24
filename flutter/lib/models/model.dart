@@ -3462,6 +3462,7 @@ class CursorModel with ChangeNotifier {
       parent.target?.canvasModel.panY(-dy * scale);
     }
 
+    if (isIOS && (dx != 0 || dy != 0)) parent.target?.inputModel.clearHover();
     parent.target?.inputModel.moveMouse(_x, _y);
     notifyListeners();
   }

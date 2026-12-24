@@ -2189,7 +2189,7 @@ class InputModel {
     return _androidScrollFactor;
   }
 
-  void invalidateMousePos() => _pointerMovedAfterEnter = false;
+  void clearHover() => _pointerMovedAfterEnter = false;
   void refreshMousePos() => handleMouse({
         'buttons': 0,
         'type': _kMouseEventMove,
