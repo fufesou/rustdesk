@@ -502,7 +502,7 @@ class _RawTouchGestureDetectorRegionState
     if (isNotTouchBasedDevice()) {
       return;
     }
-    final refresh = isIOS && _scale != 1 && inputModel.canRefreshMouseAfterZoom;
+    final touchZoom = isIOS && handleTouch && _scale != 1;
     if ((isDesktop || isWebDesktop)) {
       if (widget.isCamera) return;
       await bind.sessionSendPointer(
@@ -516,6 +516,7 @@ class _RawTouchGestureDetectorRegionState
       // bind.sessionSetViewStyle(sessionId: sessionId, value: "");
     }
     if (!isSpecialHoldDragActive) {
+      final refresh = touchZoom && inputModel.canRefreshMouseAfterZoom;
       final releaseFirst = refresh && ffiModel.isPeerMobile;
       if (refresh && !releaseFirst) inputModel.refreshMousePos();
       await inputModel.sendMouse('up', MouseButtons.left);
