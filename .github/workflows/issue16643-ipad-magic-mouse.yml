@@ -1,0 +1,146 @@
+name: Issue 16643 iPad mouse to Windows
+
+on:
+  push:
+    branches: [e2e/issue16643-ipad-magic-mouse]
+
+permissions:
+  actions: read
+  contents: read
+
+concurrency:
+  group: issue16643-ipad-magic-mouse
+  cancel-in-progress: true
+
+env:
+  APP: 024d2def16a17e120197edcfcf7d0a4df330b253
+  FIXTURE: 08575c14dc4150fb47357db36963dc94a9125089
+  BRIDGE_RUN: '51480466452'
+  BRIDGE_SHA256: 90105b9dc58bf55155c153b69bcedfb56c2ea93cfe5755f529f7f27808ffec98
+  LIB_VERSION: '1.5.5'
+  LIB_SHA256: ce62a2b8a9071c295eb7a8661854005caeca502a27d99fee377ebc5e775efa8b
+  FLUTTER_SHA256: b8a7485acd3c6fb23a76b7ac09f89e8d93d62fbff7147c6f5f8c5686d949eeac
+
+jobs:
+  replay:
+    if: github.repository == 'fufesou/rustdesk'
+    name: ${{ matrix.controller }} input to Windows ${{ matrix.host }}
+    runs-on: windows-2022
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - controller: '1.5.0'
+            source: fada664df7a294d1d1a9ca3e7cd3637069122f17
+            host: '1.5.0'
+            digest: 624fe792ab1d76b35134dab84bff97a6bcd14043ffd090a2c6a2800f77580495
+          - controller: '1.5.3'
+            source: 95cca3f661f635b3cc85c04935fe8d96d8f432ef
+            host: '1.5.3'
+            digest: 27f6bfb48a93d524860dd7f4a79e349be14b6dc71295746cf132a060ba4869c8
+          - controller: master
+            source: 024d2def16a17e120197edcfcf7d0a4df330b253
+            host: '1.5.5'
+            digest: ce62a2b8a9071c295eb7a8661854005caeca502a27d99fee377ebc5e775efa8b
+    env:
+      HOST_VERSION: ${{ matrix.host }}
+      HOST_SHA256: ${{ matrix.digest }}
+      SOURCE: ${{ matrix.source }}
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            e2e/16643
+            flutter/test
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          ref: ${{ env.FIXTURE }}
+          path: fixture
+          persist-credentials: false
+          sparse-checkout: e2e/13011
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          ref: ${{ env.APP }}
+          path: fixture/app
+          persist-credentials: false
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          ref: ${{ env.SOURCE }}
+          path: inputs
+          persist-credentials: false
+          sparse-checkout: flutter/lib
+
+      - name: Verify controller inputs, generated bridge and official releases
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "$(git -C fixture rev-parse HEAD)" = "$FIXTURE"
+          test "$(git -C fixture/app rev-parse HEAD)" = "$APP"
+          test "$(git -C inputs rev-parse HEAD)" = "$SOURCE"
+          mkdir evidence
+          {
+            echo "Windows $ImageOS $ImageVersion $RUNNER_ARCH. Test $GITHUB_SHA, fixture $FIXTURE."
+            echo "Gesture widgets and mobile page wiring $SOURCE. Checked iOS pointer handlers against $APP."
+            echo "Flutter 3.24.5, bridge $BRIDGE_RUN, Windows client DLL $LIB_VERSION and direct host $HOST_VERSION."
+            echo "Injected mouse and touch events, no physical iPad, Bluetooth or Tailscale."
+            echo "This run requires clean mouse controls and a Windows double click in a mixed trial."
+          } | tee evidence/inputs.txt >> "$GITHUB_STEP_SUMMARY"
+          api="repos/$GITHUB_REPOSITORY/actions"
+          run="$api/runs/$BRIDGE_RUN"
+          test "$(gh api "$run" --jq .head_sha)" = "$APP"
+          id=$(gh api "$run/artifacts?per_page=100" --jq '.artifacts[] | select(.name=="bridge-artifact" and .expired==false) | .id')
+          test -n "$id"
+          gh api "$api/artifacts/$id/zip" > bridge.zip
+          echo "$BRIDGE_SHA256  bridge.zip" | sha256sum --check
+          unzip -q bridge.zip 'flutter/lib/generated_bridge*.dart' -d fixture/app
+          for version in "$HOST_VERSION" "$LIB_VERSION"; do
+            file="rustdesk-$version-x86_64.msi"
+            if [[ ! -f "$file" ]]; then
+              gh release download "$version" -R rustdesk/rustdesk -p "$file"
+            fi
+          done
+          echo "$HOST_SHA256  rustdesk-$HOST_VERSION-x86_64.msi" | sha256sum --check
+          echo "$LIB_SHA256  rustdesk-$LIB_VERSION-x86_64.msi" | sha256sum --check
+          sha256sum bridge.zip *.msi > evidence/SHA256SUMS
+
+      - name: Extract Flutter and the Windows binaries without installing RustDesk
+        shell: pwsh
+        run: |
+          $archive = Join-Path $env:RUNNER_TEMP 'flutter.zip'
+          Invoke-WebRequest -Uri 'https://storage.googleapis.com/flutter_infra_release/releases/stable/windows/flutter_windows_3.24.5-stable.zip' -OutFile $archive
+          if ((Get-FileHash $archive -Algorithm SHA256).Hash -ne $env:FLUTTER_SHA256) { throw 'Unexpected Flutter SDK' }
+          & "$env:SystemRoot\System32\tar.exe" -xf $archive -C $env:RUNNER_TEMP
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Join-Path $env:RUNNER_TEMP 'flutter\bin' >> $env:GITHUB_PATH
+          foreach ($version in (@($env:HOST_VERSION, $env:LIB_VERSION) | Select-Object -Unique)) {
+            $msi = (Resolve-Path "rustdesk-$version-x86_64.msi").Path
+            $dest = Join-Path $env:RUNNER_TEMP $version
+            $job = Start-Process msiexec -ArgumentList "/a `"$msi`" /qn TARGETDIR=`"$dest`"" -Wait -PassThru -WindowStyle Hidden
+            if ($job.ExitCode) { throw "MSI extraction failed $($job.ExitCode)" }
+          }
+          function Get-ReleaseFile($version, $name) {
+            $files = @(Get-ChildItem (Join-Path $env:RUNNER_TEMP $version) -Filter $name -Recurse -File)
+            if ($files.Count -ne 1) { throw "Expected one $name in $version" }
+            $files[0].FullName
+          }
+          "HOST=$(Get-ReleaseFile $env:HOST_VERSION rustdesk.exe)" >> $env:GITHUB_ENV
+          "LIBRARY=$(Get-ReleaseFile $env:LIB_VERSION librustdesk.dll)" >> $env:GITHUB_ENV
+
+      - name: Resolve locked controller dependencies
+        working-directory: fixture/app/flutter
+        run: flutter pub get --enforce-lockfile
+
+      - name: Compare outgoing button pairs with native Windows clicks
+        timeout-minutes: 8
+        run: python -u e2e/16643/observe.py
+
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: always()
+        with:
+          name: issue16643-${{ matrix.controller }}-windows-${{ matrix.host }}-attempt-${{ github.run_attempt }}
+          path: evidence/
+          if-no-files-found: warn
+          retention-days: 7
