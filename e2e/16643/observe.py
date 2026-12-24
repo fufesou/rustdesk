@@ -224,19 +224,27 @@ def collect():
         return {mode: run_mode(mode) for mode in MODES}
 
 
+def verify_reproduction(mouse):
+    # Count the isolated double separately from clicks grouped within a series.
+    if [e.split()[0] for e in mouse["split-offset"]] != DOUBLE:
+        raise AssertionError("One mouse press and a delayed touch did not yield a Windows double click")
+    if [e.split()[0] for e in mouse["logged-edge"]] != ["down", "up"] * 2:
+        raise AssertionError("The isolated edge trace did not yield two distinct clicks")
+    series = mouse["logged-series"]
+    positions = {tuple(e.split()[2:4]) for name in SERIES for e in mouse[name]}
+    if len(positions) != 1:
+        raise AssertionError(f"The mouse series moved across targets: {positions}")
+    if len(series) != len(PAIR) * 2 * REPEATS or not any(e.startswith("double ") for e in series):
+        raise AssertionError("The spaced edge series did not reproduce Windows double clicks")
+
+
 def main():
     prepare()
     host.configure()
     with host.running([str(host.HOST), "--server"], subprocess.DEVNULL) as server:
         host.wait_for_server(server)
         results = collect()
-    # Never count an intentional double click or a pair spanning unrelated trials.
-    mouse = results["mouse"]
-    if [e.split()[0] for e in mouse["logged-edge"]] != ["down", "up"] * 2:
-        raise AssertionError("The isolated edge trace did not yield two distinct clicks")
-    series = mouse["logged-series"]
-    if len(series) != len(PAIR) * 2 * REPEATS or not any(e.startswith("double ") for e in series):
-        raise AssertionError("The spaced edge series did not reproduce Windows double clicks")
+    verify_reproduction(results["mouse"])
 
 
 if __name__ == "__main__":

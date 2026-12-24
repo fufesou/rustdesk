@@ -86,7 +86,7 @@ jobs:
             echo "Gesture widgets and mobile page wiring $SOURCE. Checked iOS pointer handlers against $APP."
             echo "Flutter 3.24.5, bridge $BRIDGE_RUN, Windows client DLL $LIB_VERSION and direct host $HOST_VERSION."
             echo "Injected mouse and touch events, no physical iPad, Bluetooth or Tailscale."
-            echo "This run requires clean mouse controls and a Windows double click in a mixed trial."
+            echo "Reproduction requires clean controls and Windows double clicks in both the isolated split-offset trial and the five-press series."
           } | tee evidence/inputs.txt >> "$GITHUB_STEP_SUMMARY"
           api="repos/$GITHUB_REPOSITORY/actions"
           run="$api/runs/$BRIDGE_RUN"

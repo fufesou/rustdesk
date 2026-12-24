@@ -16,7 +16,9 @@ import 'package:flutter_test/flutter_test.dart' hide isWindows;
 import 'package:provider/provider.dart';
 
 const endpoint = '127.0.0.1:21118';
-final viewport = gFFI.ffiModel.rect!.size;
+final viewport = gFFI.canvasModel.getSize();
+// Keep the five presses on one Windows target without mobile auto-panning.
+final fit = viewport.width / gFFI.ffiModel.rect!.width;
 const resize = Offset(32, 0);
 const edge = Offset(112, 42);
 // rustdesk/rustdesk#14515, comment 4039816623 gives the distance and
@@ -235,7 +237,7 @@ class Replay {
         await tester.pump();
         gFFI.canvasModel.updateSize();
       }
-      gFFI.canvasModel.update(0, 0, 1);
+      gFFI.canvasModel.update(0, 0, fit);
       await tester.pump();
       expect(gFFI.cursorModel.isInRemoteRect(trial.point), isTrue);
       final touchLayer =
