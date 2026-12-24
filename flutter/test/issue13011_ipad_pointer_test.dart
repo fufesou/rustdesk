@@ -132,21 +132,20 @@ Future<void> _resizeTo(WidgetTester tester, Size size) async {
 }
 
 Future<void> _modeTap(WidgetTester tester, Sender sender) async {
-  canvas.update(0, 0, initialScale);
-  await tester.pump();
-  await _expectPaint(tester, center, _cursor);
-  await _expectPaint(tester, _finger.point, _finger);
-  await tester.runAsync(() async {
-    final start = _cursorLog.readAsLinesSync().length;
-    expect(await gFFI.cursorModel.move(center.dx, center.dy), isTrue);
-    await _waitForMac(
-        'Place cursor',
-        () => _cursorLog.readAsLinesSync().skip(start).any((s) =>
-            s.startsWith('move ') && s.endsWith(' ${center.dx.toInt()}')));
-  });
+  final expected = env['MODE'] == 'touch' ? _finger : _cursor;
+  if (expected == _cursor) {
+    final finger = await tester.startGesture(center);
+    await finger.moveBy(-spread);
+    await tester.pump(frame);
+    await finger.up();
+    await tester.pump(kDoubleTapTimeout);
+    expect(gFFI.cursorModel.offset, center);
+    expect(await pinch(tester, 'Pinch after moving the cursor with one finger'),
+        greaterThan(initialScale));
+  }
+  await _expectPaint(tester, expected.point, expected);
   final tap = _Click();
   sender.buttons.clear();
-  final expected = env['MODE'] == 'touch' ? _finger : _cursor;
   // Tap-up awaits the native mouse move and button press before releasing.
   await tester.runAsync(() async {
     await tester.tapAt(_finger.point);
@@ -235,6 +234,7 @@ Future<List<double>> _resizeSequence(
 Future<void> _exercise(WidgetTester tester, Sender sender) async {
   expect(await pinch(tester, 'Touch only'), greaterThan(initialScale));
   final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+  canvas.update(0, 0, initialScale);
   await mouse.addPointer(location: center - spread);
   await mouse.moveTo(center + spread);
   await tester.pump();
