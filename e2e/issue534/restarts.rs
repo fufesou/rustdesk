@@ -55,6 +55,40 @@ fn callback_resize_during_restart() {
         stream.advance(1);
         assert!(stream.lag_ms() <= BACKLOG_MS + FIRST_MS);
     }
+    let lag = stream.lag_ms();
+    println!("issue534 {LABEL} resize lag_after_2s_ms={lag}");
+    assert_eq!(lag > MAX_LAG_MS, AFFECTED);
+}
+
+#[test]
+fn frequent_jitter_after_a_stall() {
+    // Callback frames, stall, period and withheld portion of each period in ms.
+    for (frames, stall, period, hold) in [(64, 110, 20, 5..15), (PACKET, 120, 37, 2..29)] {
+        mixed_delivery(frames, stall, (period, 0..0));
+        mixed_delivery(frames, stall, (period, hold));
+    }
+}
+
+const ISOLATED_BATCHES: [(usize, usize); 3] = [(1_500, 3), (1_520, 4), (2_600, 1)];
+const DELAY_MS: usize = 100;
+const PERIOD_SECS: usize = 3;
+
+#[test]
+fn periodic_opus_delivery_with_isolated_batches() {
+    let batches = ISOLATED_BATCHES.map(|(ms, extra)| (ms * RATE / MILLIS, extra));
+    for hz in CODEC_RATES {
+        let packets = encode_tone(hz, PERIOD_SECS);
+        for frames in CALLBACKS {
+            let gaps = late_packets(
+                frames,
+                (DELAY_MS, PERIOD_SECS, &batches),
+                receiver(hz, &packets),
+            );
+            println!("issue534 {LABEL} isolated opus_hz={hz} frames={frames} gaps_ms={gaps:?}");
+            assert!(gaps[0] >= DELAY_MS - BLOCK_MS);
+            assert_eq!(gaps[1..], [0; EVENTS - 1]);
+        }
+    }
 }
 
 #[test]
@@ -70,6 +104,7 @@ fn repeated_delays_with_early_arrivals() {
     }
     check_reserve(100, 3_000, &[(1_500, 1)]);
     check_reserve(100, 3_000, &[(1_500, 3), (2_500, 1)]);
+    check_reserve(DELAY_MS, PERIOD_SECS * MILLIS, &ISOLATED_BATCHES);
     for group in [3, 4] {
         let early = (110..3_100)
             .step_by(group * BLOCK_MS)

@@ -128,30 +128,30 @@ fn catch_up_after_the_last_late_burst() {
 
 #[test]
 fn stalls_with_periodic_packet_jitter() {
-    const CASES: [(usize, usize); 2] = [(120, 30), (300, 60)];
+    const INTERVAL_MS: usize = 500;
+    const START_MS: usize = 200;
     for frames in CALLBACKS {
-        for (stall, jitter) in CASES {
-            mixed_delivery(frames, stall, jitter);
+        for (stall, jitter) in [(120, 30), (300, 60)] {
+            mixed_delivery(frames, stall, (INTERVAL_MS, START_MS..START_MS + jitter));
         }
     }
 }
 
-fn mixed_delivery(frames: usize, stall: usize, jitter: usize) {
-    const INTERVAL_MS: usize = 500;
-    const START_MS: usize = 200;
+fn mixed_delivery(frames: usize, stall: usize, schedule: (usize, std::ops::Range<usize>)) {
+    let (interval, hold) = schedule;
     const CHECKS: [usize; 2] = [2, 10];
     const DURATION: usize = 1 + CHECKS[1];
     let mut stream = callbacks(frames);
     let per_second = RATE / frames;
     for tick in 0..DURATION * per_second {
-        let phase = tick * frames * MILLIS / RATE % INTERVAL_MS;
+        let phase = tick * frames * MILLIS / RATE % interval;
         let pause = if tick >= per_second {
             stall / BLOCK_MS
         } else {
             0
         };
         let due = ((tick + 1) * frames).div_ceil(PACKET) + pause;
-        if tick < per_second || !(START_MS..START_MS + jitter).contains(&phase) {
+        if tick < per_second || !hold.contains(&phase) {
             while stream.sent < due {
                 stream.submit();
             }
@@ -162,7 +162,7 @@ fn mixed_delivery(frames: usize, stall: usize, jitter: usize) {
             assert_eq!(stream.sent, due);
             let lag = stream.lag_ms();
             let elapsed = (tick + 1) / per_second - 1;
-            println!("issue534 {LABEL} mixed frames={frames} stall={stall} jitter={jitter} elapsed={elapsed} lag_ms={lag}");
+            println!("issue534 {LABEL} mixed frames={frames} stall={stall} jitter={} elapsed={elapsed} lag_ms={lag}", hold.len());
             assert_eq!(lag > MAX_LAG_MS, AFFECTED || LABEL == FIRST_FIX);
         }
     }
