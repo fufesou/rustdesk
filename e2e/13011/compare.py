@@ -9,7 +9,7 @@ import subprocess
 import sys
 import time
 
-from run import ROOT, FLUTTER, target
+from run import ROOT, FLUTTER, PARTS, target
 
 TEMP = Path(os.environ["RUNNER_TEMP"])
 EVENTS = TEMP / "target.txt"
@@ -138,7 +138,7 @@ def replay(label):
 
 def main():
     configure()
-    for name in (TEST, "issue13011_ipad_pointer_test.dart", "issue13011_mac.dart"):
+    for name in (TEST, "issue13011_ipad_pointer_test.dart", *PARTS):
         (FLUTTER / "test" / name).write_bytes((ROOT / "flutter/test" / name).read_bytes())
     with running([str(HOST), "--server"], subprocess.DEVNULL) as server:
         wait_for_server(server)

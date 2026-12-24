@@ -11,6 +11,7 @@ ROOT = Path(__file__).resolve().parents[2]
 FLUTTER = ROOT / "app/flutter"
 TEST = "issue13011_ipad_pointer_test.dart"
 MAC = "issue13011_mac.dart"
+PARTS = (MAC,)
 TARGET = r"""import AppKit
 
 func record(_ event: String) {
@@ -177,7 +178,8 @@ def prepare():
     test = replace_once(test, "package:flutter_hbb/mobile/pages/remote_page.dart", "runner_surface.dart")
     test = replace_once(test, "RemotePage(id: endpoint)", "const ReplaySurface()")
     (FLUTTER / "test" / TEST).write_text(test)
-    (FLUTTER / "test" / MAC).write_bytes((ROOT / "flutter/test" / MAC).read_bytes())
+    for name in PARTS:
+        (FLUTTER / "test" / name).write_bytes((ROOT / "flutter/test" / name).read_bytes())
 
 
 @contextmanager
