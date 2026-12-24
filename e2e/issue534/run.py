@@ -102,6 +102,7 @@ def suite(name, source, affected):
     render = (HERE / "render.rs").read_text()
     if name in ("master", "candidate"):
         render += (HERE / "scenarios.rs").read_text()
+        render += (HERE / "restarts.rs").read_text()
     if name in TIMING_CASES:
         render += (HERE / "timing.rs").read_text()
     if name in ("master", PRE_EXPIRY, BEFORE_BATCH_FIX, "candidate"):

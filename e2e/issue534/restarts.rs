@@ -1,0 +1,102 @@
+#[test]
+fn catch_up_after_staged_delivery() {
+    // Time already dry, first packet group, output callback and backlog in milliseconds.
+    for (dry, first, callback, backlog) in [
+        (120, 20, BLOCK_MS, 120),
+        (300, 20, 30, 300),
+        (300, 90, 100, 300),
+        (0, 40, BLOCK_MS, 300),
+    ] {
+        let mut stream = Stream::new(STEREO);
+        for _ in 0..dry / BLOCK_MS {
+            stream.consume();
+        }
+        for _ in 0..first / BLOCK_MS {
+            stream.submit();
+        }
+        let samples = stream.input.len();
+        stream.output.resize(samples * callback / BLOCK_MS, 0.0);
+        for _ in 0..(first + BLOCK_MS) / callback {
+            stream.consume();
+        }
+        stream.output.resize(samples, 0.0);
+        for _ in 0..=backlog / BLOCK_MS {
+            stream.submit();
+        }
+        stream.advance(RECOVERY_BLOCKS - first / BLOCK_MS - 1);
+        let lag = stream.lag_ms();
+        println!("issue534 {LABEL} restart dry={dry} first={first} callback={callback} backlog={backlog} lag_after_2s_ms={lag}");
+        assert_eq!(lag > MAX_LAG_MS, AFFECTED);
+    }
+}
+
+#[test]
+fn callback_resize_during_restart() {
+    const INITIAL_MS: usize = 960;
+    const LARGE_FRAMES: usize = 3_072;
+    const SMALL_FRAMES: usize = 64;
+    const FIRST_MS: usize = 20;
+    const BACKLOG_MS: usize = 300;
+    let mut stream = Stream::new(STEREO);
+    stream.consume();
+    stream.advance(INITIAL_MS / BLOCK_MS);
+    stream.output.resize(LARGE_FRAMES * STEREO.channels, 0.0);
+    stream.consume();
+    for _ in 0..FIRST_MS / BLOCK_MS {
+        stream.submit();
+    }
+    stream.output.resize(SMALL_FRAMES * STEREO.channels, 0.0);
+    stream.consume();
+    stream.output.resize(stream.input.len(), 0.0);
+    for _ in 0..BACKLOG_MS / BLOCK_MS {
+        stream.submit();
+    }
+    for _ in 0..RECOVERY_BLOCKS {
+        stream.advance(1);
+        assert!(stream.lag_ms() <= BACKLOG_MS + FIRST_MS);
+    }
+}
+
+#[test]
+fn repeated_delays_with_early_arrivals() {
+    for (delay, period) in [
+        (100, 3_000),
+        (120, 2_000),
+        (120, 2_030),
+        (300, 2_000),
+        (300, 2_200),
+    ] {
+        check_reserve(delay, period, &[]);
+    }
+    check_reserve(100, 3_000, &[(1_500, 1)]);
+    check_reserve(100, 3_000, &[(1_500, 3), (2_500, 1)]);
+    for group in [3, 4] {
+        let early = (110..3_100)
+            .step_by(group * BLOCK_MS)
+            .map(|ms| (ms, group - 1));
+        check_reserve(100, 3_100, &early.collect::<Vec<_>>());
+    }
+}
+
+fn check_reserve(delay: usize, period: usize, batches: &[(usize, usize)]) {
+    let mut stream = Stream::new(STEREO);
+    stream.advance(1);
+    let start = stream.sent;
+    for due in 1..=period / BLOCK_MS {
+        let early = batches.iter().find(|(ms, _)| *ms == due * BLOCK_MS);
+        let expected = start + due + early.map_or(0, |(_, extra)| *extra);
+        while due * BLOCK_MS > delay && stream.sent < expected {
+            stream.submit();
+        }
+        stream.consume();
+    }
+    assert_eq!(stream.sent - start, period / BLOCK_MS);
+    for remaining in (0..delay / BLOCK_MS).rev() {
+        stream.consume();
+        assert_eq!(
+            stream.lag_ms(),
+            remaining * BLOCK_MS,
+            "delay={delay}, period={period}"
+        );
+    }
+}
