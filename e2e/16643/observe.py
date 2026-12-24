@@ -13,7 +13,12 @@ TEST = "issue16643_magic_mouse_test.dart"
 MODES = ("mouse", "touch")
 REPEATS = 5
 LOGGED_DELAY_MS = 537
+TIMER_TOLERANCE_MS = 35
 FILTER_MS = 700
+SERIES = ("mouse-series", "logged-series")
+CONTROLS = ("no-hover", "center", "mouse-after-mixed")
+PROBES = ("overlapping-touch", "same-position", "quick-offset", "split-offset",
+          "after-arena-near", "after-arena-boundary", "logged-edge", "logged-series", "after-resize")
 PAIR = ["left:down", "left:up"]
 DOUBLE = ["down", "up", "double", "up"]
 POINTER_SECTIONS = (
@@ -90,27 +95,41 @@ def prepare():
     (flutter / "test" / TEST).write_text(test, encoding="utf-8")
 
 
-def check_inputs(row, mixed):
+def check_inputs(row, interval):
     name = row["name"]
     inputs = [entry.split() for entry in row["inputs"]]
-    mouse = ["mouse-down", "mouse-up"]
-    touch = ["touch-down", "touch-up"]
-    expected = mouse * (2 if name == "intentional-double" else 1)
-    if mixed:
-        expected += touch
-    if sorted(e[0] for e in inputs) != sorted(expected):
+    count = REPEATS if name in SERIES else 1
+    expected = ["mouse-down", "mouse-up"]
+    if name == "overlapping-touch":
+        expected = ["mouse-down", "touch-down", "mouse-up", "touch-up"]
+    elif name in PROBES:
+        expected += ["touch-down", "touch-up"]
+    elif name == "intentional-double":
+        expected *= 2
+    if [e[0] for e in inputs] != expected * count:
         raise AssertionError(f"Unexpected injected events: {inputs}")
-    if not mixed:
-        return ""
-    times = {event[0]: int(event[1]) for event in inputs}
-    delay = times["touch-down"] - times["mouse-down"]
-    if not 0 < delay < FILTER_MS:
+    mouse = [int(e[1]) for e in inputs if e[0] == "mouse-down"]
+    touch = [int(e[1]) for e in inputs if e[0] == "touch-down"]
+    if name in SERIES and any(b - a <= interval for a, b in zip(mouse, mouse[1:])):
+        raise AssertionError(f"Mouse presses were too close: {inputs}")
+    delays = [t - m for t, m in zip(touch, mouse)]
+    if any(not 0 < delay < FILTER_MS for delay in delays):
         raise AssertionError(f"Touch outside the iOS filter window: {inputs}")
-    if name == "logged-edge" and delay < LOGGED_DELAY_MS - 1:
-        raise AssertionError(f"Touch earlier than the published trace: {inputs}")
-    if (times["touch-down"] < times["mouse-up"]) != (name == "overlapping-touch"):
-        raise AssertionError(f"Unexpected mouse and touch overlap: {inputs}")
-    return delay
+    if name in ("logged-edge", "logged-series", "after-resize"):
+        if any(abs(delay - LOGGED_DELAY_MS) > TIMER_TOLERANCE_MS for delay in delays):
+            raise AssertionError(f"Timing differs from the published trace: {inputs}")
+    return ", ".join(map(str, delays))
+
+
+def verify_isolation(trials, interval):
+    last = None
+    for row in trials:
+        if not row["windows"]:
+            continue
+        first = row["windows"][0].split()
+        if first[0] == "double" or (last is not None and int(first[-1]) - last <= interval):
+            raise AssertionError(f"Windows double-click window overlaps trials: {row['name']}")
+        last = int(row["windows"][-1].split()[-1])
 
 
 def inspect_trial(row):
@@ -127,15 +146,15 @@ def inspect_trial(row):
         if observed != DOUBLE:
             raise AssertionError(f"Windows did not recognize the double-click control: {row}")
         return "control double"
+    if name == "mouse-series" and observed != ["down", "up"] * REPEATS:
+        raise AssertionError(f"Mouse-only series failed: {row}")
     if clicks == 0:
         return "missing"
     if clicks == 1:
-        if observed != ["down", "up"]:
-            raise AssertionError(f"Single click grouped with a previous trial: {row}")
         return "single"
     if observed == DOUBLE:
         return "Windows double"
-    return f"{clicks} clicks" + (" including Windows double" if "double" in observed else "")
+    return f"{clicks} clicks, {observed.count('double')} double clicks"
 
 
 def summarize(path, mode):
@@ -145,13 +164,9 @@ def summarize(path, mode):
         raise AssertionError("Missing direct Windows session")
     if host.EVENTS.read_text().splitlines()[0] != f"ready {header['doubleClickMs']}":
         raise AssertionError("Host and controller disagree about the double click interval")
+    verify_isolation(trials, header["doubleClickMs"])
     by_name = {row["name"]: inspect_trial(row) for row in trials}
-    singles = [f"single-{i+1}" for i in range(REPEATS)]
-    controls = ["no-hover", *singles, "mouse-after-mixed"]
-    offsets = [f"offset-touch-{i+1}" for i in range(REPEATS)]
-    probes = ["overlapping-touch", "same-position", "after-arena-near", "after-arena-boundary",
-              "logged-edge", *offsets, "after-resize"]
-    expected = controls + ["intentional-double"] + probes
+    expected = CONTROLS + ("intentional-double", "mouse-series") + PROBES
     if sorted(row["name"] for row in trials) != sorted(expected):
         raise AssertionError("Incomplete or repeated trial")
     with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a", encoding="utf-8") as summary:
@@ -159,18 +174,19 @@ def summarize(path, mode):
               file=summary)
         print("Logged edge uses [the #14515 iPad trace](https://github.com/rustdesk/rustdesk/pull/14515"
               "#issuecomment-4039816623) for distance and delay. Positions and hold times are synthetic. "
-              "Offset trials shorten the delay. After resize repeats that input.\n", file=summary)
+              "The two series use five mouse presses spaced 1.2 s apart. After resize repeats logged edge.\n",
+              file=summary)
         print("|Trial|Touch delay (ms)|Touch layers|Sent pairs|Windows events (x,y,ms)|Result|"
               "\n|---|---:|---:|---:|---|---|", file=summary)
         for row in trials:
             name = row["name"]
             events = "<br>".join(row["windows"])
-            delay = check_inputs(row, name in probes)
+            delay = check_inputs(row, header["doubleClickMs"])
             print(f"|{name}|{delay}|{row['touchLayers']}|{len(row['sent']) // len(PAIR)}|"
                   f"{events}|{by_name[name]}|", file=summary)
-    if any(by_name[name] != "single" for name in controls):
+    if any(by_name[name] != "single" for name in CONTROLS):
         raise AssertionError(f"Mouse-only clicks failed: {by_name}")
-    return by_name
+    return {row["name"]: row["windows"] for row in trials}
 
 
 def run_mode(mode):
@@ -214,12 +230,13 @@ def main():
     with host.running([str(host.HOST), "--server"], subprocess.DEVNULL) as server:
         host.wait_for_server(server)
         results = collect()
-    for mode, trials in results.items():
-        print(f"{mode}: {trials}")
-    # A successful reproducer must show a Windows double with just one mouse
-    # press in the replay, as well as the correct results on all controls.
-    if not any("Windows double" in result for trials in results.values() for result in trials.values()):
-        raise AssertionError("No Windows double click from a mixed single-click trial")
+    # Never count an intentional double click or a pair spanning unrelated trials.
+    mouse = results["mouse"]
+    if [e.split()[0] for e in mouse["logged-edge"]] != ["down", "up"] * 2:
+        raise AssertionError("The isolated edge trace did not yield two distinct clicks")
+    series = mouse["logged-series"]
+    if len(series) != len(PAIR) * 2 * REPEATS or not any(e.startswith("double ") for e in series):
+        raise AssertionError("The spaced edge series did not reproduce Windows double clicks")
 
 
 if __name__ == "__main__":
