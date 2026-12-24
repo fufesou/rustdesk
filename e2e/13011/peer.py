@@ -20,7 +20,7 @@ TARGET_SIZE = "900x1200"
 CLIENT_TIMEOUT = 180
 FOCUS_SECONDS = 1
 CALIBRATION = ("120", "200")
-STAGES = ("focus", "touch", "pad", "pinch", "duplicate")
+STAGES = ("focus", "touchOnly", "touch", "pad", "pinch", "duplicate")
 
 
 def observe(stage):

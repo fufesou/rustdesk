@@ -93,9 +93,7 @@ Future<TestGesture> hoverAndResize(WidgetTester tester) async {
   return mouse;
 }
 
-Future<void> verifyPinch(WidgetTester tester, AndroidSender sender) async {
-  final mouse = await hoverAndResize(tester);
-  sender.mouse.clear();
+Future<void> fingerPinch(WidgetTester tester) async {
   canvas.update(0, 0, initialScale);
   await tester.pump();
   // Android starts a press on the first touch. Allow its native move to
@@ -116,6 +114,12 @@ Future<void> verifyPinch(WidgetTester tester, AndroidSender sender) async {
     await right.up();
   });
   await tester.pump(kDoubleTapTimeout);
+}
+
+Future<void> verifyPinch(WidgetTester tester, AndroidSender sender) async {
+  final mouse = await hoverAndResize(tester);
+  sender.mouse.clear();
+  await fingerPinch(tester);
   final scale = canvas.scale;
   record('Touch pinch after mouse and resize: $initialScale -> $scale');
   final events = await observe(tester, 'pinch');
@@ -135,7 +139,12 @@ Future<void> verifyPinch(WidgetTester tester, AndroidSender sender) async {
       'up',
       if (!previous) move,
     ]);
-    if (!previous) expectClick(events, start);
+    if (previous) {
+      expect(events.first, 'DOWN ${start.dx.toInt()} ${start.dy.toInt()}');
+      expect(events, contains('UP ${under.dx.toInt()} ${under.dy.toInt()}'));
+    } else {
+      expectClick(events, start);
+    }
   }
   await mouse.removePointer();
   tester.view.physicalSize = viewport;
@@ -146,6 +155,7 @@ Future<void> verifyPinch(WidgetTester tester, AndroidSender sender) async {
 Future<void> verifyDuplicate(WidgetTester tester, AndroidSender sender) async {
   final mouse = await hoverAndResize(tester);
   final target = gFFI.cursorModel.getRemotePosInRect(clickPoint)!;
+  record('After resize: hover=$clickPoint, image under mouse=$target');
   sender.buttons.clear();
   final elapsed = Stopwatch()..start();
   await mouse.down(clickPoint);
@@ -158,7 +168,12 @@ Future<void> verifyDuplicate(WidgetTester tester, AndroidSender sender) async {
   final events = await observe(tester, 'duplicate');
   record('Click and same-position touch: ${sender.buttons}');
   expect(sender.buttons, ['left:down', 'left:up', if (previous) 'left:down']);
-  if (!previous) expectClick(events, target);
+  if (previous) {
+    expect(events, contains('LONG_PRESS'));
+  } else {
+    // Master auto-pans the image, but its cursor stays at the last hover.
+    expectClick(events, master ? clickPoint : target);
+  }
   await mouse.removePointer();
 }
 
@@ -186,6 +201,11 @@ void main() {
           picture.toImageSync(display.width.toInt(), display.height.toInt()));
       picture.dispose();
       await mount(tester);
+      await fingerPinch(tester);
+      record('Touch-only pinch: $initialScale -> ${canvas.scale}');
+      expect(canvas.scale, greaterThan(initialScale));
+      await observe(tester, 'touchOnly');
+      sender.mouse.clear();
       await touchThenTrackpad(tester, sender);
       await verifyPinch(tester, sender);
       await verifyDuplicate(tester, sender);
