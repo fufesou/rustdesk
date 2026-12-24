@@ -10,6 +10,7 @@ on:
       - flutter/test/android_peer_13011_test.dart
       - flutter/test/issue13011_ipad_pointer_test.dart
       - flutter/test/issue13011_mac.dart
+      - flutter/test/issue13011_mouse.dart
 
 permissions:
   actions: read
@@ -22,7 +23,7 @@ concurrency:
 env:
   BASE: 024d2def16a17e120197edcfcf7d0a4df330b253
   PREVIOUS: 4f279479fb5b1f5dba841986ccfdbc5eaf6d7ddf
-  SOURCE: f87f0caf1fdf1046fb15d83df6bd233c84d3378f
+  SOURCE: d462830102020f6805aeb2bac009ccf099b879e6
   BRIDGE_RUN: '50647060481'
   BRIDGE_SHA256: 8f096fa75c62bfafa846f0f90cde1aeb331c22c54f155da95eb0b893d350e47d
   LINUX_SHA256: 351ad84e10042e061170287ef5332c9fd8d2c8a41596441ea1fefbc452f4f26f
