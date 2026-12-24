@@ -2257,6 +2257,7 @@ class InputModel {
         y,
         isMoveTypes.contains(type),
         type,
+        moveCanvas: !isIOS,
       );
       if (pos == null) {
         return;
