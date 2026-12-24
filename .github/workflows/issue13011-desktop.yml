@@ -23,7 +23,7 @@ defaults:
 
 env:
   BASE: 024d2def16a17e120197edcfcf7d0a4df330b253
-  SOURCE: b1277d3c3ce7df94abc3ef5a67aba456314af570
+  SOURCE: f87f0caf1fdf1046fb15d83df6bd233c84d3378f
   BRIDGE_RUN: '50647060481'
   BRIDGE_SHA256: 8f096fa75c62bfafa846f0f90cde1aeb331c22c54f155da95eb0b893d350e47d
   HOST_VERSION: '1.5.5'
@@ -73,7 +73,7 @@ jobs:
         run: |
           test "$(git -C app rev-parse HEAD)" = "$BASE"
           test "$(git -C candidate rev-parse HEAD)" = "$SOURCE"
-          echo "$ImageOS $ImageVersion $RUNNER_ARCH. Master $BASE with and without the four input files from $SOURCE."
+          echo "$ImageOS $ImageVersion $RUNNER_ARCH. Master $BASE with and without the input files from $SOURCE."
           api="repos/$GITHUB_REPOSITORY/actions"
           artifact=$(gh api "$api/runs/$BRIDGE_RUN/artifacts?per_page=100" --jq '.artifacts[] | select(.name=="bridge-artifact" and .expired==false) | .id')
           test -n "$artifact"

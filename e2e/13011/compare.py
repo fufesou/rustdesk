@@ -22,7 +22,7 @@ STARTUP_SECONDS = 35
 POLL_SECONDS = .1
 CLIENT_SECONDS = 180
 INPUTS = ("common/widgets/gestures.dart", "common/widgets/remote_input.dart",
-          "mobile/pages/remote_page.dart", "models/input_model.dart")
+          "mobile/pages/remote_page.dart", "models/input_model.dart", "models/model.dart")
 
 
 def configure():

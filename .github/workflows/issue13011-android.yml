@@ -18,7 +18,7 @@ concurrency:
 
 env:
   BASE: 024d2def16a17e120197edcfcf7d0a4df330b253
-  SOURCE: b1277d3c3ce7df94abc3ef5a67aba456314af570
+  SOURCE: f87f0caf1fdf1046fb15d83df6bd233c84d3378f
   NATIVE_RUN: '50647060481'
 
 jobs:
@@ -62,7 +62,7 @@ jobs:
         run: |
           test "$(git -C app rev-parse HEAD)" = "$BASE"
           test "$(git -C candidate rev-parse HEAD)" = "$SOURCE"
-          echo "$ImageOS $ImageVersion $RUNNER_ARCH. Master $BASE with and without the four input files from $SOURCE."
+          echo "$ImageOS $ImageVersion $RUNNER_ARCH. Master $BASE with and without the input files from $SOURCE."
           api="repos/$GITHUB_REPOSITORY/actions"
           gh api "$api/runs/$NATIVE_RUN/artifacts?per_page=100" > "$RUNNER_TEMP/artifacts.json"
           fetch_input() {
@@ -136,7 +136,7 @@ jobs:
           }
           build_apk master
           git -C ../../candidate archive HEAD:flutter lib/common/widgets/{gestures,remote_input}.dart \
-            lib/mobile/pages/remote_page.dart lib/models/input_model.dart | tar -xf -
+            lib/mobile/pages/remote_page.dart lib/models/{input_model,model}.dart | tar -xf -
           build_apk candidate
           digest() { unzip -p "$RUNNER_TEMP/$1.apk" "lib/x86_64/$2.so" | sha256sum; }
           test "$(digest master libapp)" != "$(digest candidate libapp)"
