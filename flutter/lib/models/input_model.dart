@@ -1733,6 +1733,7 @@ class InputModel {
 
   void onPointerPanZoomStart(PointerPanZoomStartEvent e) {
     _lastScale = 1.0;
+    if (isIOS) _trackpadLastDelta = Offset.zero;
     _stopFling = true;
     if (isViewOnly) return;
     if (isViewCamera) return;
@@ -2055,7 +2056,7 @@ class InputModel {
     }
     if (isIOS && event is PointerMoveEvent && !isViewOnly && keyboardPerm) {
       final ffi = parent.target!;
-      if (!ffi.ffiModel.touchMode) {
+      if (!ffi.ffiModel.touchMode && ffi.cursorModel.gotMouseControl) {
         // A pinch or finger move can leave the cursor away from the mouse.
         final c = ffi.canvasModel;
         final m = ffi.cursorModel;
