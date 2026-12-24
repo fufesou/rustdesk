@@ -65,19 +65,32 @@ Future<void> touchThenTrackpad(
   final touch = await observe(tester, 'touch');
   record('First tap mouse messages: ${sender.mouse}');
   expectClick(touch, center);
+  final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+  await mouse.addPointer(location: center - spread);
+  await mouse.moveTo(center);
+  await tester.pump();
+  Offset target() => gFFI.cursorModel.getRemotePosInRect(center)!;
+  final before = target();
   final pad = TestPointer(trackpadDevice, PointerDeviceKind.trackpad);
   await tester.sendEventToBinding(pad.panZoomStart(center));
+  final start = target();
   for (final scale in [midScale, trackpadScale]) {
     await tester.sendEventToBinding(pad.panZoomUpdate(center, scale: scale));
     await tester.pump(frame);
   }
   await tester.sendEventToBinding(pad.panZoomEnd());
   await tester.pump(kDoubleTapTimeout);
+  final end = target();
+  await mouse.removePointer();
+  record('Trackpad target: hover=$before start=$start end=$end');
   record(
       'Trackpad after touch: scale=${canvas.scale}, remote scales=${sender.scales}');
   expect(canvas.scale, previous ? initialScale : trackpadScale);
   expect(sender.scales, isEmpty);
   await observe(tester, 'pad');
+  if (!master && !previous) {
+    expect([before, start, end], everyElement(center));
+  }
 }
 
 Future<TestGesture> hoverAndResize(WidgetTester tester) async {
