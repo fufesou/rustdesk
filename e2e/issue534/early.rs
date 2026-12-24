@@ -60,16 +60,21 @@ fn periodic_opus_delivery_in_groups() {
 
 #[test]
 fn jitter_after_packet_underrun() {
+    for hold in [5..7, 5..8] {
+        check_underrun(hold);
+    }
+}
+
+fn check_underrun(hold: std::ops::Range<usize>) {
     const DELAY: usize = 120 / BLOCK_MS;
     const PERIOD: usize = 100 / BLOCK_MS;
-    const HOLD: std::ops::Range<usize> = 5..8;
     let mut stream = Stream::new(STEREO);
     stream.advance(SECOND);
     for _ in 0..DELAY {
         stream.consume();
     }
     for step in 0..RECOVERY_BLOCKS {
-        if !HOLD.contains(&(step % PERIOD)) {
+        if !hold.contains(&(step % PERIOD)) {
             while stream.sent < SECOND + DELAY + step + 1 {
                 stream.submit();
             }
@@ -82,7 +87,8 @@ fn jitter_after_packet_underrun() {
     }
     assert_eq!(stream.sent, SECOND + DELAY + RECOVERY_BLOCKS);
     let lag = stream.lag_ms();
-    println!("issue534 {LABEL} underrun_then_jitter lag_after_2s_ms={lag}");
+    let hold_ms = hold.len() * BLOCK_MS;
+    println!("issue534 {LABEL} underrun_then_jitter hold_ms={hold_ms} lag_after_2s_ms={lag}");
     assert_eq!(
         lag > MAX_LAG_MS,
         matches!(LABEL, "master" | "before_batch_fix")

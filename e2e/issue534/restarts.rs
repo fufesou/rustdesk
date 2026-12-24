@@ -78,7 +78,7 @@ fn periodic_opus_delivery_with_isolated_batches() {
     let batches = ISOLATED_BATCHES.map(|(ms, extra)| (ms * RATE / MILLIS, extra));
     for hz in CODEC_RATES {
         let packets = encode_tone(hz, PERIOD_SECS);
-        for frames in CALLBACKS {
+        for frames in CALLBACKS.into_iter().chain([2 * PACKET]) {
             let gaps = late_packets(
                 frames,
                 (DELAY_MS, PERIOD_SECS, &batches),
