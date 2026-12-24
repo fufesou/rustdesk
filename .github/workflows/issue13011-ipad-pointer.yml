@@ -18,7 +18,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  SOURCE: b1277d3c3ce7df94abc3ef5a67aba456314af570
+  SOURCE: f87f0caf1fdf1046fb15d83df6bd233c84d3378f
   BRIDGE_SOURCE: 0d0ed8b3ebaffb79f996c24dd583f84fc1c8ce37
   BRIDGE_RUN: '50647060481'
   BRIDGE_SHA256: 8f096fa75c62bfafa846f0f90cde1aeb331c22c54f155da95eb0b893d350e47d

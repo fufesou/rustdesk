@@ -13,7 +13,7 @@ from run import FLUTTER, ROOT, TEST, prepare, replace_once, surface
 
 CLIENT = "android_peer_13011_test.dart"
 INPUTS = ("common/widgets/gestures.dart", "common/widgets/remote_input.dart",
-          "mobile/pages/remote_page.dart", "models/input_model.dart")
+          "mobile/pages/remote_page.dart", "models/input_model.dart", "models/model.dart")
 TEMP = ime.TEMP
 VERSION = os.environ["HOST_VERSION"]
 TARGET_SIZE = "900x1200"
