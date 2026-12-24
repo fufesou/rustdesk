@@ -12,6 +12,8 @@ INPUTS = ROOT / "inputs/flutter/lib"
 TEST = "issue16643_magic_mouse_test.dart"
 MODES = ("mouse", "touch")
 REPEATS = 5
+LOGGED_DELAY_MS = 537
+FILTER_MS = 700
 PAIR = ["left:down", "left:up"]
 DOUBLE = ["down", "up", "double", "up"]
 POINTER_SECTIONS = (
@@ -88,6 +90,29 @@ def prepare():
     (flutter / "test" / TEST).write_text(test, encoding="utf-8")
 
 
+def check_inputs(row, mixed):
+    name = row["name"]
+    inputs = [entry.split() for entry in row["inputs"]]
+    mouse = ["mouse-down", "mouse-up"]
+    touch = ["touch-down", "touch-up"]
+    expected = mouse * (2 if name == "intentional-double" else 1)
+    if mixed:
+        expected += touch
+    if sorted(e[0] for e in inputs) != sorted(expected):
+        raise AssertionError(f"Unexpected injected events: {inputs}")
+    if not mixed:
+        return ""
+    times = {event[0]: int(event[1]) for event in inputs}
+    delay = times["touch-down"] - times["mouse-down"]
+    if not 0 < delay < FILTER_MS:
+        raise AssertionError(f"Touch outside the iOS filter window: {inputs}")
+    if name == "logged-edge" and delay < LOGGED_DELAY_MS - 1:
+        raise AssertionError(f"Touch earlier than the published trace: {inputs}")
+    if (times["touch-down"] < times["mouse-up"]) != (name == "overlapping-touch"):
+        raise AssertionError(f"Unexpected mouse and touch overlap: {inputs}")
+    return delay
+
+
 def inspect_trial(row):
     name = row["name"]
     edges = [line.split() for line in row["windows"]]
@@ -124,18 +149,25 @@ def summarize(path, mode):
     singles = [f"single-{i+1}" for i in range(REPEATS)]
     controls = ["no-hover", *singles, "mouse-after-mixed"]
     offsets = [f"offset-touch-{i+1}" for i in range(REPEATS)]
-    probes = ["overlapping-touch", "same-position", "after-arena-near", "after-arena-boundary", *offsets]
+    probes = ["overlapping-touch", "same-position", "after-arena-near", "after-arena-boundary",
+              "logged-edge", *offsets, "after-resize"]
     expected = controls + ["intentional-double"] + probes
     if sorted(row["name"] for row in trials) != sorted(expected):
         raise AssertionError("Incomplete or repeated trial")
     with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a", encoding="utf-8") as summary:
         print(f"\n### {mode} mode, Windows {header['host']}, double click interval {header['doubleClickMs']} ms\n",
               file=summary)
-        print("|Trial|Sent pairs|Windows down and up events (x,y,ms)|Result|\n|---|---:|---|---|", file=summary)
+        print("Logged edge uses [the #14515 iPad trace](https://github.com/rustdesk/rustdesk/pull/14515"
+              "#issuecomment-4039816623) for distance and delay. Positions and hold times are synthetic. "
+              "Offset trials shorten the delay. After resize repeats that input.\n", file=summary)
+        print("|Trial|Touch delay (ms)|Touch layers|Sent pairs|Windows events (x,y,ms)|Result|"
+              "\n|---|---:|---:|---:|---|---|", file=summary)
         for row in trials:
             name = row["name"]
             events = "<br>".join(row["windows"])
-            print(f"|{name}|{len(row['sent']) // len(PAIR)}|{events}|{by_name[name]}|", file=summary)
+            delay = check_inputs(row, name in probes)
+            print(f"|{name}|{delay}|{row['touchLayers']}|{len(row['sent']) // len(PAIR)}|"
+                  f"{events}|{by_name[name]}|", file=summary)
     if any(by_name[name] != "single" for name in controls):
         raise AssertionError(f"Mouse-only clicks failed: {by_name}")
     return by_name
@@ -157,7 +189,8 @@ def run_mode(mode):
         password = (host.TEMP / "password").read_text()
         for line in log.read_text(errors="replace").splitlines():
             if any(tag in line for tag in ("Expected:", "Actual:", "Error:", "Exception:", "Bad state:",
-                                           "was thrown", "MissingPlugin", "Failed to load", "Timeout",
+                                           "was thrown", "Failed assertion", "is not true", "Timeout",
+                                           "MissingPlugin", "Failed to load", "package:flutter/src/gestures/",
                                            TEST + ":", "runner_surface.dart:")):
                 print(line.replace(password, "<redacted>")[:260])
         raise RuntimeError(f"Flutter failed in {mode} mode with exit {client.returncode}")

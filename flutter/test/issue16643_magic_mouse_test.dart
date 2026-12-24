@@ -16,15 +16,20 @@ import 'package:flutter_test/flutter_test.dart' hide isWindows;
 import 'package:provider/provider.dart';
 
 const endpoint = '127.0.0.1:21118';
-const viewport = Size(800, 600);
+final viewport = gFFI.ffiModel.rect!.size;
+const resize = Offset(32, 0);
 const edge = Offset(112, 42);
-const center = Offset(400, 300);
-const far = Offset(120, 0);
+final center = viewport.center(Offset.zero);
+// rustdesk/rustdesk#14515, comment 4039816623 gives the distance and
+// down-to-down delay, but no direction, coordinates or press duration.
+const edgeDelta = Offset(494.43907574148943, 0);
+const edgeDelay = Duration(milliseconds: 537);
 const inside = Offset(79, 0);
 const boundary = Offset(80, 0);
 const hold = Duration(milliseconds: 65);
-const gap = Duration(milliseconds: 50);
-final afterDoubleTap = kDoubleTapTimeout + hold;
+const overlap = Duration(milliseconds: 30);
+const quick = Duration(milliseconds: 125);
+final afterDoubleTap = kDoubleTapTimeout + quick;
 const burst = 5;
 const loginLimit = Duration(seconds: 25);
 const suiteLimit = Duration(seconds: 60);
@@ -139,7 +144,6 @@ Future<void> mount(WidgetTester tester) async {
   ));
   await tester.pump(kDoubleTapTimeout);
   gFFI.canvasModel.updateSize();
-  gFFI.canvasModel.update(0, 0, 1);
   await tester.pump();
   expect(find.byType(RawPointerMouseRegion), findsOneWidget);
   expect(find.byType(RawTouchGestureDetectorRegion), findsOneWidget);
@@ -151,15 +155,13 @@ class Trial {
   final Offset? echo;
   final Duration delay;
   final bool doubleClick;
-  final bool overlap;
   final bool hover;
 
   const Trial(this.name,
       {this.point = edge,
       this.echo,
-      this.delay = gap,
+      this.delay = quick,
       this.doubleClick = false,
-      this.overlap = false,
       this.hover = true});
 }
 
@@ -167,46 +169,53 @@ final trials = [
   const Trial('no-hover', hover: false),
   for (int i = 1; i <= burst; i++) Trial('single-$i', point: center),
   const Trial('intentional-double', doubleClick: true),
-  const Trial('overlapping-touch', echo: Offset.zero, overlap: true),
+  const Trial('overlapping-touch', echo: Offset.zero, delay: overlap),
   const Trial('same-position', echo: Offset.zero),
   Trial('after-arena-near', echo: inside, delay: afterDoubleTap),
   Trial('after-arena-boundary', echo: boundary, delay: afterDoubleTap),
-  for (int i = 1; i <= burst; i++) Trial('offset-touch-$i', echo: far),
+  const Trial('logged-edge', echo: edgeDelta, delay: edgeDelay),
+  for (int i = 1; i <= burst; i++) Trial('offset-touch-$i', echo: edgeDelta),
   const Trial('mouse-after-mixed'),
+  const Trial('after-resize', echo: edgeDelta),
 ];
 
 class Replay {
   Replay(this.tester, this.sender);
   final WidgetTester tester;
   final Sender sender;
-  final clock = Stopwatch();
+  final clock = Stopwatch()..start();
   final inputs = <String>[];
-  late final TestGesture mouse;
+  final mouse = TestPointer(0, PointerDeviceKind.mouse);
+  int nextContact = 1;
 
-  Future<void> click(TestGesture pointer, Offset point) async {
-    final kind = pointer == mouse ? 'mouse' : 'touch';
-    inputs.add('$kind-down ${clock.elapsedMilliseconds} $point');
-    await pointer.down(point);
+  Future<void> click(PointerDeviceKind kind, Offset point) async {
+    // New contact ID on the same device, even for the second mouse click.
+    final pointer = TestPointer(nextContact++, kind);
+    final buttons = kind == PointerDeviceKind.mouse ? kPrimaryMouseButton : 0;
+    inputs.add('${kind.name}-down ${clock.elapsedMilliseconds} $point');
+    await tester
+        .sendEventToBinding(pointer.down(point, timeStamp: clock.elapsed));
     await Future<void>.delayed(hold);
-    inputs.add('$kind-up ${clock.elapsedMilliseconds}');
-    await pointer.up();
+    final up = pointer.up(timeStamp: clock.elapsed).copyWith(buttons: buttons);
+    inputs.add('${kind.name}-up ${clock.elapsedMilliseconds} buttons=$buttons');
+    await tester.sendEventToBinding(up);
   }
 
   Future<void> play(Trial trial) async {
     if (trial.hover) {
-      await mouse.moveTo(trial.point);
+      await tester.sendEventToBinding(
+          mouse.hover(trial.point, timeStamp: clock.elapsed));
       await Future<void>.delayed(hold);
     }
-    final press = click(mouse, trial.point);
-    if (!trial.overlap) await press;
-    if (trial.echo != null) {
-      await Future<void>.delayed(trial.delay);
-      await click(await tester.createGesture(), trial.point + trial.echo!);
-    } else if (trial.doubleClick) {
-      await Future<void>.delayed(trial.delay);
-      await click(mouse, trial.point);
+    final start = clock.elapsed;
+    final press = click(PointerDeviceKind.mouse, trial.point);
+    if (trial.echo != null || trial.doubleClick) {
+      await Future<void>.delayed(trial.delay - (clock.elapsed - start));
+      final kind =
+          trial.doubleClick ? PointerDeviceKind.mouse : PointerDeviceKind.touch;
+      await click(kind, trial.point + (trial.echo ?? Offset.zero));
     }
-    if (trial.overlap) await press;
+    await press;
   }
 
   Future<void> run() async {
@@ -218,15 +227,23 @@ class Replay {
       'mode': env['MODE']!,
       'doubleClickMs': interval.inMilliseconds
     });
-    mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
-    await mouse.addPointer(location: edge);
+    await tester.sendEventToBinding(mouse.addPointer(location: edge));
     await tester.pump();
     var start = target.readAsLinesSync().length;
     for (final trial in trials) {
       inputs.clear();
       sender.buttons.clear();
-      clock.reset();
-      clock.start();
+      if (trial.name == 'after-resize') {
+        tester.view.physicalSize = viewport + resize;
+        await tester.pump();
+        gFFI.canvasModel.updateSize();
+      }
+      gFFI.canvasModel.update(0, 0, 1);
+      await tester.pump();
+      expect(gFFI.cursorModel.isInRemoteRect(trial.point), isTrue);
+      final startMs = clock.elapsedMilliseconds;
+      final touchLayer =
+          find.byType(RawTouchGestureDetectorRegion).evaluate().length;
       // Gesture timers, DateTime.now() and native delivery must share real time.
       await tester.runAsync(() => play(trial));
       await tester.pump(kDoubleTapTimeout);
@@ -235,14 +252,15 @@ class Replay {
       final lines = target.readAsLinesSync();
       record({
         'name': trial.name,
+        'touchLayers': touchLayer,
         'inputs': inputs,
         'sent': sender.buttons,
         'windows': lines.skip(start).toList(),
-        'elapsedMs': clock.elapsedMilliseconds
+        'elapsedMs': clock.elapsedMilliseconds - startMs
       });
       start = lines.length;
     }
-    await mouse.removePointer();
+    await tester.sendEventToBinding(mouse.removePointer());
     await tester.pump(kDoubleTapTimeout);
     expect(target.readAsLinesSync(), hasLength(start),
         reason: 'Late host event');
