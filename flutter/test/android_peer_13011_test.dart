@@ -187,7 +187,42 @@ Future<void> verifyDuplicate(WidgetTester tester, AndroidSender sender) async {
     // Master auto-pans the image, but its cursor stays at the last hover.
     expectClick(events, master ? clickPoint : target);
   }
+  if (!master && !previous) await verifyHold(tester, mouse, sender);
   await mouse.removePointer();
+}
+
+Future<void> verifyHold(
+    WidgetTester tester, TestGesture mouse, AndroidSender sender) async {
+  final fingerPoint = clickPoint + const Offset(20, 0);
+  const tapWindow = Duration(seconds: 2);
+  final duration = kLongPressTimeout * 2;
+  sender.buttons.clear();
+  final elapsed = Stopwatch()..start();
+  await tester.runAsync(() async {
+    await mouse.down(clickPoint);
+    await Future<void>.delayed(buttonHold);
+    await mouse.up();
+    await Future<void>.delayed(afterClick);
+  });
+  await tester.pump(afterClick);
+  final age = elapsed.elapsed;
+  expect(age, greaterThan(clickFilter));
+  expect(age, lessThan(tapWindow));
+  final finger = await tester.runAsync(() async {
+    final contact = await tester.startGesture(fingerPoint);
+    await Future<void>.delayed(duration);
+    return contact;
+  });
+  await tester.pump(duration);
+  await tester.runAsync(() => finger!.up());
+  await tester.pump(kDoubleTapTimeout);
+  final events = await observe(tester, 'hold');
+  record(
+      'Finger hold ${age.inMilliseconds}ms after mouse down: ${sender.buttons}');
+  expect(sender.buttons, ['left:down', 'left:up', 'left:down', 'left:up']);
+  expectClick(events.take(3).toList(), clickPoint);
+  final point = '${fingerPoint.dx.toInt()} ${fingerPoint.dy.toInt()}';
+  expect(events.skip(3), ['DOWN $point', 'LONG_PRESS', 'UP $point']);
 }
 
 void main() {
