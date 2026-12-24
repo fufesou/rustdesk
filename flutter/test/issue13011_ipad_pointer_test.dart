@@ -178,10 +178,15 @@ Future<Stopwatch> _click(WidgetTester tester, TestGesture mouse, Sender sender,
       'Fresh hover at $at',
       () => _cursorLog.readAsLinesSync().skip(start).any((s) =>
           s.startsWith('move ') && s.endsWith(' ${hover.point.dx.round()}'))));
+  final expected = gFFI.ffiModel.touchMode ? target : hover;
   if (target == _afterPinch) {
     await _resizeTo(tester, viewport + resize);
     await pinch(tester, 'Touch pinch with a stationary mouse');
     await _expectPaint(tester, at, target);
+    final cursor = gFFI.cursorModel;
+    final hotspot = Offset(canvas.x, canvas.y + canvas.getAdjustY()) +
+        Offset(cursor.x, cursor.y) * canvas.scale;
+    await _expectPaint(tester, hotspot, expected);
   }
   final observed = _Click();
   sender.buttons.clear();
@@ -191,7 +196,7 @@ Future<Stopwatch> _click(WidgetTester tester, TestGesture mouse, Sender sender,
     await mouse.down(at);
     await Future<void>.delayed(buttonHold);
     await mouse.up();
-    await observed.check('Mouse click at $at', target, held: true);
+    await observed.check('Mouse click at $at', expected, held: true);
   });
   await tester.pump();
   expect(sender.buttons, ['left:down', 'left:up']);
