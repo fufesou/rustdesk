@@ -242,7 +242,8 @@ class _RawTouchGestureDetectorRegionState
         return;
       }
       _cacheLongPressPositionTs = DateTime.now().millisecondsSinceEpoch;
-      if (ffiModel.isPeerMobile) {
+      if (ffiModel.isPeerMobile &&
+          !inputModel.shouldIgnoreTouchTap(d.globalPosition)) {
         await ffi.cursorModel
             .move(_cacheLongPressPosition.dx, _cacheLongPressPosition.dy);
         await inputModel.tapDown(MouseButtons.left);
@@ -501,6 +502,8 @@ class _RawTouchGestureDetectorRegionState
     if (isNotTouchBasedDevice()) {
       return;
     }
+    final refreshMouse =
+        isIOS && _scale != 1 && inputModel.canRefreshMouseAfterZoom;
     if ((isDesktop || isWebDesktop)) {
       if (widget.isCamera) return;
       await bind.sessionSendPointer(
@@ -509,15 +512,13 @@ class _RawTouchGestureDetectorRegionState
               PointerEventToRust(kPointerEventKindTouch, 'scale', 0).toJson()));
     } else {
       // mobile
-      if (isIOS && _scale != 1 && inputModel.canRefreshMouseAfterZoom) {
-        inputModel.refreshMousePos();
-      }
       _scale = 1;
       // No idea why we need to set the view style to "" here.
       // bind.sessionSetViewStyle(sessionId: sessionId, value: "");
     }
     if (!isSpecialHoldDragActive) {
       await inputModel.sendMouse('up', MouseButtons.left);
+      if (refreshMouse && mounted) inputModel.refreshMousePos();
     }
   }
 

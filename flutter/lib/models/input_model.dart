@@ -1747,12 +1747,13 @@ class InputModel {
     if (isIOS && e.scale != _lastScale) {
       final canvas = parent.target!.canvasModel;
       const localPeers = {kPeerPlatformMacOS, kPeerPlatformLinux};
-      if (!canvas.locked && (isViewOnly || localPeers.contains(peerPlatform))) {
+      final localOnly = isViewOnly || peerPlatform == kPeerPlatformAndroid;
+      if (!canvas.locked && (localOnly || localPeers.contains(peerPlatform))) {
         final view = WidgetsBinding.instance.platformDispatcher.views.first;
         final inset = MediaQueryData.fromView(view).padding.topLeft;
         canvas.updateScale(e.scale / _lastScale, e.localPosition - inset);
       }
-      if (isViewOnly) _lastScale = e.scale;
+      if (localOnly) _lastScale = e.scale;
     }
     if (isViewOnly) return;
     if (peerPlatform != kPeerPlatformAndroid) {
