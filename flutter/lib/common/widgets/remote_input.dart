@@ -421,6 +421,7 @@ class _RawTouchGestureDetectorRegionState
     if (inputModel.relativeMouseMode.value) {
       await inputModel.sendMobileRelativeMouseMove(d.delta.dx, d.delta.dy);
     } else {
+      if (isIOS && !handleTouch) inputModel.invalidateMousePos();
       await ffi.cursorModel.updatePan(d.delta, d.localPosition, handleTouch);
     }
   }
