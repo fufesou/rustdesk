@@ -1,0 +1,181 @@
+import 'dart:convert';
+import 'dart:ffi' show DynamicLibrary;
+import 'dart:io';
+import 'dart:ui' as ui;
+
+import 'package:flutter/gestures.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flutter_hbb/common.dart';
+import 'package:flutter_hbb/consts.dart';
+import 'package:flutter_hbb/models/platform_model.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import 'issue13011_ipad_pointer_test.dart' hide main;
+
+const settle = Duration(milliseconds: 2000);
+const midScale = (initialScale + trackpadScale) / 2;
+const tolerance = 2;
+final previous = env['BUILD_LABEL'] == 'previous';
+final master = env['BUILD_LABEL'] == 'master';
+
+class AndroidSender extends Sender {
+  AndroidSender(super.lib);
+  final mouse = <String>[];
+
+  @override
+  Future<void> sessionSendMouse(
+      {required SessionID sessionId, required String msg, dynamic hint}) {
+    final event = jsonDecode(msg);
+    final type = event['type'] ?? '';
+    mouse.add(type == '' ? "move ${event['x']} ${event['y']}" : type);
+    return super.sessionSendMouse(sessionId: sessionId, msg: msg, hint: hint);
+  }
+}
+
+Future<List<String>> observe(WidgetTester tester, String stage) async {
+  final events = await tester.runAsync(() async {
+    if (stage != 'focus') await Future<void>.delayed(settle);
+    final result =
+        await Process.run('/usr/bin/python3', [env['PEER_DRIVER']!, stage]);
+    if (result.exitCode != 0) {
+      throw StateError('Android $stage: ${result.stderr}');
+    }
+    return (jsonDecode(result.stdout) as List).cast<String>();
+  });
+  expect(events, isNotNull);
+  record('Android $stage: $events');
+  return events!;
+}
+
+void expectClick(List<String> events, Offset expected) {
+  expect(events.map((line) => line.split(' ').first), ['DOWN', 'UP', 'CLICK']);
+  for (final line in events.take(2)) {
+    final fields = line.split(' ');
+    expect(int.parse(fields[1]), closeTo(expected.dx, tolerance));
+    expect(int.parse(fields[2]), closeTo(expected.dy, tolerance));
+  }
+}
+
+Future<void> touchThenTrackpad(
+    WidgetTester tester, AndroidSender sender) async {
+  canvas.update(0, 0, initialScale);
+  await tester.pump();
+  await tester.tapAt(center);
+  await tester.pump(kDoubleTapTimeout);
+  expectClick(await observe(tester, 'touch'), center);
+  final pad = TestPointer(trackpadDevice, PointerDeviceKind.trackpad);
+  await tester.sendEventToBinding(pad.panZoomStart(center));
+  for (final scale in [midScale, trackpadScale]) {
+    await tester.sendEventToBinding(pad.panZoomUpdate(center, scale: scale));
+    await tester.pump(frame);
+  }
+  await tester.sendEventToBinding(pad.panZoomEnd());
+  await tester.pump(kDoubleTapTimeout);
+  record(
+      'Trackpad after touch: scale=${canvas.scale}, remote scales=${sender.scales}');
+  expect(canvas.scale, previous ? initialScale : trackpadScale);
+  expect(sender.scales, isEmpty);
+  await observe(tester, 'pad');
+}
+
+Future<TestGesture> hoverAndResize(WidgetTester tester) async {
+  canvas.update(0, 0, initialScale);
+  await tester.pump();
+  final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+  await mouse.addPointer(location: center);
+  await mouse.moveTo(clickPoint);
+  await tester.pump();
+  tester.view.physicalSize = viewport + resize;
+  await tester.pump();
+  canvas.updateSize();
+  return mouse;
+}
+
+Future<void> verifyPinch(WidgetTester tester, AndroidSender sender) async {
+  final mouse = await hoverAndResize(tester);
+  sender.mouse.clear();
+  final scale = await pinch(tester, 'Touch pinch after mouse and resize');
+  final events = await observe(tester, 'pinch');
+  record('Pinch mouse messages: ${sender.mouse}');
+  if (master) {
+    expect(scale, initialScale);
+    expect(events, isEmpty);
+  } else {
+    expect(scale, greaterThan(initialScale));
+    final under = gFFI.cursorModel.getRemotePosInRect(clickPoint)!;
+    final move = 'move ${under.dx.toInt()} ${under.dy.toInt()}';
+    final start = center - spread;
+    expect(sender.mouse, [
+      'move ${start.dx.toInt()} ${start.dy.toInt()}',
+      'down',
+      if (previous) move,
+      'up',
+      if (!previous) move,
+    ]);
+    if (!previous) expectClick(events, start);
+  }
+  await mouse.removePointer();
+  tester.view.physicalSize = viewport;
+  await tester.pump();
+  canvas.updateSize();
+}
+
+Future<void> verifyDuplicate(WidgetTester tester, AndroidSender sender) async {
+  final mouse = await hoverAndResize(tester);
+  final target = gFFI.cursorModel.getRemotePosInRect(clickPoint)!;
+  sender.buttons.clear();
+  final elapsed = Stopwatch()..start();
+  await mouse.down(clickPoint);
+  await tester.runAsync(() => Future<void>.delayed(buttonHold));
+  await mouse.up();
+  await tester.pump(frame);
+  await tester.tapAt(clickPoint);
+  await tester.pump(kDoubleTapTimeout);
+  expect(elapsed.elapsed, lessThan(clickFilter));
+  final events = await observe(tester, 'duplicate');
+  record('Click and same-position touch: ${sender.buttons}');
+  expect(sender.buttons, ['left:down', 'left:up', if (previous) 'left:down']);
+  if (!previous) expectClick(events, target);
+  await mouse.removePointer();
+}
+
+void main() {
+  testWidgets('iOS input to an official Android host', (tester) async {
+    isTest = true;
+    expect(isMobile && isIOS && !isDesktop, isTrue);
+    final sender = AndroidSender(DynamicLibrary.open(env['LIBRARY']!));
+    platformFFI.setBindingForTesting(sender);
+    await initGlobalFFI();
+    final session = await tester.runAsync(() async {
+      final connection = DirectSession();
+      await connection.connect(kPeerPlatformAndroid);
+      return connection;
+    });
+    expect(session, isNotNull);
+    try {
+      expect(gFFI.ffiModel.touchMode, isTrue);
+      await observe(tester, 'focus');
+      final display = gFFI.ffiModel.rect!;
+      final recorder = ui.PictureRecorder();
+      ui.Canvas(recorder).drawRect(display, Paint());
+      final picture = recorder.endRecording();
+      await gFFI.imageModel.update(
+          picture.toImageSync(display.width.toInt(), display.height.toInt()));
+      picture.dispose();
+      await mount(tester);
+      await touchThenTrackpad(tester, sender);
+      await verifyPinch(tester, sender);
+      await verifyDuplicate(tester, sender);
+      record('Completed Android receiver replay');
+    } finally {
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(kDoubleTapTimeout);
+      gFFI.imageModel.disposeImage();
+      await tester.runAsync(session!.close);
+      tester.view.reset();
+    }
+  },
+      skip: env['ISSUE13011'] != 'android-peer',
+      timeout: const Timeout(suiteLimit),
+      variant: TargetPlatformVariant.only(TargetPlatform.iOS));
+}

@@ -1,0 +1,159 @@
+name: Issue 13011 Android receiver
+
+on:
+  push:
+    branches: [e2e/issue13011-ipad-pointer]
+    paths:
+      - .github/workflows/issue13011-android-peer.yml
+      - e2e/13011/peer.py
+      - e2e/13011/run.py
+      - flutter/test/android_peer_13011_test.dart
+      - flutter/test/issue13011_ipad_pointer_test.dart
+      - flutter/test/issue13011_mac.dart
+
+permissions:
+  actions: read
+  contents: read
+
+concurrency:
+  group: issue13011-android-peer
+  cancel-in-progress: true
+
+env:
+  BASE: 024d2def16a17e120197edcfcf7d0a4df330b253
+  PREVIOUS: 4f279479fb5b1f5dba841986ccfdbc5eaf6d7ddf
+  SOURCE: 1f410c8632f68216c2cd93da31de2bd93c2567ce
+  BRIDGE_RUN: '50647060481'
+  BRIDGE_SHA256: 8f096fa75c62bfafa846f0f90cde1aeb331c22c54f155da95eb0b893d350e47d
+  LINUX_SHA256: 351ad84e10042e061170287ef5332c9fd8d2c8a41596441ea1fefbc452f4f26f
+
+jobs:
+  receiver:
+    if: github.repository == 'fufesou/rustdesk'
+    name: Flutter iOS input to Android ${{ matrix.version }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - version: '1.2.3'
+            cpu: aarch64
+            sha: 3c95170ba70883ab7fda14f165729de4b11557983a657009e2ea99363248d381
+          - version: '1.5.5'
+            cpu: x86_64
+            sha: 45d7a83502ef6db51bb59f3e513b4ed074b88ec9fd6750a3b24c294d2fe8673b
+    env:
+      HOST_VERSION: ${{ matrix.version }}
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            e2e/13011
+            flutter/test
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          persist-credentials: false
+          ref: ${{ env.BASE }}
+          path: app
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          persist-credentials: false
+          ref: ${{ env.PREVIOUS }}
+          path: previous
+          sparse-checkout: flutter/lib
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          persist-credentials: false
+          ref: ${{ env.SOURCE }}
+          path: candidate
+          sparse-checkout: flutter/lib
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          persist-credentials: false
+          ref: b45cc38b2be82767262ad5f2ce0deb6c17227270
+          path: reference
+          sparse-checkout: e2e/pr17002
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          persist-credentials: false
+          ref: 4b3e35a17f44206e863d18709ac7376f54400f23
+          path: driver
+          sparse-checkout: e2e/android-peer
+      - name: Verify inputs, signed Android release and Linux controller
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CPU: ${{ matrix.cpu }}
+          APK_SHA256: ${{ matrix.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git -C app rev-parse HEAD)" = "$BASE"
+          test "$(git -C previous rev-parse HEAD)" = "$PREVIOUS"
+          test "$(git -C candidate rev-parse HEAD)" = "$SOURCE"
+          echo "$ImageOS $ImageVersion $RUNNER_ARCH. Master $BASE, PR $SOURCE and prior PR $PREVIOUS."
+          echo "Replay Flutter iOS events through Linux. Enable input and share the disposable Android screen."
+          api="repos/$GITHUB_REPOSITORY/actions"
+          id=$(gh api "$api/runs/$BRIDGE_RUN/artifacts?per_page=100" --jq '.artifacts[] | select(.name=="bridge-artifact" and .expired==false) | .id')
+          test -n "$id"
+          gh api "$api/artifacts/$id/zip" > bridge.zip
+          echo "$BRIDGE_SHA256  bridge.zip" | sha256sum -c -
+          unzip -q bridge.zip 'flutter/lib/generated_bridge*.dart' -d app
+          gh release download "$HOST_VERSION" -R rustdesk/rustdesk -p "rustdesk-$HOST_VERSION-$CPU-signed.apk" -O "$RUNNER_TEMP/receiver.apk"
+          echo "$APK_SHA256  $RUNNER_TEMP/receiver.apk" | sha256sum -c -
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify "$RUNNER_TEMP/receiver.apk"
+          gh release download 1.5.5 -R rustdesk/rustdesk -p rustdesk-1.5.5-x86_64.deb -O linux.deb
+          echo "$LINUX_SHA256  linux.deb" | sha256sum -c -
+      - name: Compile the independent foreground touch target
+        run: |
+          set -euo pipefail
+          build="$ANDROID_HOME/build-tools/35.0.0"
+          jar="$ANDROID_HOME/platforms/android-34/android.jar"
+          root="$RUNNER_TEMP/target"
+          mkdir -p "$root/classes"
+          javac -source 8 -target 8 -classpath "$jar" -d "$root/classes" driver/e2e/android-peer/TouchTarget.java
+          cd "$root"
+          cat > AndroidManifest.xml <<'XML'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="org.rustdesk.test">
+            <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="31"/>
+            <application android:theme="@android:style/Theme.Material.Light.NoActionBar">
+              <activity android:name=".TouchTarget" android:exported="true" />
+            </application>
+          </manifest>
+          XML
+          "$build/aapt2" link -I "$jar" --manifest AndroidManifest.xml -o target-base.apk
+          "$build/d8" --min-api 24 --lib "$jar" --output . classes/org/rustdesk/test/*.class
+          zip -q target-base.apk classes.dex
+          "$build/zipalign" 4 target-base.apk aligned.apk
+          export SIGN_PASS="$(openssl rand -hex 18)"
+          keytool -genkeypair -alias runner -keystore runner.p12 -storepass:env SIGN_PASS \
+            -keyalg RSA -keysize 2048 -validity 2 -dname 'CN=Temporary test'
+          "$build/apksigner" sign --ks runner.p12 --ks-pass env:SIGN_PASS --out target.apk aligned.apk
+          "$build/apksigner" verify target.apk
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
+        with:
+          flutter-version: '3.24.5'
+          channel: stable
+      - name: Prepare the controller and emulator
+        run: |
+          set -euo pipefail
+          src=/etc/apt/sources.list.d/ubuntu.sources
+          sudo apt-get -o Dir::Etc::sourcelist="$src" -o Dir::Etc::sourceparts=- update -qq
+          sudo apt-get -y -qq satisfy "$(dpkg-deb -f linux.deb Depends)"
+          sudo apt-get install -y -qq dbus-x11 libayatana-appindicator3-1 libegl1 libgl1-mesa-dri xvfb xauth acl
+          dpkg-deb -x linux.deb "$RUNNER_TEMP/release"
+          echo "LIBRARY=$RUNNER_TEMP/release/usr/share/rustdesk/lib/librustdesk.so" >> "$GITHUB_ENV"
+          sudo setfacl -m "u:$(id -u):rw" /dev/kvm
+          [[ -c /dev/kvm && -r /dev/kvm && -w /dev/kvm ]]
+          cd app/flutter
+          flutter pub get --enforce-lockfile
+      - uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        with:
+          api-level: 31
+          target: google_apis
+          arch: x86_64
+          profile: pixel_4
+          ram-size: 2304M
+          disk-size: 4096M
+          emulator-options: -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -camera-back none -cores 2
+          script: RECEIVER_SERIAL=emulator-5554 PYTHONPATH="$PWD/driver/e2e/android-peer:$PWD/reference/e2e/pr17002" XDG_CONFIG_HOME="$RUNNER_TEMP/config" XDG_SESSION_TYPE=x11 GDK_BACKEND=x11 NO_AT_BRIDGE=1 LIBGL_ALWAYS_SOFTWARE=1 dbus-run-session -- xvfb-run -a -s '-screen 0 1280x800x24 -nolisten tcp' /usr/bin/python3 -u e2e/13011/peer.py
