@@ -16,6 +16,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
 
 part 'issue13011_mac.dart';
+part 'issue13011_mouse.dart';
 
 const endpoint = '127.0.0.1:21118';
 const viewport = Size(800, 600);
@@ -134,12 +135,7 @@ Future<void> _resizeTo(WidgetTester tester, Size size) async {
 Future<void> _modeTap(WidgetTester tester, Sender sender) async {
   final expected = env['MODE'] == 'touch' ? _finger : _cursor;
   if (expected == _cursor) {
-    final finger = await tester.startGesture(center);
-    await finger.moveBy(-spread);
-    await tester.pump(frame);
-    await finger.up();
-    await tester.pump(kDoubleTapTimeout);
-    expect(gFFI.cursorModel.offset, center);
+    await _moveFinger(tester, -spread);
     expect(await pinch(tester, 'Pinch after moving the cursor with one finger'),
         greaterThan(initialScale));
   }
@@ -259,6 +255,7 @@ Future<void> _exercise(WidgetTester tester, Sender sender) async {
   canvas.update(0, 0, initialScale);
   await mouse.moveTo(center);
   await _click(tester, mouse, sender, at: clickPoint, target: _afterPinch);
+  if (env['MODE'] == 'mouse') await _switchInputs(tester, mouse);
   await mouse.removePointer();
   expect(positions, [0, 0], reason: 'Hover must not move the viewport');
   expect(zooms, everyElement(greaterThan(initialScale)));

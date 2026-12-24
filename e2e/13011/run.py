@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parents[2]
 FLUTTER = ROOT / "app/flutter"
 TEST = "issue13011_ipad_pointer_test.dart"
 MAC = "issue13011_mac.dart"
-PARTS = (MAC,)
+PARTS = (MAC, "issue13011_mouse.dart")
 TARGET = r"""import AppKit
 
 func record(_ event: String) {
@@ -226,7 +226,7 @@ def measure():
         raise RuntimeError(f"Flutter exited with {client.returncode}")
     # Successful pinches also emit standalone left-up events. Dart checks each
     # pair on its AppKit target, including the tap too short for state polling.
-    expected_presses = 5  # Finger tap, steady click, two pan targets and a stationary click after pinch.
+    expected_presses = 7 if env["MODE"] == "mouse" else 5
     if sum(line.startswith("down ") for line in clicks) != expected_presses:
         raise AssertionError("Unexpected number of Mac presses")
 
