@@ -75,7 +75,12 @@ const PERIOD_SECS: usize = 3;
 
 #[test]
 fn periodic_opus_delivery_with_isolated_batches() {
-    let batches = ISOLATED_BATCHES.map(|(ms, extra)| (ms * RATE / MILLIS, extra));
+    check_isolated_batches(ISOLATED_BATCHES);
+    check_isolated_batches([(1_200, 3), (1_220, 4), (2_800, 1)]);
+}
+
+fn check_isolated_batches(schedule: [(usize, usize); 3]) {
+    let batches = schedule.map(|(ms, extra)| (ms * RATE / MILLIS, extra));
     for hz in CODEC_RATES {
         let packets = encode_tone(hz, PERIOD_SECS);
         for frames in CALLBACKS.into_iter().chain([2 * PACKET]) {
@@ -84,10 +89,36 @@ fn periodic_opus_delivery_with_isolated_batches() {
                 (DELAY_MS, PERIOD_SECS, &batches),
                 receiver(hz, &packets),
             );
-            println!("issue534 {LABEL} isolated opus_hz={hz} frames={frames} gaps_ms={gaps:?}");
+            println!("issue534 {LABEL} isolated opus_hz={hz} frames={frames} batches={schedule:?} gaps_ms={gaps:?}");
             assert!(gaps[0] >= DELAY_MS - BLOCK_MS);
             assert_eq!(gaps[1..], [0; EVENTS - 1]);
         }
+    }
+}
+
+#[test]
+fn callback_pause_with_early_packets() {
+    const PAUSE: usize = 90 / BLOCK_MS;
+    const BATCH_COUNT: usize = 2;
+    const INTERVAL: usize = PERIOD_SECS * SECOND / BATCH_COUNT;
+    const BATCH: usize = 3;
+    let mut stream = Stream::new(STEREO);
+    stream.advance(SECOND);
+    for _ in 0..PAUSE {
+        stream.submit();
+    }
+    for _ in 0..BATCH_COUNT {
+        for _ in 0..BATCH {
+            stream.submit();
+        }
+        for _ in 0..BATCH {
+            stream.consume();
+        }
+        stream.advance(INTERVAL - BATCH);
+    }
+    for remaining in (0..PAUSE).rev() {
+        stream.consume();
+        assert_eq!(stream.lag_ms(), remaining * BLOCK_MS);
     }
 }
 
