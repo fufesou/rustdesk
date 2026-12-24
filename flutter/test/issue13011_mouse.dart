@@ -1,5 +1,46 @@
 part of 'issue13011_ipad_pointer_test.dart';
 
+Future<void> _panLastFinger(WidgetTester tester, TestGesture right) async {
+  await tester.pump(frame);
+  await right.moveBy(const Offset(12, 0));
+  await tester.pump(frame);
+}
+
+Future<void> _pinchClicks(
+    WidgetTester tester, TestGesture mouse, Sender sender) async {
+  for (final drift in [false, true]) {
+    await tester.runAsync(() => Future<void>.delayed(afterClick));
+    if (drift) await _resizeTo(tester, viewport);
+    canvas.update(0, 0, initialScale);
+    await mouse.moveTo(center);
+    await _click(tester, mouse, sender,
+        at: clickPoint, target: _afterPinch, drift: drift);
+  }
+}
+
+Future<_Marker> _pinchTarget(WidgetTester tester, Offset at, bool drift) async {
+  final touch = gFFI.ffiModel.touchMode;
+  final staggered = touch && drift;
+  final label = !drift
+      ? 'Touch pinch with a stationary mouse'
+      : touch
+          ? 'Pan 12 px between finger lifts'
+          : 'Move 1 px while pressed';
+  await _resizeTo(tester, viewport + resize);
+  expect(await pinch(tester, label, staggered: staggered), closeTo(1.5, 0.001));
+  // A 12 px pan at 1.5x moves the target 8 remote pixels within cyan.
+  final under = staggered
+      ? _Marker(_afterPinch.name, const Offset(470, 326), _afterPinch.color)
+      : _afterPinch;
+  await _expectPaint(tester, at, under);
+  final expected = touch ? under : _beforePan;
+  final cursor = gFFI.cursorModel;
+  final hotspot = Offset(canvas.x, canvas.y + canvas.getAdjustY()) +
+      Offset(cursor.x, cursor.y) * canvas.scale;
+  await _expectPaint(tester, hotspot, expected);
+  return expected;
+}
+
 Future<void> _moveFinger(WidgetTester tester, Offset delta) async {
   final finger = await tester.startGesture(center);
   await finger.moveBy(delta);

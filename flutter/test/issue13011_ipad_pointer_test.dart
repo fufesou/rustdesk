@@ -61,7 +61,7 @@ Future<void> mount(WidgetTester tester) async {
 }
 
 Future<double> pinch(WidgetTester tester, String label,
-    {Stopwatch? sinceDown, Matcher? timing}) async {
+    {Stopwatch? sinceDown, Matcher? timing, bool staggered = false}) async {
   canvas.update(0, 0, initialScale);
   await tester.pump();
   final before = canvas.scale;
@@ -78,6 +78,7 @@ Future<double> pinch(WidgetTester tester, String label,
     await tester.pump(frame);
   }
   await left.up();
+  if (staggered) await _panLastFinger(tester, right);
   await right.up();
   await tester.pump(kDoubleTapTimeout);
   final age = elapsed == null ? '' : ' (${elapsed.inMilliseconds}ms)';
@@ -167,7 +168,7 @@ Future<List<double>> _hover(WidgetTester tester, TestGesture mouse) async {
 }
 
 Future<Stopwatch> _click(WidgetTester tester, TestGesture mouse, Sender sender,
-    {required Offset at, required _Marker target}) async {
+    {required Offset at, required _Marker target, bool drift = false}) async {
   final start = _cursorLog.readAsLinesSync().length;
   await mouse.moveTo(at);
   await tester.pump();
@@ -178,22 +179,18 @@ Future<Stopwatch> _click(WidgetTester tester, TestGesture mouse, Sender sender,
       'Fresh hover at $at',
       () => _cursorLog.readAsLinesSync().skip(start).any((s) =>
           s.startsWith('move ') && s.endsWith(' ${hover.point.dx.round()}'))));
-  final expected = gFFI.ffiModel.touchMode ? target : hover;
-  if (target == _afterPinch) {
-    await _resizeTo(tester, viewport + resize);
-    await pinch(tester, 'Touch pinch with a stationary mouse');
-    await _expectPaint(tester, at, target);
-    final cursor = gFFI.cursorModel;
-    final hotspot = Offset(canvas.x, canvas.y + canvas.getAdjustY()) +
-        Offset(cursor.x, cursor.y) * canvas.scale;
-    await _expectPaint(tester, hotspot, expected);
-  }
+  final expected =
+      target == _afterPinch ? await _pinchTarget(tester, at, drift) : target;
   final observed = _Click();
   sender.buttons.clear();
   final sinceDown = Stopwatch();
   await tester.runAsync(() async {
     sinceDown.start();
     await mouse.down(at);
+    if (drift && !gFFI.ffiModel.touchMode) {
+      await mouse.moveTo(at + const Offset(1, 0));
+      expect(gFFI.cursorModel.x, inExclusiveRange(at.dx, at.dx + 1));
+    }
     await Future<void>.delayed(buttonHold);
     await mouse.up();
     await observed.check('Mouse click at $at', expected, held: true);
@@ -256,10 +253,7 @@ Future<void> _exercise(WidgetTester tester, Sender sender) async {
   canvas.update(origin.dx, origin.dy, initialScale);
   await tester.pump();
   await _click(tester, mouse, sender, at: clickPoint, target: _afterPan);
-  await tester.runAsync(() => Future<void>.delayed(afterClick));
-  canvas.update(0, 0, initialScale);
-  await mouse.moveTo(center);
-  await _click(tester, mouse, sender, at: clickPoint, target: _afterPinch);
+  await _pinchClicks(tester, mouse, sender);
   if (env['MODE'] == 'mouse') await _switchInputs(tester, mouse);
   await mouse.removePointer();
   expect(positions, [0, 0], reason: 'Hover must not move the viewport');
