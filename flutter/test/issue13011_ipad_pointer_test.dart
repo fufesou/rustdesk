@@ -42,7 +42,7 @@ void record(String line) =>
 Future<void> mount(WidgetTester tester) async {
   tester.view.devicePixelRatio = 1;
   tester.view.physicalSize = viewport;
-  await _loadMarkers(tester);
+  if (!gFFI.ffiModel.isPeerAndroid) await _loadMarkers(tester);
   await tester.pumpWidget(MaterialApp(
     home: MultiProvider(
       providers: [

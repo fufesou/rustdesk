@@ -75,7 +75,7 @@ class DirectSession {
     record(
         'Direct $host session, $follow off, display=${gFFI.ffiModel.rect?.size}');
     expect(gFFI.ffiModel.pi.displays.first.scale, 1);
-    if (isIOS) await _parkCursor();
+    if (isIOS && host == kPeerPlatformMacOS) await _parkCursor();
   }
 
   Future<void> receive(EventToUI event) async {
