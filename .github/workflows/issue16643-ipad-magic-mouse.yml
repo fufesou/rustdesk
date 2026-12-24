@@ -95,7 +95,10 @@ jobs:
           test -n "$id"
           gh api "$api/artifacts/$id/zip" > bridge.zip
           echo "$BRIDGE_SHA256  bridge.zip" | sha256sum --check
-          unzip -q bridge.zip 'flutter/lib/generated_bridge*.dart' -d fixture/app
+          python -c 'import zipfile
+          with zipfile.ZipFile("bridge.zip") as bridge:
+              for name in ("generated_bridge.dart", "generated_bridge.freezed.dart"):
+                  bridge.extract("flutter/lib/" + name, "fixture/app")'
           for version in "$HOST_VERSION" "$LIB_VERSION"; do
             file="rustdesk-$version-x86_64.msi"
             if [[ ! -f "$file" ]]; then
