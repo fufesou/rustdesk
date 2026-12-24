@@ -60,9 +60,11 @@ Future<void> touchThenTrackpad(
     WidgetTester tester, AndroidSender sender) async {
   canvas.update(0, 0, initialScale);
   await tester.pump();
-  await tester.tapAt(center);
+  await tester.runAsync(() => tester.tapAt(center));
   await tester.pump(kDoubleTapTimeout);
-  expectClick(await observe(tester, 'touch'), center);
+  final touch = await observe(tester, 'touch');
+  record('First tap mouse messages: ${sender.mouse}');
+  expectClick(touch, center);
   final pad = TestPointer(trackpadDevice, PointerDeviceKind.trackpad);
   await tester.sendEventToBinding(pad.panZoomStart(center));
   for (final scale in [midScale, trackpadScale]) {
@@ -94,7 +96,28 @@ Future<TestGesture> hoverAndResize(WidgetTester tester) async {
 Future<void> verifyPinch(WidgetTester tester, AndroidSender sender) async {
   final mouse = await hoverAndResize(tester);
   sender.mouse.clear();
-  final scale = await pinch(tester, 'Touch pinch after mouse and resize');
+  canvas.update(0, 0, initialScale);
+  await tester.pump();
+  // Android starts a press on the first touch. Allow its native move to
+  // complete before the second finger ends the gesture.
+  final left = await tester.runAsync(() async {
+    final finger = await tester.startGesture(center - spread);
+    await Future<void>.delayed(frame);
+    return finger;
+  });
+  final right = await tester.startGesture(center + spread);
+  for (var step = 0; step < steps; step++) {
+    await left!.moveBy(-increment);
+    await right.moveBy(increment);
+    await tester.pump(frame);
+  }
+  await tester.runAsync(() async {
+    await left!.up();
+    await right.up();
+  });
+  await tester.pump(kDoubleTapTimeout);
+  final scale = canvas.scale;
+  record('Touch pinch after mouse and resize: $initialScale -> $scale');
   final events = await observe(tester, 'pinch');
   record('Pinch mouse messages: ${sender.mouse}');
   if (master) {
@@ -129,7 +152,7 @@ Future<void> verifyDuplicate(WidgetTester tester, AndroidSender sender) async {
   await tester.runAsync(() => Future<void>.delayed(buttonHold));
   await mouse.up();
   await tester.pump(frame);
-  await tester.tapAt(clickPoint);
+  await tester.runAsync(() => tester.tapAt(clickPoint));
   await tester.pump(kDoubleTapTimeout);
   expect(elapsed.elapsed, lessThan(clickFilter));
   final events = await observe(tester, 'duplicate');

@@ -19,6 +19,7 @@ VERSION = os.environ["HOST_VERSION"]
 TARGET_SIZE = "900x1200"
 CLIENT_TIMEOUT = 180
 FOCUS_SECONDS = 1
+CALIBRATION = ("120", "200")
 STAGES = ("focus", "touch", "pad", "pinch", "duplicate")
 
 
@@ -29,6 +30,11 @@ def observe(stage):
     if stage == "focus":
         peer.open_target()
         time.sleep(FOCUS_SECONDS)
+        start = len(peer.events())
+        peer.shell("input", "tap", *CALIBRATION)
+        expected = ["DOWN " + " ".join(CALIBRATION), "UP " + " ".join(CALIBRATION), "CLICK"]
+        ime.wait_for("Independent Android tap did not reach TouchTarget",
+                     lambda: peer.events()[start:] == expected)
     if not peer.target_focused():
         raise AssertionError("Android touch target is not in the foreground")
     events = peer.events()
