@@ -19,6 +19,7 @@ RATE = 48_000
 FREQUENCY = 997
 SAMPLES = RATE // 10
 TIMEOUT = 60
+WINDOW_POLL_SECONDS = 0.2
 SILENCE = 0.003
 TONE = 0.03
 CONSECUTIVE_WINDOWS = 6
@@ -184,9 +185,15 @@ def measure(label, present):
 
 
 def session_window():
-    windows = command("wmctrl", "-l").splitlines()
-    window, = [row.split()[0] for row in windows if "127.0.0.1" in row]
-    return window
+    # Audio can resume before Flutter publishes the reconnected tab's title.
+    deadline = time.monotonic() + TIMEOUT
+    while time.monotonic() < deadline:
+        matches = [row.split()[0] for row in command("wmctrl", "-l").splitlines() if "127.0.0.1" in row]
+        if matches:
+            window, = matches
+            return window
+        time.sleep(WINDOW_POLL_SECONDS)
+    raise TimeoutError("Missing direct session window")
 
 
 def connected():
