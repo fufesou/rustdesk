@@ -2054,12 +2054,15 @@ class InputModel {
     if (isDesktop || isWebDesktop) {
       return event.position;
     }
-    if (isIOS && event is PointerMoveEvent && !isViewOnly && keyboardPerm) {
+    if (isIOS && event is! PointerHoverEvent && !isViewOnly && keyboardPerm) {
       final ffi = parent.target!;
-      if (!ffi.ffiModel.touchMode && ffi.cursorModel.gotMouseControl) {
-        // A pinch or finger move can leave the cursor away from the mouse.
+      final m = ffi.cursorModel;
+      // After a pinch, either the mouse or the cursor can be in a margin.
+      final useCursor = event is PointerMoveEvent ||
+          (_pointerMovedAfterEnter &&
+              ffi.ffiModel.rect?.contains(m.offset) == true);
+      if (useCursor && !ffi.ffiModel.touchMode && m.gotMouseControl) {
         final c = ffi.canvasModel;
-        final m = ffi.cursorModel;
         return Offset(c.x, c.y) + Offset(m.x, m.y) * c.scale + event.localDelta;
       }
     }
