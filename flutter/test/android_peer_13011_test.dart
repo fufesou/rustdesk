@@ -95,13 +95,18 @@ Future<void> touchThenTrackpad(
   }
 }
 
-Future<TestGesture> hoverAndResize(WidgetTester tester) async {
+Future<TestGesture> hover(WidgetTester tester) async {
   canvas.update(0, 0, initialScale);
   await tester.pump();
   final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
   await mouse.addPointer(location: center);
   await mouse.moveTo(clickPoint);
   await tester.pump();
+  return mouse;
+}
+
+Future<TestGesture> hoverAndResize(WidgetTester tester) async {
+  final mouse = await hover(tester);
   tester.view.physicalSize = viewport + resize;
   await tester.pump();
   canvas.updateSize();
@@ -246,6 +251,11 @@ Future<void> verifyHold(
       '${stylus ? 'Stylus' : 'Finger'} hold ${age.inMilliseconds}ms after mouse down: ${sender.buttons}');
   expect(sender.buttons, ['left:down', 'left:up', 'left:down', 'left:up']);
   expectClick(events.take(3).toList(), clickPoint);
+  // 1.2.3 ends the current contact 800 ms after the preceding mouse down.
+  if (stylus && env['HOST_VERSION'] == '1.2.3') {
+    expectClick(events.skip(3).toList(), target);
+    return;
+  }
   final point = '${target.dx.toInt()} ${target.dy.toInt()}';
   expect(events.skip(3), ['DOWN $point', 'LONG_PRESS', 'UP $point']);
 }
@@ -280,6 +290,15 @@ void main() {
       await observe(tester, 'touchOnly');
       sender.mouse.clear();
       await touchThenTrackpad(tester, sender);
+      // Master still has the touch detector before resize. Undo its auto-pan.
+      if (!previous) {
+        final mouse = await hover(tester);
+        canvas.update(0, 0, initialScale);
+        await tester.pump();
+        record('Stylus before resize');
+        await verifyHold(tester, mouse, sender, stylus: true);
+        await mouse.removePointer();
+      }
       await verifyPinch(tester, sender);
       await verifyDuplicate(tester, sender);
       if (!previous) {
