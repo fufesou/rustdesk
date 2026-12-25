@@ -88,6 +88,7 @@ def historical(name, sha):
     if name != "pr_16146":
         imports += "use ringbuf::{ring_buffer::RbBase, Rb};\n"
     code = imports + capacity + "\n" + client[start:end + 2]
+    code = code.replace("extern crate chrono;", "use hbb_common::chrono;")
     if name == "before_16095":
         return code + QUEUE_ONLY
     writer = git("show", f"{sha}:src/client/audio_playback.rs")
