@@ -80,7 +80,6 @@ class Observer {
   final Process target;
   final StreamIterator<String> lines;
   final stuck = <String>[];
-  final wrongSide = <String>[];
 
   Observer(this.target)
       : lines = StreamIterator(
@@ -115,7 +114,8 @@ class Observer {
     return start;
   }
 
-  void checkStationary(Map<String, dynamic> before, Map<String, dynamic> after) {
+  void checkStationary(
+      Map<String, dynamic> before, Map<String, dynamic> after) {
     for (final field in ['moves', 'x', 'y']) {
       expect(after[field], before[field], reason: field);
     }
@@ -160,7 +160,9 @@ class DirectSession {
         isTerminal: false,
         switchUuid: '',
         forceRelay: false,
-        password: File("${Platform.environment['TRACE_DIR']!}/password").readAsStringSync().trim(),
+        password: File("${Platform.environment['TRACE_DIR']!}/password")
+            .readAsStringSync()
+            .trim(),
         isSharedPassword: false,
         connToken: null,
         loginMethod: '');
@@ -191,7 +193,9 @@ class DirectSession {
         ready.completeError(error, stack);
       }
     }
-    if (msg['name'] == 'msgbox' && msg['type'] == 'error' && !ready.isCompleted) {
+    if (msg['name'] == 'msgbox' &&
+        msg['type'] == 'error' &&
+        !ready.isCompleted) {
       ready.completeError(StateError('Login refused'));
     }
   }
@@ -217,7 +221,8 @@ Future<void> exerciseSession(Future<void> Function(Observer) run) async {
   try {
     record('Authenticated direct session ready');
     final label = Platform.environment['CASE']!;
-    final target = await Process.start(Platform.environment['TARGET']!, [label]);
+    final target =
+        await Process.start(Platform.environment['TARGET']!, [label]);
     target.stderr.listen(stderr.add);
     try {
       await run(Observer(target));
@@ -236,11 +241,13 @@ void macRunnerTest(String description, Future<void> Function() exercise) {
     (tester) async {
       isTest = true;
       final library = DynamicLibrary.open(Platform.environment['LIBRARY']!);
-      platformFFI.setBindingForTesting(RustdeskImpl.raw(RustdeskPlatform(library)));
+      platformFFI
+          .setBindingForTesting(RustdeskImpl.raw(RustdeskPlatform(library)));
       await initGlobalFFI();
       final success = await tester.runAsync(() async {
         await bind.mainInit(
-            appDir: Platform.environment['RUNNER_TEMP']!, customClientConfig: '');
+            appDir: Platform.environment['RUNNER_TEMP']!,
+            customClientConfig: '');
         await exercise();
         record('Completed $suite');
         return true;

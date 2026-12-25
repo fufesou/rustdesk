@@ -10,10 +10,14 @@ const burstCount = 5;
 const targetStartup = Duration(seconds: 3);
 
 extension ModifierChecks on Observer {
-  Future<void> single(String mode, MapEntry<String, PhysicalKeyboardKey> input) async {
+  Future<void> single(
+      String mode, MapEntry<String, PhysicalKeyboardKey> input) async {
     final name = input.key;
     final right = rightModifiers[name] == input.value;
     final keyName = right ? 'Right $name' : name;
+    // On macOS 26 a right-hand flagsChanged event can set the left keyState bit.
+    // Verify the side from the window's event keycodes and check both bits on release.
+    final heldKey = right ? anyOf(name, keyName) : equals(name);
     final label = '$mode $keyName';
     await mouse(-pointerOffset);
     if (right) await observeWindow();
@@ -25,22 +29,21 @@ extension ModifierChecks on Observer {
     try {
       final down = await read('$label down');
       expect(down['session'], name);
+      expect(down['sessionKeys'], heldKey);
+      if (right) expect(down['modifierEvents'], [keyName]);
       await mouse(pointerOffset);
       moved = await read('$label held after pointer movement');
       expect(moved['x'], greaterThan(start['x'] as int));
       expect(moved['session'], name);
       expect(moved['hid'], name);
-      if (down['sessionKeys'] != keyName ||
-          moved['sessionKeys'] != keyName ||
-          moved['hidKeys'] != keyName ||
-          (right && !(down['modifierEvents'] as List).contains(keyName))) {
-        wrongSide.add(label);
-      }
+      expect(moved['sessionKeys'], heldKey);
+      expect(moved['hidKeys'], heldKey);
     } finally {
       await key(input.value, false);
     }
     final up = await read('$label released with pointer stationary');
     checkStationary(moved, up);
+    if (right) expect(up['modifierEvents'], [keyName, keyName]);
     if (mode == kKeyMapMode && name == 'Cmd') {
       await screenshot(up['window'] as int);
     }
@@ -116,7 +119,10 @@ extension ModifierChecks on Observer {
     await bind.sessionTogglePrivacyMode(
         sessionId: id, implKey: 'privacy_mode_impl_macos', on: enabled);
     await waitUntil(
-        () => bind.sessionGetToggleOptionSync(sessionId: id, arg: 'privacy-mode') == enabled,
+        () =>
+            bind.sessionGetToggleOptionSync(
+                sessionId: id, arg: 'privacy-mode') ==
+            enabled,
         'Privacy mode did not switch to $enabled');
     record('Privacy mode confirmed $enabled');
   }
@@ -161,7 +167,8 @@ extension ModifierChecks on Observer {
       await setMode(mode);
       for (final modifier in keys.entries) {
         // The macOS 1.5.5 controller reserves right Option in Translate mode.
-        if (mode == kKeyTranslateMode && modifier.value == PhysicalKeyboardKey.altRight) {
+        if (mode == kKeyTranslateMode &&
+            modifier.value == PhysicalKeyboardKey.altRight) {
           continue;
         }
         await single(mode, modifier);
@@ -206,7 +213,8 @@ extension ModifierChecks on Observer {
     expect(held['session'], 'Shift');
     expect(held['focused'], true);
     checkStationary(held, after);
-    expect(after['deliveries'], click ? ['left down', 'left up'] : ['g', 'G up']);
+    expect(
+        after['deliveries'], click ? ['left down', 'left up'] : ['g', 'G up']);
     expect(after['leftDown'], false);
     expect(after['g'], false);
     checkUp(label, after);
@@ -215,6 +223,7 @@ extension ModifierChecks on Observer {
   Future<void> rapidShortcuts() async {
     await setMode(kKeyMapMode);
     final start = await observeWindow();
+    const pair = ['Cmd+Shift+G', 'Cmd+Shift+G up'];
     for (var i = 0; i < burstCount; i++) {
       await key(cmd, true, pause: false);
       await key(shift, true, pause: false);
@@ -224,13 +233,15 @@ extension ModifierChecks on Observer {
       await key(shift, false, pause: false);
       await key(cmd, false, pause: false);
     }
-    final after = await readUntil('Rapid Cmd+Shift+G', (state) =>
-        state['ups'] >= start['ups'] + burstCount && state['session'] == '');
+    final after = await readUntil(
+        'Rapid Cmd+Shift+G',
+        (state) =>
+            state['deliveries'].length >= pair.length * burstCount &&
+            state['session'] == '');
     expect(after['downs'] - start['downs'], burstCount);
     expect(after['ups'] - start['ups'], burstCount);
     expect(after['moves'], greaterThan(start['moves'] as int));
-    expect((after['deliveries'] as List).where((e) => e == 'Cmd+Shift+G'),
-        hasLength(burstCount));
+    expect(after['deliveries'], [for (var i = 0; i < burstCount; i++) ...pair]);
     expect(after['g'], false);
     checkUp('Rapid Cmd+Shift+G', after);
   }
@@ -274,8 +285,8 @@ extension ModifierChecks on Observer {
       await sides(right: suite == 'right');
     }
     record('Stale HID state after release: $stuck');
-    expect(wrongSide, isEmpty, reason: 'Unexpected held modifier side');
-    expect(stuck, isEmpty, reason: 'A key-up must not require a later mouse event');
+    expect(stuck, isEmpty,
+        reason: 'A key-up must not require a later mouse event');
   }
 }
 
