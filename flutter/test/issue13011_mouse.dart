@@ -63,9 +63,57 @@ Future<void> _hoverAt(WidgetTester tester, TestGesture mouse, Offset at) async {
   await _waitAt(tester, at, start);
 }
 
+Future<void> _edgeDrag(WidgetTester tester, TestGesture mouse) async {
+  // Align the real Mac's right edge with the viewport at the reported scale.
+  const scale = 1 / 8;
+  const row = 200;
+  const moves = 20;
+  const step = 2.0;
+  final x = _display.width.toInt() - 1;
+  final at = Offset(viewport.width - 1, center.dy);
+  canvas.update(
+      viewport.width - _display.width * scale, at.dy - row * scale, scale);
+  await tester.pump();
+  final start = _cursorLog.readAsLinesSync().length;
+  await mouse.moveTo(at);
+  await _waitAt(tester, Offset(x.toDouble(), row.toDouble()), start);
+  const swipe = Offset(40, 0);
+  final finger = await tester.startGesture(at - swipe * 2);
+  await finger.moveBy(swipe);
+  await tester.pump(frame);
+  await finger.moveBy(swipe / 2);
+  await finger.up();
+  await tester.pump(kDoubleTapTimeout);
+  expect(gFFI.cursorModel.offset, Offset(x.toDouble(), row.toDouble()));
+  final observed = _Click();
+  await tester.runAsync(() async {
+    await mouse.down(at);
+    await Future<void>.delayed(buttonHold);
+    for (var i = 1; i <= moves; i++) {
+      await mouse.moveTo(at.translate(0, i * step));
+      await Future<void>.delayed(frame);
+    }
+    await mouse.up();
+    await _waitForMac('Edge drag release',
+        () => observed.events.any((line) => line.startsWith('up ')));
+  });
+  final events = observed.events;
+  final end = row + (moves * step / scale).round();
+  final rows = events
+      .where((line) => line.startsWith('drag background $x '))
+      .map((line) => int.parse(line.split(' ').last))
+      .toList();
+  record('Edge drag: ${events.first}, rows=$rows, ${events.last}');
+  expect(events.first, 'down background $x $row');
+  expect(rows, contains(inExclusiveRange(row, end)));
+  expect(events.last, 'up background $x $end');
+  await tester.runAsync(() => Future<void>.delayed(afterClick));
+}
+
 Future<void> _switchInputs(WidgetTester tester, TestGesture mouse) async {
   await tester.runAsync(_Click.separateNextClick);
   await _resizeTo(tester, viewport);
+  await _edgeDrag(tester, mouse);
   canvas.update(0, 0, initialScale);
   await tester.pump();
   // The Mac observer records only changes in x. Start away from the last click.

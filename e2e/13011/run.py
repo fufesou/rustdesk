@@ -31,6 +31,9 @@ final class Target: NSView {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func mouseDown(with event: NSEvent) { report("down", event) }
     override func mouseUp(with event: NSEvent) { report("up", event) }
+    override func mouseDragged(with event: NSEvent) {
+        if label == "background" { report("drag", event) }
+    }
     override func scrollWheel(with event: NSEvent) {
         if event.scrollingDeltaY != 0 { record("scroll \(event.scrollingDeltaY)") }
     }
@@ -226,7 +229,7 @@ def measure():
         raise RuntimeError(f"Flutter exited with {client.returncode}")
     # Successful pinches also emit standalone left-up events. Dart checks each
     # pair on its AppKit target, including the tap too short for state polling.
-    expected_presses = 8 if env["MODE"] == "mouse" else 6
+    expected_presses = 9 if env["MODE"] == "mouse" else 6
     if sum(line.startswith("down ") for line in clicks) != expected_presses:
         raise AssertionError("Unexpected number of Mac presses")
 
