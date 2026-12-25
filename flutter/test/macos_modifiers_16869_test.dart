@@ -6,6 +6,9 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'macos_16869.dart';
 
+const burstCount = 5;
+const targetStartup = Duration(seconds: 3);
+
 extension ModifierChecks on Observer {
   Future<void> single(String mode, MapEntry<String, PhysicalKeyboardKey> input) async {
     final name = input.key;
@@ -171,9 +174,60 @@ extension ModifierChecks on Observer {
     await key(letter, true);
     await key(letter, false);
     final after = await read('Legacy text g');
-    // Legacy uses a Unicode string event, not a virtual G key.
+    // Legacy injects a Unicode string event for plain text.
     expect(after['deliveries'], ['g']);
     expect(after['g'], false);
+  }
+
+  Future<void> afterShift({required bool click}) async {
+    await setMode(kKeyMapMode);
+    await mouse(-pointerOffset);
+    final start = await observeWindow();
+    await key(shift, true);
+    await mouse(pointerOffset);
+    final held = await read('Shift held before immediate input');
+    await key(shift, false, pause: false);
+    if (click) {
+      await mouse(pointerOffset, type: 'down', pause: false);
+      await mouse(pointerOffset, type: 'up');
+    } else {
+      await key(letter, true, pause: false);
+      await key(letter, false);
+    }
+    final label = click ? 'Immediate plain click' : 'Immediate plain g';
+    final after = await read(label);
+    expect(held['x'], greaterThan(start['x'] as int));
+    expect(held['hid'], 'Shift');
+    expect(held['session'], 'Shift');
+    expect(held['focused'], true);
+    checkStationary(held, after);
+    expect(after['deliveries'], click ? ['left down', 'left up'] : ['g', 'G up']);
+    expect(after['leftDown'], false);
+    expect(after['g'], false);
+    checkUp(label, after);
+  }
+
+  Future<void> rapidShortcuts() async {
+    await setMode(kKeyMapMode);
+    final start = await observeWindow();
+    for (var i = 0; i < burstCount; i++) {
+      await key(cmd, true, pause: false);
+      await key(shift, true, pause: false);
+      await mouse(i.isEven ? pointerOffset : -pointerOffset, pause: false);
+      await key(letter, true, pause: false);
+      await key(letter, false, pause: false);
+      await key(shift, false, pause: false);
+      await key(cmd, false, pause: false);
+    }
+    final after = await readUntil('Rapid Cmd+Shift+G', (state) =>
+        state['ups'] >= start['ups'] + burstCount && state['session'] == '');
+    expect(after['downs'] - start['downs'], burstCount);
+    expect(after['ups'] - start['ups'], burstCount);
+    expect(after['moves'], greaterThan(start['moves'] as int));
+    expect((after['deliveries'] as List).where((e) => e == 'Cmd+Shift+G'),
+        hasLength(burstCount));
+    expect(after['g'], false);
+    checkUp('Rapid Cmd+Shift+G', after);
   }
 
   Future<void> controls() async {
@@ -195,7 +249,7 @@ extension ModifierChecks on Observer {
   }
 
   Future<void> run() async {
-    await Future<void>.delayed(const Duration(seconds: 3));
+    await Future<void>.delayed(targetStartup);
     await read('focus');
     await mouse(-pointerOffset);
     expect((await read('Positioned'))['overTarget'], true);
@@ -203,8 +257,13 @@ extension ModifierChecks on Observer {
     await mouse(-pointerOffset, type: 'up');
     expect((await read('Ready'))['leftDown'], false);
     if (suite == 'controls') {
-      await legacyText();
       await controls();
+    } else if (suite == 'delivery') {
+      await afterShift(click: false);
+      await afterShift(click: true);
+      await legacyText();
+    } else if (suite == 'rapid') {
+      await rapidShortcuts();
     } else {
       expect(suite, isIn(['modifiers', 'right']));
       await sides(right: suite == 'right');

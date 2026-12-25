@@ -113,12 +113,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        check: ${{ fromJSON(contains(github.event.head_commit.message, '[disconnect]') && '["disconnect"]' || '["modifiers","controls","disconnect"]') }}
+        check: ${{ fromJSON(contains(github.event.head_commit.message, '[disconnect]') && '["disconnect"]' || '["modifiers","right","controls","delivery","rapid","disconnect"]') }}
     env:
       CASE: ${{ contains(github.event.head_commit.message, '[release]') && '1.5.5' || contains(github.event.head_commit.message, '[master]') && 'master' || 'fix' }}
       HOST_VERSION: '1.5.5'
       RUSTDESK_E2E_16869: ${{ matrix.check }}
-      CONTROLS: ${{ matrix.check == 'controls' }}
       TEST_FILE: ${{ matrix.check == 'disconnect' && 'test/macos_disconnect_16869_test.dart' || 'test/macos_modifiers_16869_test.dart' }}
       RESULTS: ${{ github.workspace }}/results.txt
       TARGET: ${{ github.workspace }}/input-target
@@ -208,14 +207,13 @@ jobs:
         with: {channel: stable, flutter-version: '3.44.9'}
       - name: Prepare the direct-session fixture
         run: |
-          cp fixture/e2e/mouse_test.dart app/flutter/test/runner_mouse_test.dart
-          cp fixture/e2e/cadence.dart flutter/test/*16869*.dart app/flutter/test/
+          cp flutter/test/macos*16869*.dart app/flutter/test/
           if ! command -v gsed; then brew install gnu-sed; fi
           cd app
           PATH="$(brew --prefix gnu-sed)/libexec/gnubin:$PATH" bash .github/patches/apply_flutter_3.44_source_patches.sh
           cd flutter
           flutter pub get --enforce-lockfile
-          dart analyze "$TEST_FILE"
+          dart analyze test/macos*16869*.dart
       - name: Verify live HID and session state before any subsequent pointer event
         working-directory: app/flutter
         timeout-minutes: 7
@@ -239,6 +237,9 @@ jobs:
                   if any(hint in line for hint in hints):
                       print(line[:240])
               raise SystemExit(result.returncode)
+          with open(env['RESULTS']) as results:
+              if f"Completed {env['RUSTDESK_E2E_16869']}" not in results.read().splitlines():
+                  raise RuntimeError('The selected runner test did not complete')
           PY
       - name: Show only test measurements
         if: always() && hashFiles('results.txt') != ''

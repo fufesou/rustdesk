@@ -32,8 +32,7 @@ Future<void> disconnectWithShiftHeld(Observer observer) async {
   await Future<void>.delayed(disconnectDelay);
   final after = await observer.read('After disconnect without a Shift key-up');
   await observer.screenshot(after['window'] as int);
-  expect(after['moves'], held['moves']);
-  expect(after['x'], held['x']);
+  observer.checkStationary(held, after);
   observer.checkUp('Disconnect with Shift held', after);
   expect(observer.stuck, isEmpty);
 }
