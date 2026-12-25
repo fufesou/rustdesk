@@ -1969,7 +1969,10 @@ class InputModel {
 
     if (e.kind != ui.PointerDeviceKind.mouse) {
       // Ignore duplicate touch events that follow a recent mouse click (iOS Magic Mouse issue).
-      if (isPhysicalMouse.value && _shouldIgnoreTouchAfterMouse(nowMs)) {
+      if (isPhysicalMouse.value &&
+          _shouldIgnoreTouchAfterMouse(nowMs) &&
+          (e.kind == ui.PointerDeviceKind.touch ||
+              peerPlatform != kPeerPlatformAndroid)) {
         return;
       }
       if (isIOS && peerPlatform == kPeerPlatformAndroid) {
