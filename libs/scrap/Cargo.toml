@@ -76,5 +76,5 @@ git = "https://github.com/rustdesk-org/hwcodec"
 optional = true
 
 [target.'cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))'.dependencies]
-nokhwa = { git = "https://github.com/rustdesk-org/nokhwa.git", branch = "fix_from_raw_parts", features = ["input-native"] }
+nokhwa = { git = "https://github.com/fufesou/nokhwa.git", branch = "fix/windows-camera-teardown", features = ["input-native"] }
 
