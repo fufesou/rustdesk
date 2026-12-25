@@ -2362,7 +2362,10 @@ class InputModel {
       final ffi = parent.target!;
       final m = ffi.cursorModel;
       final rect = ffi.ffiModel.rect;
-      if (isMove || (rect != null && isPointInRect(m.offset, rect))) {
+      // A canvas round trip can put a Windows endpoint just outside the rect.
+      if (isMove ||
+          (rect != null &&
+              isPointInRect(m.offset, rect.inflate(precisionErrorTolerance)))) {
         final c = ffi.canvasModel;
         final delta = isMove ? lastMousePos - previous : Offset.zero;
         x = c.x + m.x * c.scale + delta.dx;
@@ -2566,10 +2569,14 @@ class InputModel {
           kind == kPointerEventKindMouse &&
           !parent.target!.ffiModel.touchMode;
       if (nearRight) {
-        x += iosMouse && x <= rect.width ? min(step, rect.width - x) : step;
+        x += iosMouse && x <= rect.width + precisionErrorTolerance
+            ? min(step, rect.width - x)
+            : step;
       }
       if (nearBottom) {
-        y += iosMouse && y <= rect.height ? min(step, rect.height - y) : step;
+        y += iosMouse && y <= rect.height + precisionErrorTolerance
+            ? min(step, rect.height - y)
+            : step;
       }
     }
     x += rect.left;
