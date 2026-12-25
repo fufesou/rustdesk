@@ -177,6 +177,7 @@ jobs:
             digest="${BUILD_DIGEST:?Missing host build digest}"
           else
             case "$RUNNER_ARCH/$CASE" in
+              X64/master) run=51801613478; digest=d0a7e98fd5dc9656745c96ce367078616ec9569ba4ad04e40f3ac8cf2acbd170 ;;
               X64/fix) run=51747431957; digest=fdb9baa3b59913310f0ce027f9c42a68675e2ffa239c0986ae1435f2d62c0267 ;;
               ARM64/master) run=51742209557; digest=e8447861e1add5de348f9cd385d197224e1e4fc1dc6a8c64a0b5e358e5f384a9 ;;
               ARM64/fix) run=51748629502; digest=aebd691b8c25f0914a499876341c20b15ced1677ff1ce22d145f443aec8a72f5 ;;

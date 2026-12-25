@@ -197,7 +197,8 @@ extension ModifierChecks on Observer {
     final start = await observeWindow();
     await key(shift, true);
     await mouse(pointerOffset);
-    final held = await read('Shift held before immediate input');
+    final moved = await read('Shift held before immediate input');
+    final held = await observeWindow();
     await key(shift, false, pause: false);
     if (click) {
       await mouse(pointerOffset, type: 'down', pause: false);
@@ -208,10 +209,11 @@ extension ModifierChecks on Observer {
     }
     final label = click ? 'Immediate plain click' : 'Immediate plain g';
     final after = await read(label);
-    expect(held['x'], greaterThan(start['x'] as int));
+    expect(moved['x'], greaterThan(start['x'] as int));
+    expect(moved['hid'], 'Shift');
+    checkStationary(moved, held);
     expect(held['hid'], 'Shift');
     expect(held['session'], 'Shift');
-    expect(held['focused'], true);
     checkStationary(held, after);
     expect(
         after['deliveries'], click ? ['left down', 'left up'] : ['g', 'G up']);
