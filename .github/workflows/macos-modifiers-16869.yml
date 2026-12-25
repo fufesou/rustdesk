@@ -15,7 +15,7 @@ defaults:
 env:
   BRIDGE_SOURCE: c73b624d422036047cab7e3b6b0b67e624806423
   BRIDGE_RUN: '51724986427'
-  SOURCE: c73b624d422036047cab7e3b6b0b67e624806423
+  SOURCE: fff61dd52a057c9871df2bd7b09abe46ce0e4160
   HOMEBREW_NO_AUTO_UPDATE: '1'
 
 jobs:
@@ -109,7 +109,7 @@ jobs:
       matrix:
         check: [modifiers, controls]
     env:
-      CASE: ${{ contains(github.event.head_commit.message, '[release]') && '1.5.5' || 'master' }}
+      CASE: ${{ contains(github.event.head_commit.message, '[release]') && '1.5.5' || 'fix' }}
       HOST_VERSION: '1.5.5'
       CONTROLS: ${{ matrix.check == 'controls' }}
       RESULTS: ${{ github.workspace }}/results.txt
