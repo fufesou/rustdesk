@@ -21,10 +21,10 @@ env:
 jobs:
   build:
     if: github.repository == 'fufesou/rustdesk' && contains(github.event.head_commit.message, '[build]')
-    runs-on: macos-26
+    runs-on: &mac-image ${{ contains(github.event.head_commit.message, '[intel]') && 'macos-26-intel' || 'macos-26' }}
     timeout-minutes: 90
     env:
-      VCPKG_DEFAULT_HOST_TRIPLET: arm64-osx
+      VCPKG_DEFAULT_HOST_TRIPLET: ${{ contains(github.event.head_commit.message, '[intel]') && 'x64-osx' || 'arm64-osx' }}
       MACOSX_DEPLOYMENT_TARGET: '12.3'
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
@@ -71,7 +71,7 @@ jobs:
       - id: cache
         uses: ./.github/actions/vcpkg-cache-restore
         with:
-          name: aarch64-apple-darwin
+          name: ${{ runner.arch == 'X64' && 'x86_64-apple-darwin' || 'aarch64-apple-darwin' }}
       - name: Build the native RustDesk app with the release features
         env:
           VCPKG_BINARY_SOURCES: ${{ steps.cache.outputs.binary-sources }}
@@ -102,7 +102,7 @@ jobs:
       !cancelled() && (needs.build.result == 'success' || needs.build.result == 'skipped') &&
       github.repository == 'fufesou/rustdesk' &&
       (contains(github.event.head_commit.message, '[release]') || contains(github.event.head_commit.message, '[session]'))
-    runs-on: ${{ contains(github.event.head_commit.message, '[intel]') && 'macos-15-intel' || 'macos-26' }}
+    runs-on: *mac-image
     timeout-minutes: 25
     env:
       CASE: ${{ contains(github.event.head_commit.message, '[release]') && '1.5.5' || 'master' }}
