@@ -15,7 +15,7 @@ defaults:
 env:
   BRIDGE_SOURCE: c73b624d422036047cab7e3b6b0b67e624806423
   BRIDGE_RUN: '51724986427'
-  SOURCE: fff61dd52a057c9871df2bd7b09abe46ce0e4160
+  SOURCE: 8fb3cfc846f36ec0c4d9b42a0208fd3a007eb36c
   HOMEBREW_NO_AUTO_UPDATE: '1'
 
 jobs:
@@ -109,7 +109,7 @@ jobs:
       matrix:
         check: [modifiers, controls]
     env:
-      CASE: ${{ contains(github.event.head_commit.message, '[release]') && '1.5.5' || 'fix' }}
+      CASE: ${{ contains(github.event.head_commit.message, '[release]') && '1.5.5' || 'master' }}
       HOST_VERSION: '1.5.5'
       CONTROLS: ${{ matrix.check == 'controls' }}
       RESULTS: ${{ github.workspace }}/results.txt
@@ -172,6 +172,7 @@ jobs:
         run: |
           cd "$RUNNER_TEMP"
           echo "Host $SOURCE from build $BUILD_RUN" | tee -a "$RESULTS"
+          echo 'e8447861e1add5de348f9cd385d197224e1e4fc1dc6a8c64a0b5e358e5f384a9  RustDesk.zip' | shasum -a 256 -c -
           shasum -a 256 RustDesk.zip | tee -a "$RESULTS"
           ditto -x -k RustDesk.zip .
           test -x RustDesk.app/Contents/MacOS/RustDesk
