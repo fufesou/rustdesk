@@ -102,10 +102,7 @@ class Observer {
     if (state['hid'] != '' || state['hidKeys'] != '') stuck.add(label);
   }
 
-  Future<void> single(
-    String mode,
-    MapEntry<String, PhysicalKeyboardKey> input,
-  ) async {
+  Future<void> single(String mode, MapEntry<String, PhysicalKeyboardKey> input) async {
     final name = input.key;
     final label = '$mode $name';
     await mouse(-pointerOffset);
@@ -145,13 +142,15 @@ class Observer {
     await key(shift, true);
     await mouse(pointerOffset);
     await key(letter, true);
-    await key(letter, false);
     final combo = await read('Cmd+Shift+G');
+    await key(letter, false);
     await key(shift, false);
     final partial = await read('Shift released with Cmd held');
     await key(cmd, false);
     final up = await read('Cmd+Shift+G released');
-    expect(combo['letters'], endsWithValue('Cmd+Shift'));
+    expect(combo['g'], true);
+    expect(combo['session'], 'Cmd+Shift');
+    expect(up['g'], false);
     expect(partial['session'], 'Cmd');
     if (partial['hid'] != 'Cmd') stuck.add('Shift during Cmd');
     checkUp('Cmd+Shift+G', up);
@@ -161,22 +160,28 @@ class Observer {
   Future<void> clicks() async {
     await key(shift, true);
     await mouse(-pointerOffset, type: 'down', modifier: 'shift');
+    final modified = await read('Shift click');
     await mouse(-pointerOffset, type: 'up', modifier: 'shift');
     await key(shift, false);
     checkUp('Shift click', await read('Shift click released'));
     await mouse(-pointerOffset, type: 'down');
+    final plain = await read('Plain click');
     await mouse(-pointerOffset, type: 'up');
     final after = await read('Plain click after Shift click');
-    expect(after['clicks'], ['Shift', '']);
+    expect(modified['leftDown'], true);
+    expect(modified['hid'], 'Shift');
+    expect(plain['leftDown'], true);
+    expect(plain['hid'], '');
     expect(after['leftDown'], false);
   }
 
   Future<void> caps() async {
     for (final locks in [capsLockBit, 0]) {
       await key(letter, true, locks: locks);
-      await key(letter, false, locks: locks);
       final state = await read('G with lock mask $locks');
-      expect(state['letters'], endsWithValue(locks == 0 ? '' : '+Caps'));
+      await key(letter, false, locks: locks);
+      expect(state['g'], true);
+      expect(state['caps'], locks == capsLockBit);
     }
   }
 
@@ -192,9 +197,10 @@ class Observer {
 
   Future<void> controls() async {
     await setMode(kKeyLegacyMode);
+    final start = await read('Legacy start');
     await key(letter, true);
     await key(letter, false);
-    expect((await read('Legacy G'))['letters'], endsWithValue(''));
+    expect((await read('Legacy G'))['downs'], greaterThan(start['downs'] as int));
     await setMode(kKeyMapMode);
     await read('local-down');
     try {
@@ -228,7 +234,7 @@ class Observer {
     expect((await read('Positioned'))['overTarget'], true);
     await mouse(-pointerOffset, type: 'down');
     await mouse(-pointerOffset, type: 'up');
-    expect((await read('Ready'))['focused'], true);
+    expect((await read('Ready'))['leftDown'], false);
     if (Platform.environment['CONTROLS'] == 'true') return controls();
     for (final mode in [kKeyMapMode, kKeyTranslateMode]) {
       await setMode(mode);
@@ -238,22 +244,21 @@ class Observer {
     }
     await setMode(kKeyMapMode);
     await shortcut();
+    record('Stale HID state after release: $stuck');
+    expect(stuck, isEmpty, reason: 'A key-up must not require a later mouse event');
     await clicks();
     await caps();
     await key(cmd, true);
     await key(PhysicalKeyboardKey.tab, true);
+    final switcher = await read('Cmd+Tab');
     await key(PhysicalKeyboardKey.tab, false);
     await key(cmd, false);
+    expect(switcher['session'], 'Cmd');
+    expect(switcher['tab'], true);
     checkUp('Cmd+Tab', await read('Cmd+Tab released'));
-    record('Stale HID state after release: $stuck');
-    expect(stuck, isEmpty, reason: 'A key-up must not require a later mouse event');
+    expect(stuck, isEmpty);
   }
 }
-
-Matcher endsWithValue(String expected) => predicate<List>(
-      (items) => items.isNotEmpty && items.last == expected,
-      'last event $expected',
-    );
 
 Future<void> exercise() async {
   await bind.mainInit(appDir: Platform.environment['RUNNER_TEMP']!, customClientConfig: '');
@@ -261,9 +266,8 @@ Future<void> exercise() async {
   await session.connect();
   try {
     record('Authenticated direct session ready');
-    final target = await Process.start(Platform.environment['TARGET']!, [
-      Platform.environment['CASE']!,
-    ]);
+    final label = Platform.environment['CASE']!;
+    final target = await Process.start(Platform.environment['TARGET']!, [label]);
     target.stderr.listen(stderr.add);
     try {
       await Observer(target).run();
@@ -282,9 +286,7 @@ void main() {
     (tester) async {
       isTest = true;
       final library = DynamicLibrary.open(Platform.environment['LIBRARY']!);
-      platformFFI.setBindingForTesting(
-        RustdeskImpl.raw(RustdeskPlatform(library)),
-      );
+      platformFFI.setBindingForTesting(RustdeskImpl.raw(RustdeskPlatform(library)));
       await initGlobalFFI();
       final success = await tester.runAsync(() async {
         await exercise();

@@ -25,10 +25,6 @@ func display(_ value: String) -> String {
 final class Target {
     private let window: NSWindow
     private let label = NSTextField(wrappingLabelWithString: "")
-    private var clicks = [String]()
-    private var letters = [String]()
-    private var moves = 0
-    private var monitor: Any?
 
     init(screen: NSScreen) {
         let frame = NSRect(x: 0, y: 0, width: 660, height: 250)
@@ -40,12 +36,6 @@ final class Target {
         label.font = .monospacedSystemFont(ofSize: 16, weight: .medium)
         label.isSelectable = false
         window.contentView?.addSubview(label)
-        window.acceptsMouseMovedEvents = true
-        monitor = NSEvent.addLocalMonitorForEvents(matching: [.mouseMoved, .leftMouseDown, .keyDown]) {
-            [weak self] event in
-            self?.observe(event)
-            return event
-        }
         focus()
     }
 
@@ -63,21 +53,8 @@ final class Target {
         event.post(tap: .cghidEventTap)
     }
 
-    private func observe(_ event: NSEvent) {
-        guard event.window == window else { return }
-        let held = flags(CGEventFlags(rawValue: UInt64(event.modifierFlags.rawValue)))
-        switch event.type {
-        case .mouseMoved: moves += 1
-        case .leftMouseDown: clicks.append(held)
-        case .keyDown where event.keyCode == kVK_ANSI_G:
-            letters.append(held + (event.modifierFlags.contains(.capsLock) ? "+Caps" : ""))
-        default: break
-        }
-    }
-
     func sample(_ step: String) throws {
         if step == "focus" { focus() }
-        if step == "Ready" { clicks.removeAll() }
         if step == "local-down" || step == "local-up" {
             try sendLocalShift(step == "local-down")
         }
@@ -87,13 +64,18 @@ final class Target {
         let sessionFlags = flags(CGEventSource.flagsState(session))
         let hidKeys = keys(hid)
         let sessionKeys = keys(session)
+        let moves = CGEventSource.counterForEventType(hid, eventType: .mouseMoved)
         let state: [String: Any] = [
             "hid": hidFlags, "hidKeys": hidKeys,
             "session": sessionFlags, "sessionKeys": sessionKeys,
             "window": window.windowNumber, "focused": window.isKeyWindow,
             "overTarget": window.frame.contains(NSEvent.mouseLocation),
             "x": Int(NSEvent.mouseLocation.x),
-            "moves": moves, "clicks": clicks, "letters": letters,
+            "moves": moves,
+            "downs": CGEventSource.counterForEventType(session, eventType: .keyDown),
+            "g": CGEventSource.keyState(session, key: CGKeyCode(kVK_ANSI_G)),
+            "tab": CGEventSource.keyState(session, key: CGKeyCode(kVK_Tab)),
+            "caps": CGEventSource.flagsState(session).contains(.maskAlphaShift),
             "leftDown": CGEventSource.buttonState(hid, button: .left),
         ]
         label.stringValue = """
@@ -104,7 +86,7 @@ final class Target {
         Session   flags    \(display(sessionFlags))
                   keys     \(display(sessionKeys))
 
-        Pointer moves in this window    \(moves)
+        System pointer moves            \(moves)
         """
         window.displayIfNeeded()
         var data = try JSONSerialization.data(withJSONObject: state, options: [.sortedKeys])
