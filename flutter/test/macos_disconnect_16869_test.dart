@@ -1,14 +1,9 @@
-import 'dart:ffi';
 import 'dart:io';
 
-import 'package:flutter_hbb/common.dart';
 import 'package:flutter_hbb/consts.dart';
-import 'package:flutter_hbb/generated_bridge.dart';
-import 'package:flutter_hbb/models/platform_model.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import 'macos_modifiers_16869_test.dart' hide main;
-import 'runner_mouse_test.dart' show DirectSession;
+import 'macos_16869.dart';
 
 const disconnectDelay = Duration(seconds: 3);
 
@@ -44,7 +39,6 @@ Future<void> disconnectWithShiftHeld(Observer observer) async {
 }
 
 Future<void> exerciseDisconnect() async {
-  await bind.mainInit(appDir: Platform.environment['RUNNER_TEMP']!, customClientConfig: '');
   final label = Platform.environment['CASE']!;
   final target = await Process.start(Platform.environment['TARGET']!, [label]);
   target.stderr.listen(stderr.add);
@@ -57,19 +51,8 @@ Future<void> exerciseDisconnect() async {
 }
 
 void main() {
-  testWidgets(
+  macRunnerTest(
     'macOS releases a held modifier on disconnect without a pointer move',
-    (tester) async {
-      isTest = true;
-      final library = DynamicLibrary.open(Platform.environment['LIBRARY']!);
-      platformFFI.setBindingForTesting(RustdeskImpl.raw(RustdeskPlatform(library)));
-      await initGlobalFFI();
-      final success = await tester.runAsync(() async {
-        await exerciseDisconnect();
-        return true;
-      });
-      expect(success, isTrue);
-    },
-    timeout: const Timeout(Duration(seconds: 90)),
+    exerciseDisconnect,
   );
 }
