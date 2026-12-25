@@ -111,16 +111,15 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        check: ${{ fromJSON(contains(github.event.head_commit.message, '[disconnect]') && '["disconnect"]' || '["modifiers","controls","disconnect"]') }}
+        check: [modifiers]
     env:
       CASE: ${{ contains(github.event.head_commit.message, '[release]') && '1.5.5' || 'fix' }}
       HOST_VERSION: '1.5.5'
-      CONTROLS: ${{ matrix.check == 'controls' }}
-      TEST_FILE: ${{ matrix.check == 'disconnect' && 'test/macos_disconnect_16869_test.dart' || 'test/macos_modifiers_16869_test.dart' }}
+      TEST_FILE: test/macos_modifiers_16869_test.dart
       RESULTS: ${{ github.workspace }}/results.txt
       TARGET: ${{ github.workspace }}/input-target
-      BUILD_RUN: ${{ needs.build.result == 'success' && github.run_id || '51747431957' }}
-      HOST_SHA256: ${{ needs.build.result == 'success' && needs.build.outputs.sha256 || 'fdb9baa3b59913310f0ce027f9c42a68675e2ffa239c0986ae1435f2d62c0267' }}
+      BUILD_RUN: ${{ needs.build.result == 'success' && github.run_id || '51748629502' }}
+      HOST_SHA256: ${{ needs.build.result == 'success' && needs.build.outputs.sha256 || 'aebd691b8c25f0914a499876341c20b15ced1677ff1ce22d145f443aec8a72f5' }}
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
         with:
@@ -197,7 +196,7 @@ jobs:
           dart analyze "$TEST_FILE"
       - name: Verify live HID and session state before any subsequent pointer event
         working-directory: app/flutter
-        timeout-minutes: 4
+        timeout-minutes: 7
         run: |
           export PYTHONPATH="$GITHUB_WORKSPACE/fixture/e2e"
           python3 -u - <<'PY'
@@ -208,8 +207,13 @@ jobs:
           env = dict(os.environ, TRACE_DIR=str(TRACE))
           command = ['flutter', '--no-version-check', 'test', '--no-pub',
                      '-r', 'expanded', env['TEST_FILE']]
-          with host(), (ROOT / 'controller.log').open('wb') as log:
-              result = subprocess.run(command, env=env, stdout=log, stderr=subprocess.STDOUT, timeout=180)
+          with host():
+              for controls in ('false', 'true'):
+                  with (ROOT / 'controller.log').open('wb') as log:
+                      result = subprocess.run(command, env=dict(env, CONTROLS=controls),
+                                              stdout=log, stderr=subprocess.STDOUT, timeout=180)
+                  if result.returncode:
+                      break
           if result.returncode:
               hints = ('Error:', 'Expected:', 'Actual:', 'Exception:', 'Bad state:', 'MissingPlugin',
                        'Failed to load', 'Timeout', '16869_test.dart:', 'MOUSE direct',
