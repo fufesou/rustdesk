@@ -77,6 +77,7 @@ final class Target {
 
     func sample(_ step: String) throws {
         if step == "focus" { focus() }
+        if step == "Ready" { clicks.removeAll() }
         if step == "local-down" || step == "local-up" {
             try sendLocalShift(step == "local-down")
         }
@@ -90,6 +91,8 @@ final class Target {
             "hid": hidFlags, "hidKeys": hidKeys,
             "session": sessionFlags, "sessionKeys": sessionKeys,
             "window": window.windowNumber, "focused": window.isKeyWindow,
+            "overTarget": window.frame.contains(NSEvent.mouseLocation),
+            "x": Int(NSEvent.mouseLocation.x),
             "moves": moves, "clicks": clicks, "letters": letters,
             "leftDown": CGEventSource.buttonState(hid, button: .left),
         ]
@@ -116,7 +119,7 @@ guard ProcessInfo.processInfo.environment["RUNNER_ENVIRONMENT"] == "github-hoste
     exit(1)
 }
 let app = NSApplication.shared
-app.setActivationPolicy(.accessory)
+app.setActivationPolicy(.regular)
 let target = Target(screen: screen)
 DispatchQueue.global().async {
     while let command = readLine() {

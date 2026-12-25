@@ -120,7 +120,7 @@ class Observer {
       expect(down['sessionKeys'], name);
       await mouse(pointerOffset);
       moved = await read('$label held after pointer movement');
-      expect(moved['moves'], greaterThan(start['moves'] as int));
+      expect(moved['x'], greaterThan(start['x'] as int));
       expect(moved['session'], name);
       expect(moved['hid'], name);
       expect(moved['hidKeys'], name);
@@ -128,6 +128,7 @@ class Observer {
       await key(input.value, false);
     }
     final up = await read('$label released with pointer stationary');
+    expect(up['x'], moved['x']);
     expect(up['moves'], moved['moves']);
     if (mode == kKeyMapMode && name == 'Cmd') {
       await screenshot(up['window'] as int);
@@ -221,8 +222,12 @@ class Observer {
   }
 
   Future<void> run() async {
+    await Future<void>.delayed(const Duration(seconds: 3));
     await read('focus');
-    await Future<void>.delayed(const Duration(seconds: 1));
+    await mouse(-pointerOffset);
+    expect((await read('Positioned'))['overTarget'], true);
+    await mouse(-pointerOffset, type: 'down');
+    await mouse(-pointerOffset, type: 'up');
     expect((await read('Ready'))['focused'], true);
     if (Platform.environment['CONTROLS'] == 'true') return controls();
     for (final mode in [kKeyMapMode, kKeyTranslateMode]) {
@@ -241,11 +246,7 @@ class Observer {
     await key(cmd, false);
     checkUp('Cmd+Tab', await read('Cmd+Tab released'));
     record('Stale HID state after release: $stuck');
-    expect(
-      stuck,
-      isEmpty,
-      reason: 'A key-up must not require a later mouse event',
-    );
+    expect(stuck, isEmpty, reason: 'A key-up must not require a later mouse event');
   }
 }
 
@@ -255,10 +256,7 @@ Matcher endsWithValue(String expected) => predicate<List>(
     );
 
 Future<void> exercise() async {
-  await bind.mainInit(
-    appDir: Platform.environment['RUNNER_TEMP']!,
-    customClientConfig: '',
-  );
+  await bind.mainInit(appDir: Platform.environment['RUNNER_TEMP']!, customClientConfig: '');
   final session = DirectSession();
   await session.connect();
   try {
