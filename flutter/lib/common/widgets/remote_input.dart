@@ -196,6 +196,10 @@ class _RawTouchGestureDetectorRegionState
     }
   }
 
+  bool get _ignoreAndroidDoubleTap =>
+      ffiModel.isPeerAndroid &&
+      inputModel.shouldIgnoreTouchTap(_lastPosOfDoubleTapDown);
+
   onDoubleTapDown(TapDownDetails d) async {
     lastDeviceKind = d.kind;
     if (isNotTouchBasedDevice()) {
@@ -203,6 +207,7 @@ class _RawTouchGestureDetectorRegionState
     }
     if (handleTouch) {
       _lastPosOfDoubleTapDown = d.localPosition;
+      if (_ignoreAndroidDoubleTap) return;
       await ffi.cursorModel.move(d.localPosition.dx, d.localPosition.dy);
     } else {
       _lastTapDownPositionForMouseMode = d.localPosition;
@@ -210,7 +215,7 @@ class _RawTouchGestureDetectorRegionState
   }
 
   onDoubleTap() async {
-    if (isNotTouchBasedDevice()) {
+    if (isNotTouchBasedDevice() || _ignoreAndroidDoubleTap) {
       return;
     }
     if (ffiModel.touchMode && ffi.cursorModel.lastIsBlocked) {
