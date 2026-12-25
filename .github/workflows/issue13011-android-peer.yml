@@ -8,6 +8,7 @@ on:
       - e2e/13011/peer.py
       - e2e/13011/run.py
       - flutter/test/android_peer_13011_test.dart
+      - flutter/test/issue13011_android.dart
       - flutter/test/issue13011_ipad_pointer_test.dart
       - flutter/test/issue13011_mac.dart
       - flutter/test/issue13011_mouse.dart
@@ -23,7 +24,7 @@ concurrency:
 env:
   BASE: 36e587bdfff4bb1ece3cacb19e60fd0bca86a69c
   PREVIOUS: 4f279479fb5b1f5dba841986ccfdbc5eaf6d7ddf
-  SOURCE: d7c30fc29ace82c5a014e62df7c6beb92123eedc
+  SOURCE: 979d2ae5d3ebb453d7746e43bb273eab6bb909c8
   BRIDGE_RUN: '50647060481'
   BRIDGE_SHA256: 8f096fa75c62bfafa846f0f90cde1aeb331c22c54f155da95eb0b893d350e47d
   LINUX_SHA256: 351ad84e10042e061170287ef5332c9fd8d2c8a41596441ea1fefbc452f4f26f
