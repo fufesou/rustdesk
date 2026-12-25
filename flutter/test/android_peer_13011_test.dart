@@ -165,8 +165,19 @@ Future<void> verifyPinch(WidgetTester tester, AndroidSender sender) async {
   canvas.updateSize();
 }
 
-Future<void> verifyDuplicate(WidgetTester tester, AndroidSender sender) async {
+Future<void> verifyDuplicate(WidgetTester tester, AndroidSender sender,
+    {bool displaced = false}) async {
+  // Timing and distance from rustdesk/rustdesk#14515, comment 4039816623.
+  const delay = Duration(milliseconds: 537);
+  const displacement = Offset(-494, 0);
+  final echo = displaced ? clickPoint + displacement : clickPoint;
+  if (displaced) {
+    tester.view.physicalSize = viewport;
+    await tester.pump();
+    canvas.updateSize();
+  }
   final mouse = await hoverAndResize(tester);
+  expect(gFFI.cursorModel.getRemotePosInRect(echo), isNotNull);
   final target = gFFI.cursorModel.getRemotePosInRect(clickPoint)!;
   record('After resize: hover=$clickPoint, image under mouse=$target');
   sender.buttons.clear();
@@ -175,11 +186,18 @@ Future<void> verifyDuplicate(WidgetTester tester, AndroidSender sender) async {
   await tester.runAsync(() => Future<void>.delayed(buttonHold));
   await mouse.up();
   await tester.pump(frame);
-  await tester.runAsync(() => tester.tapAt(clickPoint));
+  await tester.runAsync(() async {
+    final remaining = delay - elapsed.elapsed;
+    if (displaced && remaining > Duration.zero) {
+      await Future<void>.delayed(remaining);
+    }
+    record('Touch at $echo after ${elapsed.elapsedMilliseconds}ms');
+    expect(elapsed.elapsed, lessThan(clickFilter));
+    await tester.tapAt(echo);
+  });
   await tester.pump(kDoubleTapTimeout);
-  expect(elapsed.elapsed, lessThan(clickFilter));
   final events = await observe(tester, 'duplicate');
-  record('Click and same-position touch: ${sender.buttons}');
+  record('Click and touch at $echo: ${sender.buttons}');
   expect(sender.buttons, ['left:down', 'left:up', if (previous) 'left:down']);
   if (previous) {
     expect(events, contains('LONG_PRESS'));
@@ -187,7 +205,9 @@ Future<void> verifyDuplicate(WidgetTester tester, AndroidSender sender) async {
     // Master auto-pans the image, but its cursor stays at the last hover.
     expectClick(events, master ? clickPoint : target);
   }
-  if (!master && !previous) await verifyHold(tester, mouse, sender);
+  if (!master && !previous && !displaced) {
+    await verifyHold(tester, mouse, sender);
+  }
   await mouse.removePointer();
 }
 
@@ -257,6 +277,7 @@ void main() {
       await touchThenTrackpad(tester, sender);
       await verifyPinch(tester, sender);
       await verifyDuplicate(tester, sender);
+      if (!previous) await verifyDuplicate(tester, sender, displaced: true);
       record('Completed Android receiver replay');
     } finally {
       await tester.pumpWidget(const SizedBox.shrink());
