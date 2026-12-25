@@ -2357,28 +2357,21 @@ class InputModel {
     }
 
     // Check ownership with the physical pointer before mapping the drag.
-    Point? pos;
     if (hadControl && buttons != 0 && !isViewOnly && keyboardPerm &&
         !parent.target!.ffiModel.touchMode) {
       final ffi = parent.target!;
       final m = ffi.cursorModel;
-      if (isMove) {
+      final rect = ffi.ffiModel.rect;
+      if (isMove || (rect != null && isPointInRect(m.offset, rect))) {
         final c = ffi.canvasModel;
-        final delta = lastMousePos - previous;
+        final delta = isMove ? lastMousePos - previous : Offset.zero;
         x = c.x + m.x * c.scale + delta.dx;
         y = c.y + m.y * c.scale + delta.dy;
-      } else {
-        final rect = ffi.ffiModel.rect;
-        final cursor = m.offset;
-        if (rect != null && isPointInRect(cursor, rect)) {
-          // The cursor is already in remote pixels. Skip pointer edge correction.
-          pos = Point(cursor.dx, cursor.dy);
-        } else if (type == kMouseEventTypeDown) {
-          m.moveLocal(x, y);
-        }
+      } else if (type == kMouseEventTypeDown) {
+        m.moveLocal(x, y);
       }
     }
-    pos ??= handlePointerDevicePos(
+    final pos = handlePointerDevicePos(
       kPointerEventKindMouse,
       x,
       y,
@@ -2568,11 +2561,15 @@ class InputModel {
     y /= canvas.scale;
     if (canvas.scale > 0 && canvas.scale < 1) {
       final step = 1.0 / canvas.scale - 1;
+      // A finger swipe can leave the cursor at the last remote pixel.
+      final iosMouse = isIOS &&
+          kind == kPointerEventKindMouse &&
+          !parent.target!.ffiModel.touchMode;
       if (nearRight) {
-        x += step;
+        x += iosMouse && x <= rect.width ? min(step, rect.width - x) : step;
       }
       if (nearBottom) {
-        y += step;
+        y += iosMouse && y <= rect.height ? min(step, rect.height - y) : step;
       }
     }
     x += rect.left;
