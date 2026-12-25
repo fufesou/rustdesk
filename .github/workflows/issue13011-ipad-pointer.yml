@@ -45,7 +45,7 @@ jobs:
             host: '1.4.2'
           - mode: mouse
             host: '1.5.5'
-            combined: 3c1d897ff6ace072b22fd672649fec41c6d0601f
+            combined: 4ba8af4bed35665340e9bb236443f577fa682f2e
     env:
       SOURCE: ${{ matrix.combined || 'cb6e1d70805375eef02c3d194a72154dcdaadf86' }}
       MODE: ${{ matrix.mode }}
