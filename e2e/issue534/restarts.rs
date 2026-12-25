@@ -123,6 +123,36 @@ fn callback_pause_with_early_packets() {
 }
 
 #[test]
+fn widely_spaced_batches_after_a_short_callback_pause() {
+    const PAUSE: usize = 95 * RATE / MILLIS;
+    const PERIOD: usize = SECONDS_PER_MINUTE * RATE;
+    const FRAMES: usize = DESKTOP_CALLBACK_FRAMES;
+    const EXTRA: usize = 2;
+    let mut stream = callbacks(FRAMES);
+    for pos in (0..RATE).step_by(FRAMES) {
+        if stream.sent * PACKET < pos + FRAMES {
+            stream.submit();
+        }
+        stream.consume();
+    }
+    for minute in 0..EVENTS {
+        for pos in (0..PERIOD).step_by(FRAMES) {
+            let early = if pos == 0 { EXTRA } else { 0 };
+            let due = SECOND + (minute * PERIOD + pos + PAUSE).div_ceil(PACKET) + early;
+            while stream.sent < due {
+                stream.submit();
+            }
+            stream.consume();
+            assert_ne!(stream.output.last(), Some(&0.0));
+        }
+        // A skipped packet advances the output marker and reduces the remaining lag.
+        let lag = stream.lag_ms();
+        println!("issue534 {LABEL} sparse minute={} lag_ms={lag}", minute + 1);
+        assert_eq!(lag, PAUSE.div_ceil(PACKET) * BLOCK_MS);
+    }
+}
+
+#[test]
 fn repeated_delays_with_early_arrivals() {
     for (delay, period) in [
         (100, 3_000),
