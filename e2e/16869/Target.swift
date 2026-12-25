@@ -54,6 +54,15 @@ final class Target {
         NSApp.activate(ignoringOtherApps: true)
     }
 
+    private func sendLocalShift(_ down: Bool) throws {
+        guard let source = CGEventSource(stateID: .hidSystemState),
+              let event = CGEvent(keyboardEventSource: source,
+                                  virtualKey: CGKeyCode(kVK_Shift), keyDown: down) else {
+            throw CocoaError(.featureUnsupported)
+        }
+        event.post(tap: .cghidEventTap)
+    }
+
     private func observe(_ event: NSEvent) {
         guard event.window == window else { return }
         let held = flags(CGEventFlags(rawValue: UInt64(event.modifierFlags.rawValue)))
@@ -68,6 +77,9 @@ final class Target {
 
     func sample(_ step: String) throws {
         if step == "focus" { focus() }
+        if step == "local-down" || step == "local-up" {
+            try sendLocalShift(step == "local-down")
+        }
         let hid: CGEventSourceStateID = .hidSystemState
         let session: CGEventSourceStateID = .combinedSessionState
         let hidFlags = flags(CGEventSource.flagsState(hid))

@@ -10,7 +10,7 @@ import 'package:flutter_hbb/generated_bridge.dart';
 import 'package:flutter_hbb/models/platform_model.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import 'runner_mouse_test.dart' show DirectSession;
+import 'runner_mouse_test.dart' show DirectSession, waitUntil;
 
 const settle = Duration(milliseconds: 300);
 const processTimeout = Duration(seconds: 10);
@@ -179,10 +179,52 @@ class Observer {
     }
   }
 
+  Future<void> privacy(bool enabled) async {
+    final id = gFFI.sessionId;
+    await bind.sessionTogglePrivacyMode(
+        sessionId: id, implKey: 'privacy_mode_impl_macos', on: enabled);
+    await waitUntil(
+        () => bind.sessionGetToggleOptionSync(sessionId: id, arg: 'privacy-mode') == enabled,
+        'Privacy mode did not switch to $enabled');
+    record('Privacy mode confirmed $enabled');
+  }
+
+  Future<void> controls() async {
+    await setMode(kKeyLegacyMode);
+    await key(letter, true);
+    await key(letter, false);
+    expect((await read('Legacy G'))['letters'], endsWithValue(''));
+    await setMode(kKeyMapMode);
+    await read('local-down');
+    try {
+      await Future<void>.delayed(settle);
+      expect((await read('Independent Shift'))['hid'], 'Shift');
+      await key(cmd, true);
+      final both = await read('Local Shift and remote Cmd');
+      await key(cmd, false);
+      final after = await read('Only remote Cmd released');
+      expect(both['session'], 'Cmd+Shift');
+      expect(after['hid'], 'Shift');
+      expect(after['session'], 'Shift');
+    } finally {
+      await read('local-up');
+      await Future<void>.delayed(settle);
+    }
+    checkUp('independent input', await read('Both released'));
+    try {
+      await privacy(true);
+      await single('Privacy mode', modifiers.entries.first);
+    } finally {
+      await privacy(false);
+    }
+    expect(stuck, isEmpty);
+  }
+
   Future<void> run() async {
     await read('focus');
     await Future<void>.delayed(const Duration(seconds: 1));
     expect((await read('Ready'))['focused'], true);
+    if (Platform.environment['CONTROLS'] == 'true') return controls();
     for (final mode in [kKeyMapMode, kKeyTranslateMode]) {
       await setMode(mode);
       for (final modifier in modifiers.entries) {

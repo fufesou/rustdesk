@@ -97,15 +97,20 @@ jobs:
           retention-days: 7
 
   session:
-    if: github.repository == 'fufesou/rustdesk' && (contains(github.event.head_commit.message, '[release]') || contains(github.event.head_commit.message, '[session]'))
+    needs: build
+    if: >-
+      !cancelled() && (needs.build.result == 'success' || needs.build.result == 'skipped') &&
+      github.repository == 'fufesou/rustdesk' &&
+      (contains(github.event.head_commit.message, '[release]') || contains(github.event.head_commit.message, '[session]'))
     runs-on: ${{ contains(github.event.head_commit.message, '[intel]') && 'macos-15-intel' || 'macos-26' }}
     timeout-minutes: 25
     env:
       CASE: ${{ contains(github.event.head_commit.message, '[release]') && '1.5.5' || 'master' }}
       HOST_VERSION: '1.5.5'
+      CONTROLS: ${{ contains(github.event.head_commit.message, '[controls]') }}
       RESULTS: ${{ github.workspace }}/results.txt
       TARGET: ${{ github.workspace }}/input-target
-      BUILD_RUN: '51742209557'
+      BUILD_RUN: ${{ needs.build.result == 'success' && github.run_id || '51742209557' }}
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
         with:
