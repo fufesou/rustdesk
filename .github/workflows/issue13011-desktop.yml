@@ -22,8 +22,8 @@ defaults:
     shell: bash
 
 env:
-  BASE: 024d2def16a17e120197edcfcf7d0a4df330b253
-  SOURCE: 2da8ba02297d28532d56c9bc169624824580e5fc
+  BASE: 36e587bdfff4bb1ece3cacb19e60fd0bca86a69c
+  SOURCE: d7c30fc29ace82c5a014e62df7c6beb92123eedc
   BRIDGE_RUN: '50647060481'
   BRIDGE_SHA256: 8f096fa75c62bfafa846f0f90cde1aeb331c22c54f155da95eb0b893d350e47d
   HOST_VERSION: '1.5.5'
