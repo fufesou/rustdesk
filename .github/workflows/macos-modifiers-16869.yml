@@ -21,7 +21,7 @@ env:
 jobs:
   build:
     if: github.repository == 'fufesou/rustdesk' && contains(github.event.head_commit.message, '[build]')
-    runs-on: &mac-image ${{ contains(github.event.head_commit.message, '[intel]') && 'macos-26-intel' || 'macos-26' }}
+    runs-on: ${{ contains(github.event.head_commit.message, '[intel]') && 'macos-26-intel' || 'macos-26' }}
     timeout-minutes: 90
     outputs:
       sha256: ${{ steps.package.outputs.sha256 }}
@@ -108,23 +108,20 @@ jobs:
       !cancelled() && (needs.build.result == 'success' || needs.build.result == 'skipped') &&
       github.repository == 'fufesou/rustdesk' &&
       (contains(github.event.head_commit.message, '[release]') || contains(github.event.head_commit.message, '[session]'))
-    runs-on: ${{ contains(github.event.head_commit.message, '[macos15]') && 'macos-15' || 'macos-26' }}
+    runs-on: ${{ contains(github.event.head_commit.message, '[intel]') && 'macos-26-intel' || contains(github.event.head_commit.message, '[macos15]') && 'macos-15' || 'macos-26' }}
     timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
-        check: [modifiers]
+        check: ${{ fromJSON(contains(github.event.head_commit.message, '[disconnect]') && '["disconnect"]' || '["modifiers","controls","disconnect"]') }}
     env:
       CASE: ${{ contains(github.event.head_commit.message, '[release]') && '1.5.5' || contains(github.event.head_commit.message, '[master]') && 'master' || 'fix' }}
       HOST_VERSION: '1.5.5'
-      TEST_FILE: test/macos_modifiers_16869_test.dart
+      RUSTDESK_E2E_16869: ${{ matrix.check }}
+      CONTROLS: ${{ matrix.check == 'controls' }}
+      TEST_FILE: ${{ matrix.check == 'disconnect' && 'test/macos_disconnect_16869_test.dart' || 'test/macos_modifiers_16869_test.dart' }}
       RESULTS: ${{ github.workspace }}/results.txt
       TARGET: ${{ github.workspace }}/input-target
-      BUILD_RUN: ${{ needs.build.result == 'success' && github.run_id || contains(github.event.head_commit.message, '[master]') && '51742209557' || '51748629502' }}
-      HOST_SHA256: >-
-        ${{ needs.build.result == 'success' && needs.build.outputs.sha256 ||
-        contains(github.event.head_commit.message, '[master]') && 'e8447861e1add5de348f9cd385d197224e1e4fc1dc6a8c64a0b5e358e5f384a9' ||
-        'aebd691b8c25f0914a499876341c20b15ced1677ff1ce22d145f443aec8a72f5' }}
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
         with:
@@ -170,6 +167,25 @@ jobs:
           test -f "$lib"
           echo "LIBRARY=$lib" >> "$GITHUB_ENV"
           if [[ "$CASE" == 1.5.5 ]]; then echo "HOST=$contents/MacOS/RustDesk" >> "$GITHUB_ENV"; fi
+      - name: Select a host built for this runner
+        if: env.CASE != '1.5.5'
+        env:
+          BUILD_RESULT: ${{ needs.build.result }}
+          BUILD_DIGEST: ${{ needs.build.outputs.sha256 }}
+        run: |
+          if [[ "$BUILD_RESULT" == success ]]; then
+            run="$GITHUB_RUN_ID"
+            digest="${BUILD_DIGEST:?Missing host build digest}"
+          else
+            case "$RUNNER_ARCH/$CASE" in
+              X64/fix) run=51747431957; digest=fdb9baa3b59913310f0ce027f9c42a68675e2ffa239c0986ae1435f2d62c0267 ;;
+              ARM64/master) run=51742209557; digest=e8447861e1add5de348f9cd385d197224e1e4fc1dc6a8c64a0b5e358e5f384a9 ;;
+              ARM64/fix) run=51748629502; digest=aebd691b8c25f0914a499876341c20b15ced1677ff1ce22d145f443aec8a72f5 ;;
+              *) echo "No pinned host for $RUNNER_ARCH/$CASE. Use [build] [session]."; exit 1 ;;
+            esac
+          fi
+          echo "BUILD_RUN=$run" >> "$GITHUB_ENV"
+          echo "HOST_SHA256=$digest" >> "$GITHUB_ENV"
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         if: env.CASE != '1.5.5'
         with:
@@ -186,13 +202,14 @@ jobs:
           shasum -a 256 RustDesk.zip | tee -a "$RESULTS"
           ditto -x -k RustDesk.zip .
           test -x RustDesk.app/Contents/MacOS/RustDesk
+          test "$(lipo -archs RustDesk.app/Contents/MacOS/RustDesk)" = "$(uname -m)"
           echo "HOST=$PWD/RustDesk.app/Contents/MacOS/RustDesk" >> "$GITHUB_ENV"
       - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2
         with: {channel: stable, flutter-version: '3.44.9'}
       - name: Prepare the direct-session fixture
         run: |
           cp fixture/e2e/mouse_test.dart app/flutter/test/runner_mouse_test.dart
-          cp fixture/e2e/cadence.dart flutter/test/macos_{modifiers,disconnect}_16869_test.dart app/flutter/test/
+          cp fixture/e2e/cadence.dart flutter/test/*16869*.dart app/flutter/test/
           if ! command -v gsed; then brew install gnu-sed; fi
           cd app
           PATH="$(brew --prefix gnu-sed)/libexec/gnubin:$PATH" bash .github/patches/apply_flutter_3.44_source_patches.sh
@@ -212,13 +229,8 @@ jobs:
           env = dict(os.environ, TRACE_DIR=str(TRACE))
           command = ['flutter', '--no-version-check', 'test', '--no-pub',
                      '-r', 'expanded', env['TEST_FILE']]
-          with host():
-              for controls in ('false', 'true'):
-                  with (ROOT / 'controller.log').open('wb') as log:
-                      result = subprocess.run(command, env=dict(env, CONTROLS=controls),
-                                              stdout=log, stderr=subprocess.STDOUT, timeout=180)
-                  if result.returncode:
-                      break
+          with host(), (ROOT / 'controller.log').open('wb') as log:
+              result = subprocess.run(command, env=env, stdout=log, stderr=subprocess.STDOUT, timeout=180)
           if result.returncode:
               hints = ('Error:', 'Expected:', 'Actual:', 'Exception:', 'Bad state:', 'MissingPlugin',
                        'Failed to load', 'Timeout', '16869_test.dart:', 'MOUSE direct',
