@@ -1748,7 +1748,8 @@ class InputModel {
     if (isIOS && e.scale != _lastScale) {
       final canvas = parent.target!.canvasModel;
       const localPeers = {kPeerPlatformMacOS, kPeerPlatformLinux};
-      final localOnly = isViewOnly || peerPlatform == kPeerPlatformAndroid;
+      final localOnly =
+          isViewOnly || !keyboardPerm || peerPlatform == kPeerPlatformAndroid;
       if (!canvas.locked && (localOnly || localPeers.contains(peerPlatform))) {
         final view = WidgetsBinding.instance.platformDispatcher.views.first;
         final inset = MediaQueryData.fromView(view).padding.topLeft;
@@ -2054,18 +2055,6 @@ class InputModel {
     if (isDesktop || isWebDesktop) {
       return event.position;
     }
-    if (isIOS && event is! PointerHoverEvent && !isViewOnly && keyboardPerm) {
-      final ffi = parent.target!;
-      final m = ffi.cursorModel;
-      // After a pinch, either the mouse or the cursor can be in a margin.
-      final useCursor = event is PointerMoveEvent ||
-          (_pointerMovedAfterEnter &&
-              ffi.ffiModel.rect?.contains(m.offset) == true);
-      if (useCursor && !ffi.ffiModel.touchMode && m.gotMouseControl) {
-        final c = ffi.canvasModel;
-        return Offset(c.x, c.y) + Offset(m.x, m.y) * c.scale + event.localDelta;
-      }
-    }
     final mediaData = MediaQueryData.fromView(
         WidgetsBinding.instance.platformDispatcher.views.first);
     final adjustY = parent.target?.canvasModel.getAdjustY() ?? 0.0;
@@ -2334,6 +2323,8 @@ class InputModel {
         _pressedMouseButtons & buttons != 0;
     double x = offset.dx;
     double y = max(0.0, offset.dy);
+    final previous = lastMousePos;
+    final hadControl = isIOS && parent.target!.cursorModel.gotMouseControl;
     // Cursor ownership may change between a forwarded down and its up.
     if (_checkPeerControlProtected(x, y) && !isMatchingMouseUp) {
       return null;
@@ -2363,6 +2354,20 @@ class InputModel {
       refreshMousePos();
     }
 
+    // Check ownership with the physical pointer before mapping the drag.
+    if (hadControl && buttons != 0 && !isViewOnly && keyboardPerm &&
+        !parent.target!.ffiModel.touchMode) {
+      final ffi = parent.target!;
+      final m = ffi.cursorModel;
+      if (isMove || ffi.ffiModel.rect?.contains(m.offset) == true) {
+        final c = ffi.canvasModel;
+        final delta = isMove ? lastMousePos - previous : Offset.zero;
+        x = c.x + m.x * c.scale + delta.dx;
+        y = c.y + m.y * c.scale + delta.dy;
+      } else if (type == kMouseEventTypeDown) {
+        m.moveLocal(x, y);
+      }
+    }
     final pos = handlePointerDevicePos(
       kPointerEventKindMouse,
       x,
