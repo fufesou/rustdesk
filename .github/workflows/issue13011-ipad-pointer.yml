@@ -9,6 +9,7 @@ on:
       - flutter/test/issue13011_ipad_pointer_test.dart
       - flutter/test/issue13011_mac.dart
       - flutter/test/issue13011_mouse.dart
+      - flutter/test/issue13011_windows_test.dart
 
 permissions:
   actions: read
@@ -19,7 +20,6 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  SOURCE: 979d2ae5d3ebb453d7746e43bb273eab6bb909c8
   BRIDGE_SOURCE: 0d0ed8b3ebaffb79f996c24dd583f84fc1c8ce37
   BRIDGE_RUN: '50647060481'
   BRIDGE_SHA256: 8f096fa75c62bfafa846f0f90cde1aeb331c22c54f155da95eb0b893d350e47d
@@ -29,19 +29,25 @@ env:
 
 jobs:
   replay:
-    name: Flutter iOS input in ${{ matrix.mode }} mode to macOS ${{ matrix.host }}
+    name: Flutter iOS input in ${{ matrix.mode }} mode to macOS ${{ matrix.host }}${{ matrix.combined && ' (combined)' || '' }}
     if: github.repository == 'fufesou/rustdesk'
     runs-on: macos-26-intel
     timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
-        mode: [mouse, touch]
-        host: ['1.5.5']
         include:
           - mode: mouse
+            host: '1.5.5'
+          - mode: touch
+            host: '1.5.5'
+          - mode: mouse
             host: '1.4.2'
+          - mode: mouse
+            host: '1.5.5'
+            combined: 3c1d897ff6ace072b22fd672649fec41c6d0601f
     env:
+      SOURCE: ${{ matrix.combined || 'cb6e1d70805375eef02c3d194a72154dcdaadf86' }}
       MODE: ${{ matrix.mode }}
       HOST_VERSION: ${{ matrix.host }}
       RESULTS: ${{ github.workspace }}/measurements.txt
@@ -110,6 +116,15 @@ jobs:
         timeout-minutes: 4
         run: python3 -u e2e/13011/run.py
 
+      # run.py selects the iOS controller paths in app/flutter.
+      - name: Check Windows endpoint packets and iPad gesture handling
+        if: matrix.mode == 'mouse' && matrix.host == '1.5.5'
+        run: |
+          cp flutter/test/issue13011_windows_test.dart app/flutter/test/
+          cd app/flutter
+          flutter --no-version-check test --no-pub --timeout 60s -r expanded \
+            test/issue13011_windows_test.dart test/floating_mouse_cursor_offset_test.dart
+
       - name: Summarize the measurements
         if: always()
         run: |
@@ -120,7 +135,7 @@ jobs:
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         if: always()
         with:
-          name: issue13011-${{ matrix.mode }}-${{ matrix.host }}-attempt-${{ github.run_attempt }}
+          name: issue13011-${{ matrix.mode }}-${{ matrix.host }}${{ matrix.combined && '-combined' || '' }}-attempt-${{ github.run_attempt }}
           path: |
             ${{ env.RESULTS }}
             ${{ github.workspace }}/pinch.png
