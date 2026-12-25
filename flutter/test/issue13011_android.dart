@@ -58,3 +58,88 @@ Future<void> _advance(WidgetTester tester, Duration duration) async {
   await tester.runAsync(() => Future<void>.delayed(duration));
   await tester.pump(duration);
 }
+
+const _fingerHold = Duration(milliseconds: 50);
+
+Future<void> _fingerTap(WidgetTester tester) async {
+  final finger = await tester.runAsync(() => tester.startGesture(center));
+  await _advance(tester, _fingerHold);
+  await tester.runAsync(() => finger!.up());
+}
+
+Future<Stopwatch> _mouseClickBeforeEcho(
+    WidgetTester tester, TestGesture mouse) async {
+  const mouseHold = Duration(milliseconds: 60);
+  const echoDelay = Duration(milliseconds: 537);
+  final age = Stopwatch()..start();
+  await mouse.down(clickPoint);
+  await _advance(tester, mouseHold);
+  await mouse.up();
+  await _advance(tester, echoDelay - mouseHold);
+  return age;
+}
+
+Future<void> verifyPostEchoTap(
+    WidgetTester tester, AndroidSender sender) async {
+  const short = Duration(milliseconds: 200);
+  const long = Duration(milliseconds: 400);
+  const displaced = Offset(26, 340);
+  for (final (echo, gap) in [
+    (null, short),
+    (displaced, long),
+    (displaced, short),
+    (center - increment, short)
+  ]) {
+    tester.view.physicalSize = viewport;
+    await tester.pump();
+    canvas.updateSize();
+    final mouse = await hoverAndResize(tester);
+    canvas.update(0, 0, initialScale);
+    await tester.pump();
+    final age = await _mouseClickBeforeEcho(tester, mouse);
+    sender.mouse.clear();
+    sender.buttons.clear();
+    final early = age.elapsedMilliseconds;
+    if (echo != null) {
+      expect(early, lessThan(clickFilter.inMilliseconds));
+      await tester.runAsync(() => tester.tapAt(echo));
+    }
+    await _advance(tester, gap);
+    final late = age.elapsedMilliseconds;
+    expect(late, greaterThan(clickFilter.inMilliseconds));
+    expect(sender.mouse, isEmpty);
+    await _fingerTap(tester);
+    if (gap == short && echo != null) {
+      expect(age.elapsedMilliseconds - early,
+          lessThan(kDoubleTapTimeout.inMilliseconds));
+    }
+    await tester.pump(kDoubleTapTimeout + kPressTimeout);
+    final events = await observe(tester, 'duplicate');
+    record(
+        'Post-echo tap echo=$echo gap=${gap.inMilliseconds} ages=$early/$late '
+        'packets=${sender.mouse} host=$events');
+    await mouse.removePointer();
+    expectClick(events.take(3).toList(), clickPoint);
+    if (master) {
+      expect(sender.mouse, isEmpty);
+      expect(events, hasLength(3));
+    } else {
+      expect(sender.buttons, ['left:down', 'left:up']);
+      expectClick(events.skip(3).toList(), center);
+    }
+  }
+}
+
+Future<void> verifyFingerDoubleTap(
+    WidgetTester tester, AndroidSender sender) async {
+  sender.buttons.clear();
+  await _fingerTap(tester);
+  await _advance(tester, kPressTimeout);
+  await _fingerTap(tester);
+  await tester.pump(kDoubleTapTimeout + kPressTimeout);
+  final events = await observe(tester, 'duplicate');
+  record('Finger double tap: ${sender.buttons} host=$events');
+  expect(sender.buttons, ['left:down', 'left:up', 'left:down', 'left:up']);
+  expectClick(events.take(3).toList(), center);
+  expectClick(events.skip(3).toList(), center);
+}

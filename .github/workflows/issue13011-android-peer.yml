@@ -24,7 +24,6 @@ concurrency:
 env:
   BASE: 36e587bdfff4bb1ece3cacb19e60fd0bca86a69c
   PREVIOUS: 4f279479fb5b1f5dba841986ccfdbc5eaf6d7ddf
-  SOURCE: b7dca84b1f17b3bacdea7c13eb8a6e46ac79dd13
   BRIDGE_RUN: '50647060481'
   BRIDGE_SHA256: 8f096fa75c62bfafa846f0f90cde1aeb331c22c54f155da95eb0b893d350e47d
   LINUX_SHA256: 351ad84e10042e061170287ef5332c9fd8d2c8a41596441ea1fefbc452f4f26f
@@ -32,7 +31,7 @@ env:
 jobs:
   receiver:
     if: github.repository == 'fufesou/rustdesk'
-    name: Flutter iOS input to Android ${{ matrix.version }}
+    name: Flutter iOS input to Android ${{ matrix.version }}${{ matrix.combined && ' (combined)' || '' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     strategy:
@@ -45,7 +44,12 @@ jobs:
           - version: '1.5.5'
             cpu: x86_64
             sha: 45d7a83502ef6db51bb59f3e513b4ed074b88ec9fd6750a3b24c294d2fe8673b
+          - version: '1.5.5'
+            cpu: x86_64
+            sha: 45d7a83502ef6db51bb59f3e513b4ed074b88ec9fd6750a3b24c294d2fe8673b
+            combined: c0e7d92438ff4e608894932f52162df86f3d8ecf
     env:
+      SOURCE: ${{ matrix.combined || 'aa54667bbf172d010265b013eb1dbe3d14df9d2d' }}
       HOST_VERSION: ${{ matrix.version }}
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
