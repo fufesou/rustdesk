@@ -15,7 +15,7 @@ defaults:
 env:
   BRIDGE_SOURCE: c73b624d422036047cab7e3b6b0b67e624806423
   BRIDGE_RUN: '51724986427'
-  SOURCE: c73b624d422036047cab7e3b6b0b67e624806423
+  SOURCE: fff61dd52a057c9871df2bd7b09abe46ce0e4160
   HOMEBREW_NO_AUTO_UPDATE: '1'
 
 jobs:
@@ -113,14 +113,14 @@ jobs:
       matrix:
         check: ${{ fromJSON(contains(github.event.head_commit.message, '[disconnect]') && '["disconnect"]' || '["modifiers","controls","disconnect"]') }}
     env:
-      CASE: ${{ contains(github.event.head_commit.message, '[release]') && '1.5.5' || 'master' }}
+      CASE: ${{ contains(github.event.head_commit.message, '[release]') && '1.5.5' || 'fix' }}
       HOST_VERSION: '1.5.5'
       CONTROLS: ${{ matrix.check == 'controls' }}
       TEST_FILE: ${{ matrix.check == 'disconnect' && 'test/macos_disconnect_16869_test.dart' || 'test/macos_modifiers_16869_test.dart' }}
       RESULTS: ${{ github.workspace }}/results.txt
       TARGET: ${{ github.workspace }}/input-target
-      BUILD_RUN: ${{ needs.build.result == 'success' && github.run_id || '51747237019' }}
-      HOST_SHA256: ${{ needs.build.result == 'success' && needs.build.outputs.sha256 || 'd606fde7d7c0940e1963a13d29f18f5a69ac142ac53296a0275793f0bd77c245' }}
+      BUILD_RUN: ${{ needs.build.result == 'success' && github.run_id || '51747431957' }}
+      HOST_SHA256: ${{ needs.build.result == 'success' && needs.build.outputs.sha256 || 'fdb9baa3b59913310f0ce027f9c42a68675e2ffa239c0986ae1435f2d62c0267' }}
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
         with:
