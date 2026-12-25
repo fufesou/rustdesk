@@ -1919,10 +1919,9 @@ class InputModel {
   /// of a recent mouse event (iOS Magic Mouse issue).
   bool shouldIgnoreTouchTap(ui.Offset pos) {
     if (!isIOS) return false;
-    // Android starts the press on touch-down. Honor a switch back to touch.
-    if (peerPlatform == kPeerPlatformAndroid && !isPhysicalMouse.value) {
-      return false;
-    }
+    // Android presses on touch-down. Keep that decision if the mouse hovers
+    // before tap-up or the duplicate window expires.
+    if (peerPlatform == kPeerPlatformAndroid) return _lastMouseDownTimeMs != 0;
     final nowMs = DateTime.now().millisecondsSinceEpoch;
     final dt = nowMs - _lastMouseDownTimeMs;
     final distance = (_lastMouseDownPos - pos).distance;
@@ -1972,6 +1971,9 @@ class InputModel {
       // Ignore duplicate touch events that follow a recent mouse click (iOS Magic Mouse issue).
       if (isPhysicalMouse.value && _shouldIgnoreTouchAfterMouse(nowMs)) {
         return;
+      }
+      if (isIOS && peerPlatform == kPeerPlatformAndroid) {
+        _lastMouseDownTimeMs = 0;
       }
       if (isPhysicalMouse.value) {
         isPhysicalMouse.value = false;
@@ -2355,20 +2357,28 @@ class InputModel {
     }
 
     // Check ownership with the physical pointer before mapping the drag.
+    Point? pos;
     if (hadControl && buttons != 0 && !isViewOnly && keyboardPerm &&
         !parent.target!.ffiModel.touchMode) {
       final ffi = parent.target!;
       final m = ffi.cursorModel;
-      if (isMove || ffi.ffiModel.rect?.contains(m.offset) == true) {
+      if (isMove) {
         final c = ffi.canvasModel;
-        final delta = isMove ? lastMousePos - previous : Offset.zero;
+        final delta = lastMousePos - previous;
         x = c.x + m.x * c.scale + delta.dx;
         y = c.y + m.y * c.scale + delta.dy;
-      } else if (type == kMouseEventTypeDown) {
-        m.moveLocal(x, y);
+      } else {
+        final rect = ffi.ffiModel.rect;
+        final cursor = m.offset;
+        if (rect != null && isPointInRect(cursor, rect)) {
+          // The cursor is already in remote pixels. Skip pointer edge correction.
+          pos = Point(cursor.dx, cursor.dy);
+        } else if (type == kMouseEventTypeDown) {
+          m.moveLocal(x, y);
+        }
       }
     }
-    final pos = handlePointerDevicePos(
+    pos ??= handlePointerDevicePos(
       kPointerEventKindMouse,
       x,
       y,
