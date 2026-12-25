@@ -15,7 +15,7 @@ defaults:
 env:
   BRIDGE_SOURCE: c73b624d422036047cab7e3b6b0b67e624806423
   BRIDGE_RUN: '51724986427'
-  SOURCE: 8fb3cfc846f36ec0c4d9b42a0208fd3a007eb36c
+  SOURCE: fff61dd52a057c9871df2bd7b09abe46ce0e4160
   HOMEBREW_NO_AUTO_UPDATE: '1'
 
 jobs:
@@ -23,6 +23,8 @@ jobs:
     if: github.repository == 'fufesou/rustdesk' && contains(github.event.head_commit.message, '[build]')
     runs-on: &mac-image ${{ contains(github.event.head_commit.message, '[intel]') && 'macos-26-intel' || 'macos-26' }}
     timeout-minutes: 90
+    outputs:
+      sha256: ${{ steps.package.outputs.sha256 }}
     env:
       VCPKG_DEFAULT_HOST_TRIPLET: ${{ contains(github.event.head_commit.message, '[intel]') && 'x64-osx' || 'arm64-osx' }}
       MACOSX_DEPLOYMENT_TARGET: '12.3'
@@ -73,6 +75,7 @@ jobs:
         with:
           name: ${{ runner.arch == 'X64' && 'x86_64-apple-darwin' || 'aarch64-apple-darwin' }}
       - name: Build the native RustDesk app with the release features
+        id: package
         env:
           VCPKG_BINARY_SOURCES: ${{ steps.cache.outputs.binary-sources }}
         run: |
@@ -89,6 +92,7 @@ jobs:
           test "$(lipo -archs "$bundle/Contents/MacOS/RustDesk")" = "$(uname -m)"
           ditto -c -k --keepParent "$bundle" "$RUNNER_TEMP/RustDesk.zip"
           shasum -a 256 "$RUNNER_TEMP/RustDesk.zip" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "sha256=$(shasum -a 256 "$RUNNER_TEMP/RustDesk.zip" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: macos-host-${{ env.SOURCE }}
@@ -109,12 +113,13 @@ jobs:
       matrix:
         check: [modifiers, controls]
     env:
-      CASE: ${{ contains(github.event.head_commit.message, '[release]') && '1.5.5' || 'master' }}
+      CASE: ${{ contains(github.event.head_commit.message, '[release]') && '1.5.5' || 'fix' }}
       HOST_VERSION: '1.5.5'
       CONTROLS: ${{ matrix.check == 'controls' }}
       RESULTS: ${{ github.workspace }}/results.txt
       TARGET: ${{ github.workspace }}/input-target
-      BUILD_RUN: ${{ needs.build.result == 'success' && github.run_id || '51742209557' }}
+      BUILD_RUN: ${{ github.run_id }}
+      HOST_SHA256: ${{ needs.build.outputs.sha256 }}
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
         with:
@@ -172,7 +177,7 @@ jobs:
         run: |
           cd "$RUNNER_TEMP"
           echo "Host $SOURCE from build $BUILD_RUN" | tee -a "$RESULTS"
-          echo 'e8447861e1add5de348f9cd385d197224e1e4fc1dc6a8c64a0b5e358e5f384a9  RustDesk.zip' | shasum -a 256 -c -
+          echo "$HOST_SHA256  RustDesk.zip" | shasum -a 256 -c -
           shasum -a 256 RustDesk.zip | tee -a "$RESULTS"
           ditto -x -k RustDesk.zip .
           test -x RustDesk.app/Contents/MacOS/RustDesk
