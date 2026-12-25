@@ -1,0 +1,60 @@
+part of 'android_peer_13011_test.dart';
+
+// Replay two displaced contacts after the second mouse-up. The timing comes
+// from the desktop replay. A physical iPad to Android trace is still needed.
+Future<void> verifyEchoPair(WidgetTester tester, AndroidSender sender) async {
+  tester.view.physicalSize = viewport;
+  await tester.pump();
+  canvas.updateSize();
+  final mouse = await hoverAndResize(tester);
+  final echo = clickPoint - const Offset(494, 0);
+  expect(gFFI.cursorModel.getRemotePosInRect(echo), isNotNull);
+  sender.buttons.clear();
+  sender.mouse.clear();
+  const hold = Duration(milliseconds: 82);
+  const between = Duration(milliseconds: 48);
+  const first = Duration(milliseconds: 325);
+  const second = Duration(milliseconds: 455);
+  final sinceDown = Stopwatch();
+  for (var i = 0; i < 2; i++) {
+    if (i > 0) await _advance(tester, between);
+    sinceDown
+      ..reset()
+      ..start();
+    final press =
+        await tester.startGesture(clickPoint, kind: PointerDeviceKind.mouse);
+    await _advance(tester, hold);
+    await press.up();
+  }
+  final sinceUp = Stopwatch()..start();
+  expect(sender.buttons, ['left:down', 'left:up', 'left:down', 'left:up']);
+  final afterMouse = sender.mouse.length;
+  var last = Duration.zero;
+  for (final at in [first, second]) {
+    final remaining = at - sinceUp.elapsed;
+    if (remaining > Duration.zero) {
+      await tester.runAsync(() => Future<void>.delayed(remaining));
+    }
+    await tester.pump(at - last);
+    last = at;
+    record('Echo at $echo, ${sinceUp.elapsedMilliseconds}ms after up, '
+        '${sinceDown.elapsedMilliseconds}ms after down');
+    expect(sinceDown.elapsed, lessThan(clickFilter));
+    await tester.runAsync(() => tester.tapAt(echo));
+  }
+  await tester.pump(kDoubleTapTimeout + frame);
+  final events = await observe(tester, 'duplicate');
+  final extra = sender.mouse.skip(afterMouse).toList();
+  record('Controller packets after mouse-up: $extra');
+  record('Android double-click and two echoes: $events');
+  await mouse.removePointer();
+  expect(extra, isEmpty);
+  expectClick(events.take(3).toList(), clickPoint);
+  expectClick(events.skip(3).toList(), clickPoint);
+}
+
+// The mouse filter uses wall time, while the gesture timers use Flutter time.
+Future<void> _advance(WidgetTester tester, Duration duration) async {
+  await tester.runAsync(() => Future<void>.delayed(duration));
+  await tester.pump(duration);
+}

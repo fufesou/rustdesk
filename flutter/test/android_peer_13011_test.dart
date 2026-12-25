@@ -12,6 +12,8 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'issue13011_ipad_pointer_test.dart' hide main;
 
+part 'issue13011_android.dart';
+
 const settle = Duration(milliseconds: 2000);
 const midScale = (initialScale + trackpadScale) / 2;
 const tolerance = 2;
@@ -277,7 +279,10 @@ void main() {
       await touchThenTrackpad(tester, sender);
       await verifyPinch(tester, sender);
       await verifyDuplicate(tester, sender);
-      if (!previous) await verifyDuplicate(tester, sender, displaced: true);
+      if (!previous) {
+        await verifyDuplicate(tester, sender, displaced: true);
+        await verifyEchoPair(tester, sender);
+      }
       record('Completed Android receiver replay');
     } finally {
       await tester.pumpWidget(const SizedBox.shrink());

@@ -58,7 +58,8 @@ def setup():
     native.write_text(replace_once(native.read_text(), "isLinux_ = Platform.isLinux;", "isLinux_ = false;"))
     common = FLUTTER / "test" / TEST
     common.write_text(replace_once(common.read_text(), "127.0.0.1:21118", f"127.0.0.1:{port}"))
-    (FLUTTER / "test" / CLIENT).write_bytes((ROOT / "flutter/test" / CLIENT).read_bytes())
+    for name in (CLIENT, "issue13011_android.dart"):
+        (FLUTTER / "test" / name).write_bytes((ROOT / "flutter/test" / name).read_bytes())
 
 
 def replay(label):
