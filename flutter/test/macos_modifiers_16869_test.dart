@@ -1,5 +1,3 @@
-import 'dart:io';
-
 import 'package:flutter/services.dart';
 import 'package:flutter_hbb/common.dart';
 import 'package:flutter_hbb/consts.dart';
@@ -11,7 +9,8 @@ import 'macos_16869.dart';
 extension ModifierChecks on Observer {
   Future<void> single(String mode, MapEntry<String, PhysicalKeyboardKey> input) async {
     final name = input.key;
-    final label = '$mode $name';
+    final keyName = rightModifiers[name] == input.value ? 'Right $name' : name;
+    final label = '$mode $keyName';
     await mouse(-pointerOffset);
     final start = await read('$label start');
     expect(start['hid'], '');
@@ -21,19 +20,19 @@ extension ModifierChecks on Observer {
     try {
       final down = await read('$label down');
       expect(down['session'], name);
-      expect(down['sessionKeys'], name);
+      expect(down['sessionKeys'], keyName);
       await mouse(pointerOffset);
       moved = await read('$label held after pointer movement');
       expect(moved['x'], greaterThan(start['x'] as int));
       expect(moved['session'], name);
       expect(moved['hid'], name);
-      expect(moved['hidKeys'], name);
+      expect(moved['sessionKeys'], keyName);
+      expect(moved['hidKeys'], keyName);
     } finally {
       await key(input.value, false);
     }
     final up = await read('$label released with pointer stationary');
-    expect(up['x'], moved['x']);
-    expect(up['moves'], moved['moves']);
+    checkStationary(moved, up);
     if (mode == kKeyMapMode && name == 'Cmd') {
       await screenshot(up['window'] as int);
     }
@@ -44,23 +43,31 @@ extension ModifierChecks on Observer {
     expect(cleared['hidKeys'], '');
   }
 
-  Future<void> shortcut() async {
+  Future<void> shortcut({required bool releaseCmdFirst}) async {
+    final remaining = releaseCmdFirst ? 'Shift' : 'Cmd';
+    final label = 'Cmd+Shift+G keeping $remaining';
     await key(cmd, true);
     await key(shift, true);
     await mouse(pointerOffset);
     await key(letter, true);
     final combo = await read('Cmd+Shift+G');
     await key(letter, false);
-    await key(shift, false);
-    final partial = await read('Shift released with Cmd held');
-    await key(cmd, false);
-    final up = await read('Cmd+Shift+G released');
+    await key(releaseCmdFirst ? cmd : shift, false);
+    final partial = await read(label);
+    await key(releaseCmdFirst ? shift : cmd, false);
+    final up = await read('$label then releasing both');
+    checkStationary(combo, up);
     expect(combo['g'], true);
     expect(combo['session'], 'Cmd+Shift');
+    expect(combo['hid'], 'Cmd+Shift');
+    expect(partial['g'], false);
     expect(up['g'], false);
-    expect(partial['session'], 'Cmd');
-    if (partial['hid'] != 'Cmd') stuck.add('Shift during Cmd');
-    checkUp('Cmd+Shift+G', up);
+    expect(partial['session'], remaining);
+    expect(partial['sessionKeys'], remaining);
+    if (partial['hid'] != remaining || partial['hidKeys'] != remaining) {
+      stuck.add(label);
+    }
+    checkUp('$label then releasing both', up);
     await mouse(-pointerOffset);
   }
 
@@ -69,7 +76,10 @@ extension ModifierChecks on Observer {
     await mouse(-pointerOffset, type: 'down', modifier: 'shift');
     final modified = await read('Shift click');
     await mouse(-pointerOffset, type: 'up', modifier: 'shift');
+    final firstUp = await read('First click released with Shift held');
     await key(shift, false);
+    expect(firstUp['leftDown'], false);
+    expect(firstUp['hid'], 'Shift');
     checkUp('Shift click', await read('Shift click released'));
     await mouse(-pointerOffset, type: 'down');
     final plain = await read('Plain click');
@@ -87,6 +97,7 @@ extension ModifierChecks on Observer {
       await key(letter, true, locks: locks);
       final state = await read('G with lock mask $locks');
       await key(letter, false, locks: locks);
+      expect((await read('G released with lock mask $locks'))['g'], false);
       expect(state['g'], true);
       expect(state['caps'], locks == capsLockBit);
     }
@@ -102,13 +113,7 @@ extension ModifierChecks on Observer {
     record('Privacy mode confirmed $enabled');
   }
 
-  Future<void> controls() async {
-    await setMode(kKeyLegacyMode);
-    final start = await read('Legacy start');
-    await key(letter, true);
-    await key(letter, false);
-    expect((await read('Legacy G'))['downs'], greaterThan(start['downs'] as int));
-    await setMode(kKeyMapMode);
+  Future<void> independentShift() async {
     await read('local-down');
     try {
       await Future<void>.delayed(settle);
@@ -125,13 +130,68 @@ extension ModifierChecks on Observer {
       await Future<void>.delayed(settle);
     }
     checkUp('independent input', await read('Both released'));
+  }
+
+  Future<void> privacyKeys() async {
     try {
       await privacy(true);
+      expect((await read('Privacy before G'))['g'], false);
+      await key(letter, true);
+      final down = await read('Privacy G down');
+      await key(letter, false);
+      expect(down['g'], true);
+      expect((await read('Privacy G up'))['g'], false);
       await single('Privacy mode', modifiers.entries.first);
     } finally {
       await privacy(false);
     }
-    expect(stuck, isEmpty);
+  }
+
+  Future<void> sides({required bool right}) async {
+    final keys = right ? rightModifiers : modifiers;
+    for (final mode in [kKeyMapMode, kKeyTranslateMode]) {
+      await setMode(mode);
+      for (final modifier in keys.entries) {
+        // The macOS 1.5.5 controller reserves right Option in Translate mode.
+        if (mode == kKeyTranslateMode && modifier.value == PhysicalKeyboardKey.altRight) {
+          continue;
+        }
+        await single(mode, modifier);
+      }
+    }
+    if (right) return;
+    await setMode(kKeyMapMode);
+    await shortcut(releaseCmdFirst: false);
+    await shortcut(releaseCmdFirst: true);
+  }
+
+  Future<void> legacyText() async {
+    await setMode(kKeyLegacyMode);
+    await observeWindow();
+    await key(letter, true);
+    await key(letter, false);
+    final after = await read('Legacy text g');
+    // Legacy uses a Unicode string event, not a virtual G key.
+    expect(after['deliveries'], ['g']);
+    expect(after['g'], false);
+  }
+
+  Future<void> controls() async {
+    await setMode(kKeyMapMode);
+    await independentShift();
+    await privacyKeys();
+    await clicks();
+    await caps();
+    await key(cmd, true);
+    await key(PhysicalKeyboardKey.tab, true);
+    final switcher = await read('Cmd+Tab');
+    await key(PhysicalKeyboardKey.tab, false);
+    await key(cmd, false);
+    expect(switcher['session'], 'Cmd');
+    expect(switcher['tab'], true);
+    final up = await read('Cmd+Tab released');
+    expect(up['tab'], false);
+    checkUp('Cmd+Tab', up);
   }
 
   Future<void> run() async {
@@ -142,50 +202,21 @@ extension ModifierChecks on Observer {
     await mouse(-pointerOffset, type: 'down');
     await mouse(-pointerOffset, type: 'up');
     expect((await read('Ready'))['leftDown'], false);
-    if (suite == 'controls') return controls();
-    for (final mode in [kKeyMapMode, kKeyTranslateMode]) {
-      await setMode(mode);
-      for (final modifier in modifiers.entries) {
-        await single(mode, modifier);
-      }
+    if (suite == 'controls') {
+      await legacyText();
+      await controls();
+    } else {
+      expect(suite, isIn(['modifiers', 'right']));
+      await sides(right: suite == 'right');
     }
-    await setMode(kKeyMapMode);
-    await shortcut();
     record('Stale HID state after release: $stuck');
     expect(stuck, isEmpty, reason: 'A key-up must not require a later mouse event');
-    await clicks();
-    await caps();
-    await key(cmd, true);
-    await key(PhysicalKeyboardKey.tab, true);
-    final switcher = await read('Cmd+Tab');
-    await key(PhysicalKeyboardKey.tab, false);
-    await key(cmd, false);
-    expect(switcher['session'], 'Cmd');
-    expect(switcher['tab'], true);
-    checkUp('Cmd+Tab', await read('Cmd+Tab released'));
-    expect(stuck, isEmpty);
-  }
-}
-
-Future<void> exercise() async {
-  final session = DirectSession();
-  await session.connect();
-  try {
-    record('Authenticated direct session ready');
-    final label = Platform.environment['CASE']!;
-    final target = await Process.start(Platform.environment['TARGET']!, [label]);
-    target.stderr.listen(stderr.add);
-    try {
-      await Observer(target).run();
-    } finally {
-      await target.stdin.close();
-      expect(await target.exitCode.timeout(processTimeout), 0);
-    }
-  } finally {
-    await session.close();
   }
 }
 
 void main() {
-  macRunnerTest('macOS releases modifiers before the next pointer event', exercise);
+  macRunnerTest(
+    'macOS direct input including modifier release ($suite)',
+    () => exerciseSession((observer) => observer.run()),
+  );
 }

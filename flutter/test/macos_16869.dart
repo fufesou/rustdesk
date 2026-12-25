@@ -30,13 +30,20 @@ const modifiers = {
   'Ctrl': PhysicalKeyboardKey.controlLeft,
   'Option': PhysicalKeyboardKey.altLeft,
 };
+const rightModifiers = {
+  'Cmd': PhysicalKeyboardKey.metaRight,
+  'Shift': PhysicalKeyboardKey.shiftRight,
+  'Ctrl': PhysicalKeyboardKey.controlRight,
+  'Option': PhysicalKeyboardKey.altRight,
+};
 final results = File(Platform.environment['RESULTS']!);
 
 void record(String message) {
   results.writeAsStringSync('$message\n', mode: FileMode.append, flush: true);
 }
 
-Future<void> key(PhysicalKeyboardKey code, bool down, {int locks = 0}) async {
+Future<void> key(PhysicalKeyboardKey code, bool down,
+    {int locks = 0, bool pause = true}) async {
   await bind.sessionHandleFlutterKeyEvent(
     sessionId: gFFI.sessionId,
     character: '',
@@ -44,10 +51,11 @@ Future<void> key(PhysicalKeyboardKey code, bool down, {int locks = 0}) async {
     lockModes: locks,
     downOrUp: down,
   );
-  await Future<void>.delayed(settle);
+  if (pause) await Future<void>.delayed(settle);
 }
 
-Future<void> mouse(int offset, {String type = '', String? modifier}) async {
+Future<void> mouse(int offset,
+    {String type = '', String? modifier, bool pause = true}) async {
   final display = gFFI.ffiModel.pi.displays.first;
   await bind.sessionSendMouse(
     sessionId: gFFI.sessionId,
@@ -59,7 +67,7 @@ Future<void> mouse(int offset, {String type = '', String? modifier}) async {
       if (modifier != null) modifier: 'true',
     }),
   );
-  await Future<void>.delayed(settle);
+  if (pause) await Future<void>.delayed(settle);
 }
 
 Future<void> setMode(String mode) async {
@@ -85,6 +93,31 @@ class Observer {
     }
     record('$label ${lines.current}');
     return jsonDecode(lines.current) as Map<String, dynamic>;
+  }
+
+  Future<Map<String, dynamic>> readUntil(
+      String label, bool Function(Map<String, dynamic>) ready) async {
+    final elapsed = Stopwatch()..start();
+    while (true) {
+      final state = await read(label);
+      if (ready(state)) return state;
+      if (elapsed.elapsed > traceTimeout) throw TimeoutException(label);
+      await Future<void>.delayed(settle);
+    }
+  }
+
+  Future<Map<String, dynamic>> observeWindow() async {
+    await readUntil('focus', (state) => state['focused'] == true);
+    final start = await read('observe');
+    expect(start['focused'], true);
+    expect(start['overTarget'], true);
+    return start;
+  }
+
+  void checkStationary(Map<String, dynamic> before, Map<String, dynamic> after) {
+    for (final field in ['moves', 'x', 'y']) {
+      expect(after[field], before[field], reason: field);
+    }
   }
 
   Future<void> screenshot(int window) async {
@@ -173,6 +206,25 @@ Future<void> waitUntil(bool Function() condition, String what) async {
   while (!condition()) {
     if (elapsed.elapsed > traceTimeout) throw TimeoutException(what);
     await Future<void>.delayed(pollInterval);
+  }
+}
+
+Future<void> exerciseSession(Future<void> Function(Observer) run) async {
+  final session = DirectSession();
+  await session.connect();
+  try {
+    record('Authenticated direct session ready');
+    final label = Platform.environment['CASE']!;
+    final target = await Process.start(Platform.environment['TARGET']!, [label]);
+    target.stderr.listen(stderr.add);
+    try {
+      await run(Observer(target));
+    } finally {
+      await target.stdin.close();
+      expect(await target.exitCode.timeout(processTimeout), 0);
+    }
+  } finally {
+    await session.close();
   }
 }
 
