@@ -33,6 +33,7 @@ final class Target {
     private let window: NSWindow
     private let label = NSTextField(wrappingLabelWithString: "")
     private var deliveries: [String]?
+    private var modifierEvents: [String] = []
     private var monitor: Any?
 
     init(screen: NSScreen) {
@@ -45,7 +46,7 @@ final class Target {
         label.font = .monospacedSystemFont(ofSize: 16, weight: .medium)
         label.isSelectable = false
         window.contentView?.addSubview(label)
-        monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp, .leftMouseDown, .leftMouseUp]) {
+        monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp, .leftMouseDown, .leftMouseUp, .flagsChanged]) {
             [weak self] event in
             self?.observe(event)
             return event
@@ -58,6 +59,11 @@ final class Target {
         let held = flags(CGEventFlags(rawValue: UInt64(event.modifierFlags.rawValue)))
         let action: String
         switch event.type {
+        case .flagsChanged:
+            if let key = modifierKeys.first(where: { $0.1 == event.keyCode }) {
+                modifierEvents.append(key.0)
+            }
+            return
         case .keyDown where event.characters == "g" && held.isEmpty: action = "g"
         case .keyDown where event.keyCode == kVK_ANSI_G: action = "G"
         case .keyUp where event.keyCode == kVK_ANSI_G: action = "G up"
@@ -84,7 +90,10 @@ final class Target {
 
     func sample(_ step: String) throws {
         if step == "focus" { focus() }
-        if step == "observe" { deliveries = [] }
+        if step == "observe" {
+            deliveries = []
+            modifierEvents = []
+        }
         if step == "local-down" || step == "local-up" {
             try sendLocalShift(step == "local-down")
         }
@@ -100,6 +109,7 @@ final class Target {
             "session": sessionFlags, "sessionKeys": sessionKeys,
             "window": window.windowNumber, "focused": NSApp.isActive && window.isKeyWindow,
             "deliveries": deliveries ?? [],
+            "modifierEvents": modifierEvents,
             "overTarget": window.frame.contains(NSEvent.mouseLocation),
             "x": Int(NSEvent.mouseLocation.x),
             "y": Int(NSEvent.mouseLocation.y),

@@ -12,9 +12,11 @@ const targetStartup = Duration(seconds: 3);
 extension ModifierChecks on Observer {
   Future<void> single(String mode, MapEntry<String, PhysicalKeyboardKey> input) async {
     final name = input.key;
-    final keyName = rightModifiers[name] == input.value ? 'Right $name' : name;
+    final right = rightModifiers[name] == input.value;
+    final keyName = right ? 'Right $name' : name;
     final label = '$mode $keyName';
     await mouse(-pointerOffset);
+    if (right) await observeWindow();
     final start = await read('$label start');
     expect(start['hid'], '');
     expect(start['session'], '');
@@ -23,14 +25,17 @@ extension ModifierChecks on Observer {
     try {
       final down = await read('$label down');
       expect(down['session'], name);
-      expect(down['sessionKeys'], keyName);
       await mouse(pointerOffset);
       moved = await read('$label held after pointer movement');
       expect(moved['x'], greaterThan(start['x'] as int));
       expect(moved['session'], name);
       expect(moved['hid'], name);
-      expect(moved['sessionKeys'], keyName);
-      expect(moved['hidKeys'], keyName);
+      if (down['sessionKeys'] != keyName ||
+          moved['sessionKeys'] != keyName ||
+          moved['hidKeys'] != keyName ||
+          (right && !(down['modifierEvents'] as List).contains(keyName))) {
+        wrongSide.add(label);
+      }
     } finally {
       await key(input.value, false);
     }
@@ -269,6 +274,7 @@ extension ModifierChecks on Observer {
       await sides(right: suite == 'right');
     }
     record('Stale HID state after release: $stuck');
+    expect(wrongSide, isEmpty, reason: 'Unexpected held modifier side');
     expect(stuck, isEmpty, reason: 'A key-up must not require a later mouse event');
   }
 }

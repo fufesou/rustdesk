@@ -80,6 +80,7 @@ class Observer {
   final Process target;
   final StreamIterator<String> lines;
   final stuck = <String>[];
+  final wrongSide = <String>[];
 
   Observer(this.target)
       : lines = StreamIterator(
@@ -197,7 +198,8 @@ class DirectSession {
 
   Future<void> close() async {
     await bind.sessionClose(sessionId: sessionId);
-    await subscription.cancel();
+    // The 1.5.5 bridge can wait for another receive-port event after sessionClose.
+    unawaited(subscription.cancel());
   }
 }
 
