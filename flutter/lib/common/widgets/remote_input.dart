@@ -117,6 +117,8 @@ class _RawTouchGestureDetectorRegionState
   bool get handleTouch => (isDesktop || isWebDesktop) || ffiModel.touchMode;
   SessionID get sessionId => ffi.sessionId;
   bool get canvasLocked => isMobile && ffi.canvasModel.locked;
+  bool get _androidHandlesTaps =>
+      isIOS && !widget.isCamera && ffiModel.isPeerAndroid;
 
   @override
   Widget build(BuildContext context) {
@@ -167,8 +169,10 @@ class _RawTouchGestureDetectorRegionState
       final isMoved =
           await ffi.cursorModel.move(d.localPosition.dx, d.localPosition.dy);
       if (isMoved) {
-        // If pan already handled 'down', don't send it again.
-        if (lastTapDownDetails != null && !_touchModePanStarted) {
+        // A pan or the Android touch-down callback already sent the press.
+        if (lastTapDownDetails != null &&
+            !_touchModePanStarted &&
+            !_androidHandlesTaps) {
           await inputModel.tapDown(MouseButtons.left);
         }
         await inputModel.tapUp(MouseButtons.left);
@@ -196,10 +200,6 @@ class _RawTouchGestureDetectorRegionState
     }
   }
 
-  bool get _ignoreAndroidDoubleTap =>
-      ffiModel.isPeerAndroid &&
-      inputModel.shouldIgnoreTouchTap(_lastPosOfDoubleTapDown);
-
   onDoubleTapDown(TapDownDetails d) async {
     lastDeviceKind = d.kind;
     if (isNotTouchBasedDevice()) {
@@ -207,7 +207,6 @@ class _RawTouchGestureDetectorRegionState
     }
     if (handleTouch) {
       _lastPosOfDoubleTapDown = d.localPosition;
-      if (_ignoreAndroidDoubleTap) return;
       await ffi.cursorModel.move(d.localPosition.dx, d.localPosition.dy);
     } else {
       _lastTapDownPositionForMouseMode = d.localPosition;
@@ -215,7 +214,7 @@ class _RawTouchGestureDetectorRegionState
   }
 
   onDoubleTap() async {
-    if (isNotTouchBasedDevice() || _ignoreAndroidDoubleTap) {
+    if (isNotTouchBasedDevice()) {
       return;
     }
     if (ffiModel.touchMode && ffi.cursorModel.lastIsBlocked) {
@@ -544,6 +543,10 @@ class _RawTouchGestureDetectorRegionState
 
   makeGestures(BuildContext context) {
     final devices = isIOS && !widget.isCamera ? kTouchBasedDeviceKinds : null;
+    // Android gets each press immediately. Multi-tap recognizers can consume
+    // the release of a real tap following a filtered mouse echo.
+    final multiTapDevices =
+        _androidHandlesTaps ? const <PointerDeviceKind>{} : devices;
     return <Type, GestureRecognizerFactory>{
       // Official
       TapGestureRecognizer:
@@ -559,7 +562,7 @@ class _RawTouchGestureDetectorRegionState
           GestureRecognizerFactoryWithHandlers<DoubleTapGestureRecognizer>(
               () => DoubleTapGestureRecognizer(), (instance) {
         instance
-          ..supportedDevices = devices
+          ..supportedDevices = multiTapDevices
           ..onDoubleTapDown = onDoubleTapDown
           ..onDoubleTap = onDoubleTap;
       }),
@@ -578,7 +581,7 @@ class _RawTouchGestureDetectorRegionState
           GestureRecognizerFactoryWithHandlers<HoldTapMoveGestureRecognizer>(
               () => HoldTapMoveGestureRecognizer(),
               (instance) => instance
-                ..supportedDevices = devices
+                ..supportedDevices = multiTapDevices
                 ..onHoldDragStart = onHoldDragStart
                 ..onHoldDragUpdate = onHoldDragUpdate
                 ..onHoldDragCancel = onHoldDragEnd
@@ -587,7 +590,7 @@ class _RawTouchGestureDetectorRegionState
           GestureRecognizerFactoryWithHandlers<DoubleFinerTapGestureRecognizer>(
               () => DoubleFinerTapGestureRecognizer(), (instance) {
         instance
-          ..supportedDevices = devices
+          ..supportedDevices = multiTapDevices
           ..onDoubleFinerTap = onDoubleFinerTap
           ..onDoubleFinerTapDown = onDoubleFinerTapDown;
       }),
