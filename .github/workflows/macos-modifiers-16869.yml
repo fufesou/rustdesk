@@ -106,7 +106,7 @@ jobs:
       !cancelled() && (needs.build.result == 'success' || needs.build.result == 'skipped') &&
       github.repository == 'fufesou/rustdesk' &&
       (contains(github.event.head_commit.message, '[release]') || contains(github.event.head_commit.message, '[session]'))
-    runs-on: *mac-image
+    runs-on: ${{ contains(github.event.head_commit.message, '[macos15]') && 'macos-15' || 'macos-26' }}
     timeout-minutes: 25
     strategy:
       fail-fast: false
