@@ -23,7 +23,7 @@ defaults:
 
 env:
   BASE: 36e587bdfff4bb1ece3cacb19e60fd0bca86a69c
-  SOURCE: cb6e1d70805375eef02c3d194a72154dcdaadf86
+  SOURCE: b7dca84b1f17b3bacdea7c13eb8a6e46ac79dd13
   BRIDGE_RUN: '50647060481'
   BRIDGE_SHA256: 8f096fa75c62bfafa846f0f90cde1aeb331c22c54f155da95eb0b893d350e47d
   HOST_VERSION: '1.5.5'
