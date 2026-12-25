@@ -15,7 +15,7 @@ defaults:
 env:
   BRIDGE_SOURCE: c73b624d422036047cab7e3b6b0b67e624806423
   BRIDGE_RUN: '51724986427'
-  SOURCE: fff61dd52a057c9871df2bd7b09abe46ce0e4160
+  SOURCE: c73b624d422036047cab7e3b6b0b67e624806423
   HOMEBREW_NO_AUTO_UPDATE: '1'
 
 jobs:
@@ -111,15 +111,16 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        check: [modifiers, controls]
+        check: ${{ fromJSON(contains(github.event.head_commit.message, '[disconnect]') && '["disconnect"]' || '["modifiers","controls","disconnect"]') }}
     env:
-      CASE: ${{ contains(github.event.head_commit.message, '[release]') && '1.5.5' || 'fix' }}
+      CASE: ${{ contains(github.event.head_commit.message, '[release]') && '1.5.5' || 'master' }}
       HOST_VERSION: '1.5.5'
       CONTROLS: ${{ matrix.check == 'controls' }}
+      TEST_FILE: ${{ matrix.check == 'disconnect' && 'test/macos_disconnect_16869_test.dart' || 'test/macos_modifiers_16869_test.dart' }}
       RESULTS: ${{ github.workspace }}/results.txt
       TARGET: ${{ github.workspace }}/input-target
-      BUILD_RUN: ${{ github.run_id }}
-      HOST_SHA256: ${{ needs.build.outputs.sha256 }}
+      BUILD_RUN: ${{ needs.build.result == 'success' && github.run_id || '51747237019' }}
+      HOST_SHA256: ${{ needs.build.result == 'success' && needs.build.outputs.sha256 || 'd606fde7d7c0940e1963a13d29f18f5a69ac142ac53296a0275793f0bd77c245' }}
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
         with:
@@ -187,13 +188,13 @@ jobs:
       - name: Prepare the direct-session fixture
         run: |
           cp fixture/e2e/mouse_test.dart app/flutter/test/runner_mouse_test.dart
-          cp fixture/e2e/cadence.dart flutter/test/macos_modifiers_16869_test.dart app/flutter/test/
+          cp fixture/e2e/cadence.dart flutter/test/macos_{modifiers,disconnect}_16869_test.dart app/flutter/test/
           if ! command -v gsed; then brew install gnu-sed; fi
           cd app
           PATH="$(brew --prefix gnu-sed)/libexec/gnubin:$PATH" bash .github/patches/apply_flutter_3.44_source_patches.sh
           cd flutter
           flutter pub get --enforce-lockfile
-          dart analyze test/macos_modifiers_16869_test.dart
+          dart analyze "$TEST_FILE"
       - name: Verify live HID and session state before any subsequent pointer event
         working-directory: app/flutter
         timeout-minutes: 4
@@ -206,12 +207,12 @@ jobs:
               raise RuntimeError('Expected a disposable GitHub runner')
           env = dict(os.environ, TRACE_DIR=str(TRACE))
           command = ['flutter', '--no-version-check', 'test', '--no-pub',
-                     '-r', 'expanded', 'test/macos_modifiers_16869_test.dart']
+                     '-r', 'expanded', env['TEST_FILE']]
           with host(), (ROOT / 'controller.log').open('wb') as log:
               result = subprocess.run(command, env=env, stdout=log, stderr=subprocess.STDOUT, timeout=180)
           if result.returncode:
               hints = ('Error:', 'Expected:', 'Actual:', 'Exception:', 'Bad state:', 'MissingPlugin',
-                       'Failed to load', 'Timeout', 'macos_modifiers_16869_test.dart:', 'MOUSE direct',
+                       'Failed to load', 'Timeout', '16869_test.dart:', 'MOUSE direct',
                        'package:matcher', 'A key-up must', 'AppKit target', 'Stale HID')
               for line in (ROOT / 'controller.log').read_text(errors='replace').splitlines():
                   if any(hint in line for hint in hints):
