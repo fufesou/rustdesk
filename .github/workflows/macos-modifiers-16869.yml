@@ -104,10 +104,14 @@ jobs:
       (contains(github.event.head_commit.message, '[release]') || contains(github.event.head_commit.message, '[session]'))
     runs-on: *mac-image
     timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        check: [modifiers, controls]
     env:
       CASE: ${{ contains(github.event.head_commit.message, '[release]') && '1.5.5' || 'master' }}
       HOST_VERSION: '1.5.5'
-      CONTROLS: ${{ contains(github.event.head_commit.message, '[controls]') }}
+      CONTROLS: ${{ matrix.check == 'controls' }}
       RESULTS: ${{ github.workspace }}/results.txt
       TARGET: ${{ github.workspace }}/input-target
       BUILD_RUN: ${{ needs.build.result == 'success' && github.run_id || '51742209557' }}
@@ -216,7 +220,7 @@ jobs:
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         if: always() && hashFiles('results.txt') != ''
         with:
-          name: modifier-release-${{ env.CASE }}-${{ github.run_attempt }}
+          name: modifier-release-${{ env.CASE }}-${{ matrix.check }}-${{ github.run_attempt }}
           path: |
             results.txt
             release.png
