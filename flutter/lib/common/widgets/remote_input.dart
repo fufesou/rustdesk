@@ -601,6 +601,7 @@ class _RawTouchGestureDetectorRegionState
         };
 
   makeGestures(BuildContext context, {Set<PointerDeviceKind>? tapDevices}) {
+    final filterMouse = tapDevices != null && !ffiModel.isPeerMobile;
     late CustomTouchGestureRecognizer pan;
     final devices = isIOS && !widget.isCamera ? kTouchBasedDeviceKinds : null;
     return <Type, GestureRecognizerFactory>{
@@ -625,6 +626,17 @@ class _RawTouchGestureDetectorRegionState
       LongPressGestureRecognizer:
           GestureRecognizerFactoryWithHandlers<LongPressGestureRecognizer>(
               () => LongPressGestureRecognizer(), (instance) {
+        // The first contact may lift before the second starts a gesture.
+        // Pan tracks one contact at tap slop, or none if long press wins.
+        void useRemainingOrigin() {
+          final origin = instance.initialPosition?.local;
+          if (pan.pointerCount <= 1 &&
+              origin != null &&
+              _lastTapDownDetails?.localPosition == origin) {
+            _cacheLongPressPosition = origin;
+          }
+        }
+
         instance
           ..supportedDevices = devices
           ..onLongPressDown = (d) {
@@ -635,6 +647,8 @@ class _RawTouchGestureDetectorRegionState
             }
             onLongPressDown(d);
           }
+          ..onLongPressCancel = filterMouse ? useRemainingOrigin : null
+          ..onLongPressStart = filterMouse ? (_) => useRemainingOrigin() : null
           ..onLongPressUp = onLongPressUp
           ..onLongPress = onLongPress
           ..onLongPressMoveUpdate = onLongPressMoveUpdate;
@@ -660,7 +674,6 @@ class _RawTouchGestureDetectorRegionState
       CustomTouchGestureRecognizer:
           GestureRecognizerFactoryWithHandlers<CustomTouchGestureRecognizer>(
               () => CustomTouchGestureRecognizer(), (instance) {
-        final filterMouse = tapDevices != null && !ffiModel.isPeerMobile;
         pan = instance;
         instance
           // RawPointerMouseRegion already handles physical mouse drags.
