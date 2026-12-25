@@ -40,7 +40,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           test "$(git rev-parse HEAD)" = "$SOURCE"
-          git diff --exit-code "$BRIDGE_SOURCE" HEAD -- . ':!src/server/input_service.rs'
+          # 8fb3cfc84 only updates the Linux texture plugin pin. Neither manifest generates the bridge.
+          git diff --exit-code "$BRIDGE_SOURCE" HEAD -- . ':!src/server/input_service.rs' \
+            ':!flutter/pubspec.yaml' ':!flutter/pubspec.lock'
           run="repos/$GITHUB_REPOSITORY/actions/runs/$BRIDGE_RUN"
           test "$(gh api "$run" --jq 'select(.path == ".github/workflows/flutter-ci.yml" and .conclusion == "success") | .head_sha')" = "$BRIDGE_SOURCE"
           echo "Host $SOURCE on $ImageOS $ImageVersion $RUNNER_ARCH, bridge $BRIDGE_RUN" | tee -a "$GITHUB_STEP_SUMMARY"
