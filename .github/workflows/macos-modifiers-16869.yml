@@ -95,3 +95,125 @@ jobs:
           path: ${{ runner.temp }}/RustDesk.zip
           if-no-files-found: error
           retention-days: 7
+
+  session:
+    if: github.repository == 'fufesou/rustdesk' && (contains(github.event.head_commit.message, '[release]') || contains(github.event.head_commit.message, '[session]'))
+    runs-on: ${{ contains(github.event.head_commit.message, '[intel]') && 'macos-15-intel' || 'macos-26' }}
+    timeout-minutes: 25
+    env:
+      CASE: ${{ contains(github.event.head_commit.message, '[release]') && '1.5.5' || 'master' }}
+      HOST_VERSION: '1.5.5'
+      RESULTS: ${{ github.workspace }}/results.txt
+      TARGET: ${{ github.workspace }}/input-target
+      BUILD_RUN: '51742209557'
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          sparse-checkout: |
+            e2e/16869
+            flutter/test
+          persist-credentials: false
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          ref: 0d0ed8b3ebaffb79f996c24dd583f84fc1c8ce37
+          path: app
+          persist-credentials: false
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          ref: 8b38a38b528dd907af1fd671d748a4542ddea3a2
+          path: fixture
+          sparse-checkout: e2e
+          persist-credentials: false
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          github-token: ${{ github.token }}
+          run-id: '50647060481'
+          name: bridge-artifact-flutter-3.44
+          path: app
+      - name: Prepare the same 1.5.5 controller for each host
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "$(git -C app rev-parse HEAD)" = '0d0ed8b3ebaffb79f996c24dd583f84fc1c8ce37'
+          echo "Case $CASE on $ImageOS $ImageVersion $RUNNER_ARCH" | tee "$RESULTS"
+          sw_vers | tee -a "$RESULTS"
+          xcrun swiftc e2e/16869/Target.swift -o "$TARGET"
+          case "$(uname -m)" in
+            arm64) dmg=rustdesk-1.5.5-aarch64.dmg; sha=9ba7e31579d205f8e45aa2701f476f0bd42800f816a98167adec51202c98eb0a ;;
+            x86_64) dmg=rustdesk-1.5.5-x86_64.dmg; sha=394f9951c073bc5c6e26a99fe91da84f97287fb4ba933f626bd1afeb90a0120c ;;
+            *) exit 1 ;;
+          esac
+          gh release download 1.5.5 -R rustdesk/rustdesk -p "$dmg"
+          echo "$sha  $dmg" | shasum -a 256 -c -
+          hdiutil attach "$dmg" -nobrowse -mountpoint "$RUNNER_TEMP/disk"
+          contents="$RUNNER_TEMP/disk/RustDesk.app/Contents"
+          lib="$(find "$contents" -name liblibrustdesk.dylib -print -quit)"
+          test -f "$lib"
+          echo "LIBRARY=$lib" >> "$GITHUB_ENV"
+          if [[ "$CASE" == 1.5.5 ]]; then echo "HOST=$contents/MacOS/RustDesk" >> "$GITHUB_ENV"; fi
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        if: env.CASE != '1.5.5'
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ env.BUILD_RUN }}
+          name: macos-host-${{ env.SOURCE }}
+          path: ${{ runner.temp }}
+      - name: Verify the macOS host archive
+        if: env.CASE != '1.5.5'
+        run: |
+          cd "$RUNNER_TEMP"
+          echo "Host $SOURCE from build $BUILD_RUN" | tee -a "$RESULTS"
+          shasum -a 256 RustDesk.zip | tee -a "$RESULTS"
+          ditto -x -k RustDesk.zip .
+          test -x RustDesk.app/Contents/MacOS/RustDesk
+          echo "HOST=$PWD/RustDesk.app/Contents/MacOS/RustDesk" >> "$GITHUB_ENV"
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2
+        with: {channel: stable, flutter-version: '3.44.9'}
+      - name: Prepare the direct-session fixture
+        run: |
+          cp fixture/e2e/mouse_test.dart app/flutter/test/runner_mouse_test.dart
+          cp fixture/e2e/cadence.dart flutter/test/macos_modifiers_16869_test.dart app/flutter/test/
+          if ! command -v gsed; then brew install gnu-sed; fi
+          cd app
+          PATH="$(brew --prefix gnu-sed)/libexec/gnubin:$PATH" bash .github/patches/apply_flutter_3.44_source_patches.sh
+          cd flutter
+          flutter pub get --enforce-lockfile
+          dart analyze test/macos_modifiers_16869_test.dart
+      - name: Verify live HID and session state before any subsequent pointer event
+        working-directory: app/flutter
+        timeout-minutes: 4
+        run: |
+          export PYTHONPATH="$GITHUB_WORKSPACE/fixture/e2e"
+          python3 -u - <<'PY'
+          from desktop import ROOT, TRACE, host
+          import os, subprocess
+          if os.environ['RUNNER_ENVIRONMENT'] != 'github-hosted':
+              raise RuntimeError('Expected a disposable GitHub runner')
+          env = dict(os.environ, TRACE_DIR=str(TRACE))
+          command = ['flutter', '--no-version-check', 'test', '--no-pub',
+                     '-r', 'expanded', 'test/macos_modifiers_16869_test.dart']
+          with host(), (ROOT / 'controller.log').open('wb') as log:
+              result = subprocess.run(command, env=env, stdout=log, stderr=subprocess.STDOUT, timeout=180)
+          if result.returncode:
+              hints = ('Error:', 'Expected:', 'Actual:', 'Exception:', 'Bad state:', 'MissingPlugin',
+                       'Failed to load', 'Timeout', 'macos_modifiers_16869_test.dart:', 'MOUSE direct',
+                       'package:matcher', 'A key-up must', 'AppKit target', 'Stale HID')
+              for line in (ROOT / 'controller.log').read_text(errors='replace').splitlines():
+                  if any(hint in line for hint in hints):
+                      print(line[:240])
+              raise SystemExit(result.returncode)
+          PY
+      - name: Show only test measurements
+        if: always() && hashFiles('results.txt') != ''
+        run: |
+          cat "$RESULTS"
+          cat "$RESULTS" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always() && hashFiles('results.txt') != ''
+        with:
+          name: modifier-release-${{ env.CASE }}-${{ github.run_attempt }}
+          path: |
+            results.txt
+            release.png
+          retention-days: 7
+          if-no-files-found: error

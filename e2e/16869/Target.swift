@@ -1,0 +1,122 @@
+import AppKit
+import Carbon.HIToolbox
+
+let modifiers: [(String, CGKeyCode, CGEventFlags)] = [
+    ("Cmd", CGKeyCode(kVK_Command), .maskCommand),
+    ("Shift", CGKeyCode(kVK_Shift), .maskShift),
+    ("Ctrl", CGKeyCode(kVK_Control), .maskControl),
+    ("Option", CGKeyCode(kVK_Option), .maskAlternate),
+]
+
+func flags(_ value: CGEventFlags) -> String {
+    modifiers.compactMap { value.contains($0.2) ? $0.0 : nil }.joined(separator: "+")
+}
+
+func keys(_ source: CGEventSourceStateID) -> String {
+    modifiers.compactMap {
+        CGEventSource.keyState(source, key: $0.1) ? $0.0 : nil
+    }.joined(separator: "+")
+}
+
+func display(_ value: String) -> String {
+    value.isEmpty ? "released" : value
+}
+
+final class Target {
+    private let window: NSWindow
+    private let label = NSTextField(wrappingLabelWithString: "")
+    private var clicks = [String]()
+    private var letters = [String]()
+    private var moves = 0
+    private var monitor: Any?
+
+    init(screen: NSScreen) {
+        let frame = NSRect(x: 0, y: 0, width: 660, height: 250)
+        window = NSWindow(contentRect: frame, styleMask: [.titled], backing: .buffered, defer: false)
+        window.title = "RustDesk #16869  •  " + CommandLine.arguments[1]
+        window.level = .floating
+        window.setFrameOrigin(NSPoint(x: screen.frame.midX - frame.midX, y: screen.frame.midY - frame.midY))
+        label.frame = frame.insetBy(dx: 24, dy: 20)
+        label.font = .monospacedSystemFont(ofSize: 16, weight: .medium)
+        label.isSelectable = false
+        window.contentView?.addSubview(label)
+        window.acceptsMouseMovedEvents = true
+        monitor = NSEvent.addLocalMonitorForEvents(matching: [.mouseMoved, .leftMouseDown, .keyDown]) {
+            [weak self] event in
+            self?.observe(event)
+            return event
+        }
+        focus()
+    }
+
+    private func focus() {
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    private func observe(_ event: NSEvent) {
+        guard event.window == window else { return }
+        let held = flags(CGEventFlags(rawValue: UInt64(event.modifierFlags.rawValue)))
+        switch event.type {
+        case .mouseMoved: moves += 1
+        case .leftMouseDown: clicks.append(held)
+        case .keyDown where event.keyCode == kVK_ANSI_G:
+            letters.append(held + (event.modifierFlags.contains(.capsLock) ? "+Caps" : ""))
+        default: break
+        }
+    }
+
+    func sample(_ step: String) throws {
+        if step == "focus" { focus() }
+        let hid: CGEventSourceStateID = .hidSystemState
+        let session: CGEventSourceStateID = .combinedSessionState
+        let hidFlags = flags(CGEventSource.flagsState(hid))
+        let sessionFlags = flags(CGEventSource.flagsState(session))
+        let hidKeys = keys(hid)
+        let sessionKeys = keys(session)
+        let state: [String: Any] = [
+            "hid": hidFlags, "hidKeys": hidKeys,
+            "session": sessionFlags, "sessionKeys": sessionKeys,
+            "window": window.windowNumber, "focused": window.isKeyWindow,
+            "moves": moves, "clicks": clicks, "letters": letters,
+            "leftDown": CGEventSource.buttonState(hid, button: .left),
+        ]
+        label.stringValue = """
+        \(step)
+
+        HID       flags    \(display(hidFlags))
+                  keys     \(display(hidKeys))
+        Session   flags    \(display(sessionFlags))
+                  keys     \(display(sessionKeys))
+
+        Pointer moves in this window    \(moves)
+        """
+        window.displayIfNeeded()
+        var data = try JSONSerialization.data(withJSONObject: state, options: [.sortedKeys])
+        data.append(0x0a)
+        FileHandle.standardOutput.write(data)
+    }
+}
+
+guard ProcessInfo.processInfo.environment["RUNNER_ENVIRONMENT"] == "github-hosted",
+      let screen = NSScreen.main, CGPreflightPostEventAccess() else {
+    fputs("Expected a hosted Mac with a GUI and event posting permission\n", stderr)
+    exit(1)
+}
+let app = NSApplication.shared
+app.setActivationPolicy(.accessory)
+let target = Target(screen: screen)
+DispatchQueue.global().async {
+    while let command = readLine() {
+        DispatchQueue.main.async {
+            do {
+                try target.sample(command)
+            } catch {
+                fputs("Cannot measure CoreGraphics state: \(error)\n", stderr)
+                exit(1)
+            }
+        }
+    }
+    DispatchQueue.main.async { app.terminate(nil) }
+}
+app.run()
