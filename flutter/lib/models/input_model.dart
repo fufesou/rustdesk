@@ -486,6 +486,8 @@ class InputModel {
   String? get peerPlatform => parent.target?.ffiModel.pi.platform;
   String get peerVersion => parent.target?.ffiModel.pi.version ?? '';
   bool get isViewOnly => parent.target!.ffiModel.viewOnly;
+  bool get canRefreshMouseAfterTouch =>
+      _pointerMovedAfterEnter && !isViewOnly && !relativeMouseMode.value;
   bool get showMyCursor => parent.target!.ffiModel.showMyCursor;
   double get devicePixelRatio => parent.target!.canvasModel.devicePixelRatio;
   bool get isViewCamera => parent.target!.connType == ConnType.viewCamera;
@@ -1731,6 +1733,7 @@ class InputModel {
 
   void onPointerPanZoomStart(PointerPanZoomStartEvent e) {
     _lastScale = 1.0;
+    if (isIOS) _trackpadLastDelta = Offset.zero;
     _stopFling = true;
     if (isViewOnly) return;
     if (isViewCamera) return;
@@ -1741,8 +1744,20 @@ class InputModel {
 
   // https://docs.flutter.dev/release/breaking-changes/trackpad-gestures
   void onPointerPanZoomUpdate(PointerPanZoomUpdateEvent e) {
-    if (isViewOnly) return;
     if (isViewCamera) return;
+    if (isIOS && e.scale != _lastScale) {
+      final canvas = parent.target!.canvasModel;
+      const localPeers = {kPeerPlatformMacOS, kPeerPlatformLinux};
+      final localOnly =
+          isViewOnly || !keyboardPerm || peerPlatform == kPeerPlatformAndroid;
+      if (!canvas.locked && (localOnly || localPeers.contains(peerPlatform))) {
+        final view = WidgetsBinding.instance.platformDispatcher.views.first;
+        final inset = MediaQueryData.fromView(view).padding.topLeft;
+        canvas.updateScale(e.scale / _lastScale, e.localPosition - inset);
+      }
+      if (localOnly) _lastScale = e.scale;
+    }
+    if (isViewOnly) return;
     if (peerPlatform != kPeerPlatformAndroid) {
       final scale = ((e.scale - _lastScale) * 1000).toInt();
       _lastScale = e.scale;
@@ -1865,6 +1880,7 @@ class InputModel {
   }
 
   void onPointerPanZoomEnd(PointerPanZoomEndEvent e) {
+    if (isIOS && isViewOnly) return;
     if (isViewCamera) return;
     if (peerPlatform == kPeerPlatformAndroid) {
       handlePointerEvent('touch', kMouseEventTypePanEnd, e.position);
@@ -1903,6 +1919,9 @@ class InputModel {
   /// of a recent mouse event (iOS Magic Mouse issue).
   bool shouldIgnoreTouchTap(ui.Offset pos) {
     if (!isIOS) return false;
+    // Android presses on touch-down. Keep that decision if the mouse hovers
+    // before tap-up or the duplicate window expires.
+    if (peerPlatform == kPeerPlatformAndroid) return _lastMouseDownTimeMs != 0;
     final nowMs = DateTime.now().millisecondsSinceEpoch;
     final dt = nowMs - _lastMouseDownTimeMs;
     final distance = (_lastMouseDownPos - pos).distance;
@@ -1950,8 +1969,14 @@ class InputModel {
 
     if (e.kind != ui.PointerDeviceKind.mouse) {
       // Ignore duplicate touch events that follow a recent mouse click (iOS Magic Mouse issue).
-      if (isPhysicalMouse.value && _shouldIgnoreTouchAfterMouse(nowMs)) {
+      if (isPhysicalMouse.value &&
+          _shouldIgnoreTouchAfterMouse(nowMs) &&
+          (e.kind == ui.PointerDeviceKind.touch ||
+              peerPlatform != kPeerPlatformAndroid)) {
         return;
+      }
+      if (isIOS && peerPlatform == kPeerPlatformAndroid) {
+        _lastMouseDownTimeMs = 0;
       }
       if (isPhysicalMouse.value) {
         isPhysicalMouse.value = false;
@@ -2038,10 +2063,17 @@ class InputModel {
     final mediaData = MediaQueryData.fromView(
         WidgetsBinding.instance.platformDispatcher.views.first);
     final adjustY = parent.target?.canvasModel.getAdjustY() ?? 0.0;
-    return Offset(
+    final pos = Offset(
       event.localPosition.dx - mediaData.padding.left,
       event.localPosition.dy - mediaData.padding.top - adjustY,
     );
+    // A rejected drag can leave the last accepted mouse position behind.
+    if (isIOS && _lastButtons != 0 && !parent.target!.ffiModel.touchMode &&
+        !parent.target!.cursorModel.gotMouseControl) {
+      final previous = pos - event.localDelta;
+      lastMousePos = Offset(previous.dx, max(0.0, previous.dy));
+    }
+    return pos;
   }
 
   static Future<Rect?> fillRemoteCoordsAndGetCurFrame(
@@ -2175,6 +2207,7 @@ class InputModel {
     return _androidScrollFactor;
   }
 
+  void clearHover() => _pointerMovedAfterEnter = false;
   void refreshMousePos() => handleMouse({
         'buttons': 0,
         'type': _kMouseEventMove,
@@ -2242,6 +2275,7 @@ class InputModel {
         y,
         isMoveTypes.contains(type),
         type,
+        moveCanvas: !isIOS,
       );
       if (pos == null) {
         return;
@@ -2301,6 +2335,8 @@ class InputModel {
         _pressedMouseButtons & buttons != 0;
     double x = offset.dx;
     double y = max(0.0, offset.dy);
+    final previous = lastMousePos;
+    final hadControl = isIOS && parent.target!.cursorModel.gotMouseControl;
     // Cursor ownership may change between a forwarded down and its up.
     if (_checkPeerControlProtected(x, y) && !isMatchingMouseUp) {
       return null;
@@ -2330,19 +2366,53 @@ class InputModel {
       refreshMousePos();
     }
 
+    // Check ownership with the physical pointer before mapping the drag.
+    final useCursor = hadControl && buttons != 0 && !isViewOnly &&
+        keyboardPerm && !parent.target!.ffiModel.touchMode;
+    if (useCursor) {
+      final ffi = parent.target!;
+      final m = ffi.cursorModel;
+      final rect = ffi.ffiModel.rect;
+      final c = ffi.canvasModel;
+      final cursorX = c.x + m.x * c.scale;
+      final cursorY = c.y + m.y * c.scale;
+      // A canvas round trip can put a Windows endpoint just outside the rect.
+      if (isMove ||
+          (rect != null &&
+              isPointInRect(m.offset, rect.inflate(precisionErrorTolerance)))) {
+        final delta = isMove ? lastMousePos - previous : Offset.zero;
+        x = cursorX + delta.dx;
+        y = cursorY + delta.dy;
+      } else if (type == kMouseEventTypeDown) {
+        m.moveLocal(x, y);
+      } else if (rect != null) {
+        // Keep overshoot during the drag. On release, use only an accepted edge.
+        final edge = handlePointerDevicePos(kPointerEventKindMouse, cursorX,
+            cursorY, false, kMouseEventTypeDefault);
+        if (edge != null) {
+          m.moveLocal(c.x + (edge.x - rect.left) * c.scale,
+              c.y + (edge.y - rect.top) * c.scale);
+        }
+      }
+    }
     final pos = handlePointerDevicePos(
       kPointerEventKindMouse,
       x,
       y,
-      isMove,
+      isMove && !useCursor,
       type,
       onExit: onExit,
       buttons: evt['buttons'],
-      moveCanvas: moveCanvas,
+      moveCanvas: moveCanvas && !isIOS,
       edgeScroll: edgeScroll,
     );
     if (pos == null) {
+      // Preserve both coordinates for the next delta if the host gets no move.
+      if (useCursor && isMove) lastMousePos = previous;
       return null;
+    }
+    if (useCursor && isMove) {
+      parent.target!.canvasModel.updateLocalCursor(x, y);
     }
     if (isMatchingMouseUp) {
       _pressedMouseButtons &= ~buttons;
@@ -2520,11 +2590,19 @@ class InputModel {
     y /= canvas.scale;
     if (canvas.scale > 0 && canvas.scale < 1) {
       final step = 1.0 / canvas.scale - 1;
+      // A finger swipe can leave the cursor at the last remote pixel.
+      final iosMouse = isIOS &&
+          kind == kPointerEventKindMouse &&
+          !parent.target!.ffiModel.touchMode;
       if (nearRight) {
-        x += step;
+        x += iosMouse && x <= rect.width + precisionErrorTolerance
+            ? min(step, rect.width - x)
+            : step;
       }
       if (nearBottom) {
-        y += step;
+        y += iosMouse && y <= rect.height + precisionErrorTolerance
+            ? min(step, rect.height - y)
+            : step;
       }
     }
     x += rect.left;

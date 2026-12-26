@@ -4128,6 +4128,7 @@ class FFI {
 
   /// Mobile reuse FFI
   void mobileReset() {
+    if (isIOS) inputModel.clearHover();
     ffiModel.resetRestartReconnectState();
     ffiModel.waitForFirstImage.value = true;
     ffiModel.isRefreshing = false;
