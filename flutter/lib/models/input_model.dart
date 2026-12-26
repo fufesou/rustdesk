@@ -2067,10 +2067,17 @@ class InputModel {
     final mediaData = MediaQueryData.fromView(
         WidgetsBinding.instance.platformDispatcher.views.first);
     final adjustY = parent.target?.canvasModel.getAdjustY() ?? 0.0;
-    return Offset(
+    final pos = Offset(
       event.localPosition.dx - mediaData.padding.left,
       event.localPosition.dy - mediaData.padding.top - adjustY,
     );
+    // A rejected drag can leave the last accepted mouse position behind.
+    if (isIOS && _lastButtons != 0 && !parent.target!.ffiModel.touchMode &&
+        !parent.target!.cursorModel.gotMouseControl) {
+      final previous = pos - event.localDelta;
+      lastMousePos = Offset(previous.dx, max(0.0, previous.dy));
+    }
+    return pos;
   }
 
   static Future<Rect?> fillRemoteCoordsAndGetCurFrame(
@@ -2364,8 +2371,9 @@ class InputModel {
     }
 
     // Check ownership with the physical pointer before mapping the drag.
-    if (hadControl && buttons != 0 && !isViewOnly && keyboardPerm &&
-        !parent.target!.ffiModel.touchMode) {
+    final useCursor = hadControl && buttons != 0 && !isViewOnly &&
+        keyboardPerm && !parent.target!.ffiModel.touchMode;
+    if (useCursor) {
       final ffi = parent.target!;
       final m = ffi.cursorModel;
       final rect = ffi.ffiModel.rect;
@@ -2395,7 +2403,7 @@ class InputModel {
       kPointerEventKindMouse,
       x,
       y,
-      isMove,
+      isMove && !useCursor,
       type,
       onExit: onExit,
       buttons: evt['buttons'],
@@ -2403,7 +2411,12 @@ class InputModel {
       edgeScroll: edgeScroll,
     );
     if (pos == null) {
+      // Preserve both coordinates for the next delta if the host gets no move.
+      if (useCursor && isMove) lastMousePos = previous;
       return null;
+    }
+    if (useCursor && isMove) {
+      parent.target!.canvasModel.updateLocalCursor(x, y);
     }
     if (isMatchingMouseUp) {
       _pressedMouseButtons &= ~buttons;

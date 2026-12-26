@@ -108,7 +108,7 @@ class _RawTouchGestureDetectorRegionState
 
   // Workaround tap down event when two fingers are used to scale(mobile)
   TapDownDetails? _lastTapDownDetails;
-  Future<void>? _androidTapDown;
+  Future<bool>? _androidTapDown;
 
   PointerDeviceKind? lastDeviceKind;
 
@@ -222,9 +222,9 @@ class _RawTouchGestureDetectorRegionState
       // Moving to the lift position can turn a tap into a swipe.
       final down = _androidTapDown;
       _androidTapDown = null;
-      if (down == null) return;
-      await down;
-      await inputModel.tapUp(MouseButtons.left);
+      if (down != null && await down) {
+        await inputModel.tapUp(MouseButtons.left);
+      }
       return;
     }
     // Filter duplicate touch tap events on iOS (Magic Mouse issue).
@@ -316,7 +316,10 @@ class _RawTouchGestureDetectorRegionState
         if (_androidHandlesTaps) {
           _androidTapDown = ffi.cursorModel
               .move(d.localPosition.dx, d.localPosition.dy)
-              .then((_) => inputModel.tapDown(MouseButtons.left));
+              .then((moved) async {
+            if (moved) await inputModel.tapDown(MouseButtons.left);
+            return moved;
+          });
           return;
         }
         await ffi.cursorModel
@@ -639,7 +642,6 @@ class _RawTouchGestureDetectorRegionState
       // The listener sees both contacts before pan consumes the release.
       // Long press retains its primary ID even after movement cancels it.
       if (!kTouchBasedDeviceKinds.contains(event.kind) ||
-          lastDeviceKind != event.kind ||
           pan.pointerCount != 2) {
         return;
       }
@@ -648,7 +650,8 @@ class _RawTouchGestureDetectorRegionState
       if (event.kind != tap.kind) {
         // A pen can replace the long-press position while the finger stays down.
         _cacheLongPressPosition = tap.localPosition;
-      } else if (event.pointer != press.primaryPointer) {
+      } else if (lastDeviceKind == event.kind &&
+          event.pointer != press.primaryPointer) {
         _cacheLongPressPosition =
             press.initialPosition?.local ?? tap.localPosition;
       }
