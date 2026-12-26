@@ -76,6 +76,18 @@ Future<void> setMode(String mode) async {
   expect(await bind.sessionGetKeyboardMode(sessionId: id), mode);
 }
 
+Future<void> privacy(bool enabled) async {
+  final id = gFFI.sessionId;
+  await bind.sessionTogglePrivacyMode(
+      sessionId: id, implKey: 'privacy_mode_impl_macos', on: enabled);
+  await waitUntil(
+      () =>
+          bind.sessionGetToggleOptionSync(sessionId: id, arg: 'privacy-mode') ==
+          enabled,
+      'Privacy mode did not switch to $enabled');
+  record('Privacy mode confirmed $enabled');
+}
+
 class Observer {
   final Process target;
   final StreamIterator<String> lines;
@@ -106,9 +118,19 @@ class Observer {
     }
   }
 
-  Future<Map<String, dynamic>> observeWindow() async {
+  Future<Map<String, dynamic>> heldModifier(String label, String name,
+          {bool right = false}) =>
+      readUntil(
+          label,
+          (state) =>
+              state['session'] == name &&
+              state['sessionKeys'] != '' &&
+              (!right || state['modifierEvents'].isNotEmpty));
+
+  Future<Map<String, dynamic>> observeWindow(
+      {bool includeModifiers = false}) async {
     await readUntil('focus', (state) => state['focused'] == true);
-    final start = await read('observe');
+    final start = await read(includeModifiers ? 'observe-keys' : 'observe');
     expect(start['focused'], true);
     expect(start['overTarget'], true);
     return start;

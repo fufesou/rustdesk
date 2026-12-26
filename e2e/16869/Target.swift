@@ -33,6 +33,7 @@ final class Target {
     private let window: NSWindow
     private let label = NSTextField(wrappingLabelWithString: "")
     private var deliveries: [String]?
+    private var includeModifiers = false
     private var modifierEvents: [String] = []
     private var monitor: Any?
 
@@ -62,6 +63,9 @@ final class Target {
         case .flagsChanged:
             if let key = modifierKeys.first(where: { $0.1 == event.keyCode }) {
                 modifierEvents.append(key.0)
+                if includeModifiers {
+                    deliveries?.append("\(key.0) -> \(display(held))")
+                }
             }
             return
         case .keyDown where event.characters == "g" && held.isEmpty: action = "g"
@@ -90,7 +94,8 @@ final class Target {
 
     func sample(_ step: String) throws {
         if step == "focus" { focus() }
-        if step == "observe" {
+        if step == "observe" || step == "observe-keys" {
+            includeModifiers = step == "observe-keys"
             deliveries = []
             modifierEvents = []
         }

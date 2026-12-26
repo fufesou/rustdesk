@@ -1,7 +1,5 @@
 import 'package:flutter/services.dart';
-import 'package:flutter_hbb/common.dart';
 import 'package:flutter_hbb/consts.dart';
-import 'package:flutter_hbb/models/platform_model.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'macos_16869.dart';
@@ -27,8 +25,7 @@ extension ModifierChecks on Observer {
     await key(input.value, true);
     late Map<String, dynamic> moved;
     try {
-      final down = await read('$label down');
-      expect(down['session'], name);
+      final down = await heldModifier('$label down', name, right: right);
       expect(down['sessionKeys'], heldKey);
       if (right) expect(down['modifierEvents'], [keyName]);
       await mouse(pointerOffset);
@@ -83,6 +80,7 @@ extension ModifierChecks on Observer {
   }
 
   Future<void> clicks() async {
+    await observeWindow();
     await key(shift, true);
     await mouse(-pointerOffset, type: 'down', modifier: 'shift');
     final modified = await read('Shift click');
@@ -101,6 +99,8 @@ extension ModifierChecks on Observer {
     expect(plain['leftDown'], true);
     expect(plain['hid'], '');
     expect(after['leftDown'], false);
+    expect(after['deliveries'],
+        ['Shift+left down', 'Shift+left up', 'left down', 'left up']);
   }
 
   Future<void> caps() async {
@@ -112,19 +112,6 @@ extension ModifierChecks on Observer {
       expect(state['g'], true);
       expect(state['caps'], locks == capsLockBit);
     }
-  }
-
-  Future<void> privacy(bool enabled) async {
-    final id = gFFI.sessionId;
-    await bind.sessionTogglePrivacyMode(
-        sessionId: id, implKey: 'privacy_mode_impl_macos', on: enabled);
-    await waitUntil(
-        () =>
-            bind.sessionGetToggleOptionSync(
-                sessionId: id, arg: 'privacy-mode') ==
-            enabled,
-        'Privacy mode did not switch to $enabled');
-    record('Privacy mode confirmed $enabled');
   }
 
   Future<void> independentShift() async {
@@ -224,8 +211,15 @@ extension ModifierChecks on Observer {
 
   Future<void> rapidShortcuts() async {
     await setMode(kKeyMapMode);
-    final start = await observeWindow();
-    const pair = ['Cmd+Shift+G', 'Cmd+Shift+G up'];
+    final start = await observeWindow(includeModifiers: true);
+    const cycle = [
+      'Cmd -> Cmd',
+      'Shift -> Cmd+Shift',
+      'Cmd+Shift+G',
+      'Cmd+Shift+G up',
+      'Shift -> Cmd',
+      'Cmd -> released',
+    ];
     for (var i = 0; i < burstCount; i++) {
       await key(cmd, true, pause: false);
       await key(shift, true, pause: false);
@@ -235,15 +229,20 @@ extension ModifierChecks on Observer {
       await key(shift, false, pause: false);
       await key(cmd, false, pause: false);
     }
-    final after = await readUntil(
-        'Rapid Cmd+Shift+G',
+    final delivered = await readUntil(
+        'Rapid G key-ups',
         (state) =>
-            state['deliveries'].length >= pair.length * burstCount &&
-            state['session'] == '');
+            state['deliveries'].where((e) => e == 'Cmd+Shift+G up').length >=
+            burstCount);
+    // Read a fresh sample after the burst. Never poll until stale HID flags clear.
+    await Future<void>.delayed(settle);
+    final after = await read('Rapid Cmd+Shift+G');
+    checkStationary(delivered, after);
     expect(after['downs'] - start['downs'], burstCount);
     expect(after['ups'] - start['ups'], burstCount);
     expect(after['moves'], greaterThan(start['moves'] as int));
-    expect(after['deliveries'], [for (var i = 0; i < burstCount; i++) ...pair]);
+    expect(
+        after['deliveries'], [for (var i = 0; i < burstCount; i++) ...cycle]);
     expect(after['g'], false);
     checkUp('Rapid Cmd+Shift+G', after);
   }
