@@ -110,12 +110,51 @@ Future<void> _edgeDrag(WidgetTester tester, TestGesture mouse) async {
   await tester.runAsync(() => Future<void>.delayed(afterClick));
 }
 
+Future<void> _secondDrag(WidgetTester tester, TestGesture mouse) async {
+  const fingerTarget = Offset(50, 300);
+  const drop = Offset(349, 300);
+  await _hoverAt(tester, mouse, center);
+  final start = _cursorLog.readAsLinesSync().length;
+  final finger = await tester.startGesture(const Offset(700, 300));
+  await finger.moveBy(const Offset(-40, 0));
+  await tester.pump(frame);
+  await finger.moveBy(fingerTarget - gFFI.cursorModel.offset);
+  await tester.pump(frame);
+  await finger.up();
+  await tester.pump(kDoubleTapTimeout + kPressTimeout);
+  await _waitAt(tester, fingerTarget, start);
+
+  // Cross the left edge by one pixel, then press again without hovering.
+  for (final (from, to, down, up) in [
+    (center, drop, 50, 0),
+    (drop, drop + const Offset(1, 0), 0, 1),
+  ]) {
+    final drag = _Click();
+    await tester.runAsync(() async {
+      await mouse.down(from);
+      await Future<void>.delayed(buttonHold);
+      await mouse.moveTo(to);
+      await Future<void>.delayed(buttonHold);
+      await mouse.up();
+      await _waitForMac('Edge drop',
+          () => drag.events.any((line) => line.startsWith('up ')));
+      await _Click.separateNextClick();
+    });
+    final events = drag.events;
+    record('Edge drop: $events');
+    expect(events.first, 'down background $down 300');
+    expect(events.last, 'up background $up 300');
+  }
+  await tester.runAsync(() => Future<void>.delayed(afterClick));
+}
+
 Future<void> _switchInputs(WidgetTester tester, TestGesture mouse) async {
   await tester.runAsync(_Click.separateNextClick);
   await _resizeTo(tester, viewport);
   await _edgeDrag(tester, mouse);
   canvas.update(0, 0, initialScale);
   await tester.pump();
+  await _secondDrag(tester, mouse);
   // The Mac observer records only changes in x. Start away from the last click.
   await _hoverAt(tester, mouse, center + spread);
   await _hoverAt(tester, mouse, clickPoint);
