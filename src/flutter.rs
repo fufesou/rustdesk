@@ -1001,7 +1001,7 @@ impl InvokeUiSession for FlutterHandler {
     fn on_connected(&self, _conn_type: ConnType) {}
 
     fn msgbox(&self, msgtype: &str, title: &str, text: &str, link: &str, retry: bool) {
-        if msgtype == "custom-error-trusted-device" {
+        if msgtype == "custom-error-trusted-device" || msgtype == "custom-error-printer" {
             const ERROR_DURATION_MS: u32 = 10_000;
             self.push_event(
                 "toast",

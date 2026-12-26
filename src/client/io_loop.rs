@@ -2308,7 +2308,7 @@ impl<T: InvokeUiSession> Remote<T> {
                                                     log::error!("Print job error: {}", e);
                                                     if let Some(ui) = ui {
                                                         ui.msgbox(
-                                                            "custom-error",
+                                                            "custom-error-printer",
                                                             "Printer",
                                                             &e.to_string(),
                                                             "",
