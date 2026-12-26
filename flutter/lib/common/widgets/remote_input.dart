@@ -95,6 +95,7 @@ class _RawTouchGestureDetectorRegionState
 
   // Workaround tap down event when two fingers are used to scale(mobile)
   TapDownDetails? _lastTapDownDetails;
+  Future<void>? _androidTapDown;
 
   PointerDeviceKind? lastDeviceKind;
 
@@ -161,19 +162,21 @@ class _RawTouchGestureDetectorRegionState
     if (isNotTouchBasedDevice()) {
       return;
     }
+    if (_androidHandlesTaps && handleTouch) {
+      // A quick tap can end before the initial move and press finish.
+      // Moving to the lift position can turn a tap into a swipe.
+      final down = _androidTapDown;
+      _androidTapDown = null;
+      if (down == null) return;
+      await down;
+      await inputModel.tapUp(MouseButtons.left);
+      return;
+    }
     // Filter duplicate touch tap events on iOS (Magic Mouse issue).
     if (inputModel.shouldIgnoreTouchTap(d.globalPosition)) {
       return;
     }
     if (handleTouch) {
-      if (_androidHandlesTaps) {
-        // Android pressed at touch-down. Moving on release can scroll a list.
-        final down = lastTapDownDetails?.localPosition;
-        if (down != null && ffi.cursorModel.isInRemoteRect(down)) {
-          await inputModel.tapUp(MouseButtons.left);
-        }
-        return;
-      }
       final isMoved =
           await ffi.cursorModel.move(d.localPosition.dx, d.localPosition.dy);
       if (isMoved) {
@@ -248,12 +251,19 @@ class _RawTouchGestureDetectorRegionState
     if (handleTouch) {
       _lastPosOfDoubleTapDown = d.localPosition;
       _cacheLongPressPosition = d.localPosition;
+      if (_androidHandlesTaps) _androidTapDown = null;
       if (!ffi.cursorModel.isInRemoteRect(d.localPosition)) {
         return;
       }
       _cacheLongPressPositionTs = DateTime.now().millisecondsSinceEpoch;
       if (ffiModel.isPeerMobile &&
           !inputModel.shouldIgnoreTouchTap(d.globalPosition)) {
+        if (_androidHandlesTaps) {
+          _androidTapDown = ffi.cursorModel
+              .move(d.localPosition.dx, d.localPosition.dy)
+              .then((_) => inputModel.tapDown(MouseButtons.left));
+          return;
+        }
         await ffi.cursorModel
             .move(_cacheLongPressPosition.dx, _cacheLongPressPosition.dy);
         await inputModel.tapDown(MouseButtons.left);
