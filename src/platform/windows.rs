@@ -106,6 +106,7 @@ mod installer_shell;
 pub(crate) mod keyboard;
 mod verified_update;
 mod msi_registry;
+mod xps;
 pub(crate) use acl::current_process_user_sid_string;
 pub use acl::set_path_permission;
 use installer_handoff::{run_cmds, InstallCommands};
@@ -4770,6 +4771,8 @@ pub fn send_raw_data_to_printer(printer_name: Option<String>, data: Vec<u8>) -> 
     }
 
     log::info!("Sending data to printer: {}", &printer_name);
+    let fit = config::LocalConfig::get_bool_option(base::config::keys::OPTION_PRINTER_FIT_TO_PAGE);
+    let data = xps::prepare(&printer_name, data, fit)?;
     let printer_name = wide_string(&printer_name);
     unsafe {
         let res = PrintXPSRawData(

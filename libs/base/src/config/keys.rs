@@ -187,6 +187,7 @@ pub const OPTION_ALLOW_UNICODE_INPUT: &str = "allow-unicode-input";
 
 pub const OPTION_PRINTER_INCOMING_JOB_ACTION: &str = "printer-incomming-job-action";
 pub const OPTION_PRINTER_ALLOW_AUTO_PRINT: &str = "allow-printer-auto-print";
+pub const OPTION_PRINTER_FIT_TO_PAGE: &str = "allow-printer-fit-to-page";
 pub const OPTION_PRINTER_SELECTED_NAME: &str = "printer-selected-name";
 
 // android floating window options
@@ -282,6 +283,7 @@ pub const KEYS_LOCAL_SETTINGS: &[&str] = &[
     OPTION_ENABLE_CHECK_UPDATE,
     OPTION_PRINTER_INCOMING_JOB_ACTION,
     OPTION_PRINTER_ALLOW_AUTO_PRINT,
+    OPTION_PRINTER_FIT_TO_PAGE,
     OPTION_PRINTER_SELECTED_NAME,
     OPTION_ALLOW_AUTO_RECORD_OUTGOING,
     OPTION_HIDE_RECORDING_BUTTON,

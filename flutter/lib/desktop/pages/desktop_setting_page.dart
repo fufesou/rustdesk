@@ -2633,6 +2633,13 @@ class __PrinterState extends State<_Printer> {
         ).marginOnly(left: 10),
       _OptionCheckBox(
         context,
+        'Fit to printable area',
+        kKeyPrinterFitToPage,
+        isServer: false,
+        enabled: printerOptions.action != kValuePrinterIncomingJobDismiss,
+      ),
+      _OptionCheckBox(
+        context,
         'auto-print-tip',
         kKeyPrinterAllowAutoPrint,
         isServer: false,
