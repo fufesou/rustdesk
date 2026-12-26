@@ -2369,16 +2369,26 @@ class InputModel {
       final ffi = parent.target!;
       final m = ffi.cursorModel;
       final rect = ffi.ffiModel.rect;
+      final c = ffi.canvasModel;
+      final cursorX = c.x + m.x * c.scale;
+      final cursorY = c.y + m.y * c.scale;
       // A canvas round trip can put a Windows endpoint just outside the rect.
       if (isMove ||
           (rect != null &&
               isPointInRect(m.offset, rect.inflate(precisionErrorTolerance)))) {
-        final c = ffi.canvasModel;
         final delta = isMove ? lastMousePos - previous : Offset.zero;
-        x = c.x + m.x * c.scale + delta.dx;
-        y = c.y + m.y * c.scale + delta.dy;
+        x = cursorX + delta.dx;
+        y = cursorY + delta.dy;
       } else if (type == kMouseEventTypeDown) {
         m.moveLocal(x, y);
+      } else if (rect != null) {
+        // Keep overshoot during the drag. On release, use only an accepted edge.
+        final edge = handlePointerDevicePos(kPointerEventKindMouse, cursorX,
+            cursorY, false, kMouseEventTypeDefault);
+        if (edge != null) {
+          m.moveLocal(c.x + (edge.x - rect.left) * c.scale,
+              c.y + (edge.y - rect.top) * c.scale);
+        }
       }
     }
     final pos = handlePointerDevicePos(
