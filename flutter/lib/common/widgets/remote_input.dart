@@ -95,7 +95,7 @@ class _RawTouchGestureDetectorRegionState
 
   // Workaround tap down event when two fingers are used to scale(mobile)
   TapDownDetails? _lastTapDownDetails;
-  Future<void>? _androidTapDown;
+  Future<bool>? _androidTapDown;
 
   PointerDeviceKind? lastDeviceKind;
 
@@ -167,9 +167,9 @@ class _RawTouchGestureDetectorRegionState
       // Moving to the lift position can turn a tap into a swipe.
       final down = _androidTapDown;
       _androidTapDown = null;
-      if (down == null) return;
-      await down;
-      await inputModel.tapUp(MouseButtons.left);
+      if (down != null && await down) {
+        await inputModel.tapUp(MouseButtons.left);
+      }
       return;
     }
     // Filter duplicate touch tap events on iOS (Magic Mouse issue).
@@ -261,7 +261,10 @@ class _RawTouchGestureDetectorRegionState
         if (_androidHandlesTaps) {
           _androidTapDown = ffi.cursorModel
               .move(d.localPosition.dx, d.localPosition.dy)
-              .then((_) => inputModel.tapDown(MouseButtons.left));
+              .then((moved) async {
+            if (moved) await inputModel.tapDown(MouseButtons.left);
+            return moved;
+          });
           return;
         }
         await ffi.cursorModel
