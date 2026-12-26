@@ -45,9 +45,9 @@ jobs:
             host: '1.4.2'
           - mode: mouse
             host: '1.5.5'
-            combined: 7bff2c00ee6022a3c9065bffa6635ea6c1aa895b
+            combined: 5345ef147c3200964833224818fc4ebd0cc188d9
     env:
-      SOURCE: ${{ matrix.combined || 'd4f6ada67a017424be0d4b8c4b0392be1299afe8' }}
+      SOURCE: ${{ matrix.combined || '69ee167df755e473f7dea34f9dec4e8b7dd0995f' }}
       MODE: ${{ matrix.mode }}
       HOST_VERSION: ${{ matrix.host }}
       RESULTS: ${{ github.workspace }}/measurements.txt
