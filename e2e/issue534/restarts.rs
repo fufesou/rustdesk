@@ -196,3 +196,48 @@ fn check_reserve(delay: usize, period: usize, batches: &[(usize, usize)]) {
         );
     }
 }
+
+#[test]
+fn split_android_capture_preserves_playback() {
+    const SECONDS: usize = 120;
+    const WARMUP: usize = 3 * RATE;
+    const ONE_MS: usize = RATE / MILLIS;
+    // Capture size in ms, empty poll in ms, packet spacing in us, output frames.
+    const CASES: [(usize, usize, usize, usize); 3] = [
+        (320, 100, 250, PACKET),
+        (320, 101, 125, DESKTOP_CALLBACK_FRAMES),
+        (160, 101, 500, PACKET),
+    ];
+    let packets = encode_tone(STEREO.hz, SECONDS / EVENTS);
+    let longest = CASES.map(|(capture, poll, spacing, frames)| {
+        let mut submit = receiver(STEREO.hz, &packets);
+        let mut stream = callbacks(frames);
+        let mut gaps = Gaps::default();
+        let mut arrivals = Vec::with_capacity(SECONDS * SECOND);
+        let mut sent_at = 0;
+        for ready in (0..SECONDS * RATE).step_by(capture * ONE_MS) {
+            // The sender sleeps only while waiting for the next capture block.
+            while sent_at < ready {
+                sent_at += poll * ONE_MS;
+            }
+            for _ in 0..capture / BLOCK_MS {
+                sent_at += spacing * ONE_MS / MILLIS;
+                arrivals.push(sent_at);
+            }
+        }
+        for tick in (0..SECONDS * RATE).step_by(frames) {
+            while arrivals.get(stream.sent).is_some_and(|&due| due <= tick) {
+                submit(&mut stream);
+            }
+            stream.consume();
+            if tick >= WARMUP {
+                gaps.observe(0, &stream.output);
+            }
+        }
+        assert_eq!(stream.sent, SECONDS * SECOND);
+        let quiet = gaps.longest[0];
+        println!("issue534 {LABEL} capture_ms={capture} poll_ms={poll} spacing_us={spacing} frames={frames} longest_quiet_frames={quiet}");
+        quiet
+    });
+    assert!(longest.iter().all(|&frames| frames < ONE_MS), "{longest:?}");
+}
