@@ -4739,8 +4739,8 @@ extern "C" {
     fn PrintXPSRawData(printer_name: *const u16, raw_data: *const u8, data_size: c_ulong) -> DWORD;
 }
 
-pub fn send_raw_data_to_printer(printer_name: Option<String>, data: Vec<u8>) -> ResultType<()> {
-    let mut printer_name = printer_name.unwrap_or_default();
+pub fn send_raw_data_to_printer(name: Option<String>, data: Vec<u8>, fit: bool) -> ResultType<()> {
+    let mut printer_name = name.unwrap_or_default();
     if printer_name.is_empty() {
         // use GetDefaultPrinter to get the default printer name
         let mut needed_bytes = 0;
@@ -4771,7 +4771,6 @@ pub fn send_raw_data_to_printer(printer_name: Option<String>, data: Vec<u8>) -> 
     }
 
     log::info!("Sending data to printer: {}", &printer_name);
-    let fit = config::LocalConfig::get_bool_option(base::config::keys::OPTION_PRINTER_FIT_TO_PAGE);
     let data = xps::prepare(&printer_name, data, fit)?;
     let printer_name = wide_string(&printer_name);
     unsafe {

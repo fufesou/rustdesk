@@ -1,4 +1,5 @@
 use hbb_common::{anyhow::anyhow, bail, ResultType};
+use std::collections::{hash_map::Entry, HashMap};
 use windows::{
     core::{w, BOOL, HSTRING},
     Win32::{
@@ -20,6 +21,7 @@ use windows::{
 
 const XPS_UNITS_PER_INCH: f32 = 96.0;
 const TENTHS_MM_PER_INCH: f32 = 254.0;
+const TENTHS_PER_MM: f32 = 10.0;
 
 struct Apartment;
 
@@ -48,12 +50,24 @@ pub(super) fn prepare(name: &str, data: Vec<u8>, fit: bool) -> ResultType<Vec<u8
     let package = unsafe { factory.CreatePackageFromStream(&stream, false) }?;
     let documents = unsafe { package.GetDocumentSequence()?.GetDocuments() }?;
     let printer = HSTRING::from(name);
+    let mut areas = HashMap::new();
+    let mut page_number = 0;
     let mut changed = false;
     for index in 0..unsafe { documents.GetCount() }? {
         let pages = unsafe { documents.GetAt(index)?.GetPageReferences() }?;
         for i in 0..unsafe { pages.GetCount() }? {
             let page = unsafe { pages.GetAt(i)?.GetPage() }?;
-            changed |= fit_page(&factory, &page, &printer)?;
+            page_number += 1;
+            let size = unsafe { page.GetPageDimensions() }?;
+            let key = (size.width.to_bits(), size.height.to_bits());
+            let area = match areas.entry(key) {
+                Entry::Occupied(entry) => *entry.get(),
+                Entry::Vacant(entry) => *entry.insert(printable_area(&printer, size, page_number)?),
+            };
+            if let Some(matrix) = fit_matrix(size, area) {
+                transform_page(&factory, &page, &matrix)?;
+                changed = true;
+            }
         }
     }
     if !changed {
@@ -71,7 +85,7 @@ fn paper_length(units: f32) -> ResultType<i16> {
     Ok(length as i16)
 }
 
-fn printable_area(printer: &HSTRING, page: XPS_SIZE) -> ResultType<XPS_RECT> {
+fn printable_area(printer: &HSTRING, page: XPS_SIZE, number: u32) -> ResultType<XPS_RECT> {
     let width = paper_length(page.width)?;
     let height = paper_length(page.height)?;
     let orientation = if width > height {
@@ -105,6 +119,20 @@ fn printable_area(printer: &HSTRING, page: XPS_SIZE) -> ResultType<XPS_RECT> {
     let horizontal = [PHYSICALWIDTH, PHYSICALOFFSETX, HORZRES, LOGPIXELSX].map(cap);
     let vertical = [PHYSICALHEIGHT, PHYSICALOFFSETY, VERTRES, LOGPIXELSY].map(cap);
     unsafe { DeleteDC(dc) }.ok()?;
+    area_from_caps(page, horizontal, vertical).map_err(|e| {
+        anyhow!(
+            "Page {number} ({:.1} × {:.1} mm): {e}",
+            width as f32 / TENTHS_PER_MM,
+            height as f32 / TENTHS_PER_MM
+        )
+    })
+}
+
+fn area_from_caps(
+    page: XPS_SIZE,
+    horizontal: [i32; 4],
+    vertical: [i32; 4],
+) -> ResultType<XPS_RECT> {
     let (x, width) = printable_axis(page.width, horizontal)?;
     let (y, height) = printable_axis(page.height, vertical)?;
     Ok(XPS_RECT {
@@ -126,12 +154,15 @@ fn printable_axis(extent: f32, caps: [i32; 4]) -> ResultType<(f32, f32)> {
     if (physical as f32 * pixel - extent).abs() > precision {
         bail!("The printer did not accept the XPS paper size");
     }
+    if offset == 0 && printable == physical {
+        return Ok((0.0, extent));
+    }
     let start = offset.max(0) as f32 * pixel;
-    let end = (physical as f32 - printable as f32 - offset as f32).max(0.0) * pixel;
-    if start + end >= extent {
+    let end = ((offset as f32 + printable as f32) * pixel).min(extent);
+    if start >= end {
         bail!("The printer has no printable area");
     }
-    Ok((start, extent - start - end))
+    Ok((start, end - start))
 }
 
 fn fit_matrix(page: XPS_SIZE, area: XPS_RECT) -> Option<XPS_MATRIX> {
@@ -169,20 +200,16 @@ fn page_clip(factory: &IXpsOMObjectFactory, size: XPS_SIZE) -> ResultType<IXpsOM
     }
 }
 
-fn fit_page(
+fn transform_page(
     factory: &IXpsOMObjectFactory,
     page: &IXpsOMPage,
-    printer: &HSTRING,
-) -> ResultType<bool> {
-    let size = unsafe { page.GetPageDimensions() }?;
-    let Some(matrix) = fit_matrix(size, printable_area(printer, size)?) else {
-        return Ok(false);
-    };
+    matrix: &XPS_MATRIX,
+) -> ResultType<()> {
     unsafe {
         let canvas = factory.CreateCanvas()?;
         // Preserve the implicit FixedPage clip when its visuals move inward.
-        canvas.SetClipGeometryLocal(&page_clip(factory, size)?)?;
-        canvas.SetTransformLocal(&factory.CreateMatrixTransform(&matrix)?)?;
+        canvas.SetClipGeometryLocal(&page_clip(factory, page.GetPageDimensions()?)?)?;
+        canvas.SetTransformLocal(&factory.CreateMatrixTransform(matrix)?)?;
         let children = canvas.GetVisuals()?;
         let visuals = page.GetVisuals()?;
         // Detach from the end to avoid repeatedly shifting a large page's visuals.
@@ -196,7 +223,7 @@ fn fit_page(
         }
         visuals.Append(&canvas)?;
     }
-    Ok(true)
+    Ok(())
 }
 
 fn write_package(package: &IXpsOMPackage) -> ResultType<Vec<u8>> {
@@ -225,21 +252,16 @@ mod tests {
     #[test]
     fn a4_edge_marks_fit_inside_the_printable_area() {
         let page = XPS_SIZE {
-            width: 210.0,
-            height: 297.0,
+            width: 793.76,
+            height: 1122.56,
         };
-        let printable = XPS_RECT {
-            x: 4.1,
-            y: 4.1,
-            width: 201.8,
-            height: 288.8,
-        };
-        let fit = fit_matrix(page, printable).unwrap();
+        let area = area_from_caps(page, [2480, 150, 2180, 300], [3508, 150, 3207, 300]).unwrap();
+        let fit = fit_matrix(page, area).unwrap();
+        let pixel = XPS_UNITS_PER_INCH / 300.0;
         assert_eq!(fit.m11, fit.m22);
-        for (offset, last, end) in [(fit.m31, 209.5, 205.9), (fit.m32, 296.5, 292.9)] {
-            assert!(0.5 * fit.m11 + offset >= 4.1);
-            assert!(last * fit.m11 + offset <= end);
-        }
+        assert!(fit.m31 >= 150.0 * pixel && fit.m32 >= 150.0 * pixel);
+        assert!(fit.m31 + page.width * fit.m11 <= 2330.0 * pixel);
+        assert!(fit.m32 + page.height * fit.m22 <= 3357.0 * pixel);
     }
 
     #[test]
@@ -248,14 +270,7 @@ mod tests {
             width: 1122.56,
             height: 793.76,
         };
-        let (x, width) = printable_axis(page.width, [7016, 70, 6646, 600]).unwrap();
-        let (y, height) = printable_axis(page.height, [4961, 70, 4821, 600]).unwrap();
-        let area = XPS_RECT {
-            x,
-            y,
-            width,
-            height,
-        };
+        let area = area_from_caps(page, [7016, 70, 6646, 600], [4961, 70, 4821, 600]).unwrap();
         let fit = fit_matrix(page, area).unwrap();
         let pixel = XPS_UNITS_PER_INCH / 600.0;
         let right = page.width - fit.m31 - fit.m11 * page.width;
@@ -271,14 +286,7 @@ mod tests {
             width: 793.76,
             height: 1122.56,
         };
-        let (x, width) = printable_axis(page.width, [4961, 0, 4961, 600]).unwrap();
-        let (y, height) = printable_axis(page.height, [7016, 0, 7016, 600]).unwrap();
-        let printable = XPS_RECT {
-            x,
-            y,
-            width,
-            height,
-        };
+        let printable = area_from_caps(page, [2480, 0, 2480, 300], [3508, 0, 3508, 300]).unwrap();
         assert!(fit_matrix(page, printable).is_none());
     }
 }

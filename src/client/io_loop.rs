@@ -2291,6 +2291,10 @@ impl<T: InvokeUiSession> Remote<T> {
                                                 .write()
                                                 .unwrap()
                                                 .remove(&d.id);
+                                            let fit = LocalConfig::get_bool_option(
+                                                keys::OPTION_PRINTER_FIT_TO_PAGE,
+                                            );
+                                            let ui = fit.then(|| self.handler.ui_handler.clone());
                                             // Spawn a new thread to handle the print job.
                                             // Or print job will block the ui thread.
                                             std::thread::spawn(move || {
@@ -2298,9 +2302,19 @@ impl<T: InvokeUiSession> Remote<T> {
                                                     crate::platform::send_raw_data_to_printer(
                                                         printer_name,
                                                         data,
+                                                        fit,
                                                     )
                                                 {
                                                     log::error!("Print job error: {}", e);
+                                                    if let Some(ui) = ui {
+                                                        ui.msgbox(
+                                                            "custom-error",
+                                                            "Printer",
+                                                            &e.to_string(),
+                                                            "",
+                                                            false,
+                                                        );
+                                                    }
                                                 }
                                             });
                                         }
