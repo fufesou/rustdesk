@@ -258,6 +258,11 @@ Future<void> exerciseSession(Future<void> Function(Observer) run) async {
 }
 
 void macRunnerTest(String description, Future<void> Function() exercise) {
+  macRunnerWidgetTest(description, (_) => exercise());
+}
+
+void macRunnerWidgetTest(
+    String description, Future<void> Function(WidgetTester) exercise) {
   testWidgets(
     description,
     (tester) async {
@@ -270,7 +275,7 @@ void macRunnerTest(String description, Future<void> Function() exercise) {
         await bind.mainInit(
             appDir: Platform.environment['RUNNER_TEMP']!,
             customClientConfig: '');
-        await exercise();
+        await exercise(tester);
         record('Completed $suite');
         return true;
       });
