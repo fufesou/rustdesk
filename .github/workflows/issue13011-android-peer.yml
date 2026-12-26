@@ -47,7 +47,7 @@ jobs:
           - version: '1.5.5'
             cpu: x86_64
             sha: 45d7a83502ef6db51bb59f3e513b4ed074b88ec9fd6750a3b24c294d2fe8673b
-            combined: 115a6ed3d6f60b71e12847084b23456dcf084940
+            combined: fd15dfa67e5df6fa40831efd970138a6c80cf87a
     env:
       SOURCE: ${{ matrix.combined || '9c478d9357dff8e4ad678beeff4274d77d8557e9' }}
       HOST_VERSION: ${{ matrix.version }}
