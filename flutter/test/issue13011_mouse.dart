@@ -113,6 +113,8 @@ Future<void> _edgeDrag(WidgetTester tester, TestGesture mouse) async {
 Future<void> _secondDrag(WidgetTester tester, TestGesture mouse) async {
   const fingerTarget = Offset(50, 300);
   const drop = Offset(349, 300);
+  const next = Offset(350, 300);
+  const rejected = Offset(342, 345);
   await _hoverAt(tester, mouse, center);
   final start = _cursorLog.readAsLinesSync().length;
   final finger = await tester.startGesture(const Offset(700, 300));
@@ -124,10 +126,13 @@ Future<void> _secondDrag(WidgetTester tester, TestGesture mouse) async {
   await tester.pump(kDoubleTapTimeout + kPressTimeout);
   await _waitAt(tester, fingerTarget, start);
 
-  // Cross the left edge by one pixel, then press again without hovering.
+  // First cross the edge within tolerance, then overshoot on a diagonal.
+  // Neither coordinate of the rejected move should affect the next drag.
   for (final (from, to, down, up) in [
     (center, drop, 50, 0),
-    (drop, drop + const Offset(1, 0), 0, 1),
+    (drop, next, 0, 1),
+    (next, rejected, 1, 1),
+    (rejected, rejected + const Offset(1, 0), 1, 2),
   ]) {
     final drag = _Click();
     await tester.runAsync(() async {
@@ -144,6 +149,7 @@ Future<void> _secondDrag(WidgetTester tester, TestGesture mouse) async {
     record('Edge drop: $events');
     expect(events.first, 'down background $down 300');
     expect(events.last, 'up background $up 300');
+    if (to == rejected) expect(events, hasLength(2));
   }
   await tester.runAsync(() => Future<void>.delayed(afterClick));
 }
