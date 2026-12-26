@@ -143,3 +143,21 @@ Future<void> verifyFingerDoubleTap(
   expectClick(events.take(3).toList(), center);
   expectClick(events.skip(3).toList(), center);
 }
+
+Future<void> verifyTapDrift(WidgetTester tester, AndroidSender sender) async {
+  const target = Offset(450, 600);
+  const zoom = 0.5;
+  final origin = center - target * zoom;
+  canvas.update(origin.dx, origin.dy, zoom);
+  await tester.pump();
+  sender.mouse.clear();
+  final finger = await tester.runAsync(() => tester.startGesture(center));
+  await _advance(tester, _fingerHold);
+  await tester.runAsync(() => finger!.moveBy(const Offset(0, -12)));
+  await _advance(tester, frame);
+  await tester.runAsync(() => finger!.up());
+  final events = await observe(tester, 'touch');
+  record('Tap with drift: packets=${sender.mouse} host=$events');
+  expectClick(events, target);
+  expect(sender.mouse, ['move 450 600', 'down', 'up']);
+}

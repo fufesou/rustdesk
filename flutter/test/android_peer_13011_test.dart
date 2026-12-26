@@ -305,7 +305,10 @@ void main() {
         await verifyDuplicate(tester, sender, displaced: true);
         await verifyEchoPair(tester, sender);
         await verifyPostEchoTap(tester, sender);
-        if (!master) await verifyFingerDoubleTap(tester, sender);
+        if (!master) {
+          await verifyFingerDoubleTap(tester, sender);
+          await verifyTapDrift(tester, sender);
+        }
       }
       record('Completed Android receiver replay');
     } finally {

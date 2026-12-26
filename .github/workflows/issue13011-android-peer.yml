@@ -47,9 +47,9 @@ jobs:
           - version: '1.5.5'
             cpu: x86_64
             sha: 45d7a83502ef6db51bb59f3e513b4ed074b88ec9fd6750a3b24c294d2fe8673b
-            combined: c0e7d92438ff4e608894932f52162df86f3d8ecf
+            combined: 7bff2c00ee6022a3c9065bffa6635ea6c1aa895b
     env:
-      SOURCE: ${{ matrix.combined || 'aa54667bbf172d010265b013eb1dbe3d14df9d2d' }}
+      SOURCE: ${{ matrix.combined || 'd4f6ada67a017424be0d4b8c4b0392be1299afe8' }}
       HOST_VERSION: ${{ matrix.version }}
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
