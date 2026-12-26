@@ -166,13 +166,19 @@ class _RawTouchGestureDetectorRegionState
       return;
     }
     if (handleTouch) {
+      if (_androidHandlesTaps) {
+        // Android pressed at touch-down. Moving on release can scroll a list.
+        final down = lastTapDownDetails?.localPosition;
+        if (down != null && ffi.cursorModel.isInRemoteRect(down)) {
+          await inputModel.tapUp(MouseButtons.left);
+        }
+        return;
+      }
       final isMoved =
           await ffi.cursorModel.move(d.localPosition.dx, d.localPosition.dy);
       if (isMoved) {
-        // A pan or the Android touch-down callback already sent the press.
-        if (lastTapDownDetails != null &&
-            !_touchModePanStarted &&
-            !_androidHandlesTaps) {
+        // If pan already handled 'down', don't send it again.
+        if (lastTapDownDetails != null && !_touchModePanStarted) {
           await inputModel.tapDown(MouseButtons.left);
         }
         await inputModel.tapUp(MouseButtons.left);
