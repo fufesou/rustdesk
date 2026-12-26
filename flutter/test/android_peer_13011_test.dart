@@ -308,6 +308,7 @@ void main() {
         if (!master) {
           await verifyFingerDoubleTap(tester, sender);
           await verifyTapDrift(tester, sender);
+          await verifyBlockedTap(tester, sender);
         }
       }
       record('Completed Android receiver replay');

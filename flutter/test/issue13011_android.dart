@@ -61,8 +61,8 @@ Future<void> _advance(WidgetTester tester, Duration duration) async {
 
 const _fingerHold = Duration(milliseconds: 50);
 
-Future<void> _fingerTap(WidgetTester tester) async {
-  final finger = await tester.runAsync(() => tester.startGesture(center));
+Future<void> _fingerTap(WidgetTester tester, [Offset at = center]) async {
+  final finger = await tester.runAsync(() => tester.startGesture(at));
   await _advance(tester, _fingerHold);
   await tester.runAsync(() => finger!.up());
 }
@@ -160,4 +160,32 @@ Future<void> verifyTapDrift(WidgetTester tester, AndroidSender sender) async {
   record('Tap with drift: packets=${sender.mouse} host=$events');
   expectClick(events, target);
   expect(sender.mouse, ['move 450 600', 'down', 'up']);
+}
+
+Future<void> verifyBlockedTap(WidgetTester tester, AndroidSender sender) async {
+  // The pinned toolbar reports global bounds. The listener gets local points.
+  const top = 24.0;
+  const bar = Rect.fromLTWH(0, top, 800, 140);
+  const at = Offset(400, 176);
+  const target = Offset(400, 152);
+  final cursor = gFFI.cursorModel;
+  tester.view.padding = const FakeViewPadding(top: top);
+  await tester.pump(kDoubleTapTimeout + kPressTimeout);
+  canvas.update(0, 0, initialScale);
+  await tester.pump();
+  expect(cursor.getRemotePosInRect(target), target);
+  for (final blocked in [true, false]) {
+    cursor.keyHelpToolsVisibilityChanged(blocked ? bar : null, false);
+    sender.mouse.clear();
+    await _fingerTap(tester, at);
+    await tester.pump(kDoubleTapTimeout + kPressTimeout);
+    final events = await observe(tester, 'touch');
+    record('Blocked=$blocked packets=${sender.mouse} host=$events');
+    if (blocked) {
+      expect(sender.mouse, isEmpty);
+      expect(events, isEmpty);
+    } else {
+      expectClick(events, target);
+    }
+  }
 }
