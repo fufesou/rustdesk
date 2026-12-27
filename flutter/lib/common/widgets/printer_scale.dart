@@ -6,8 +6,15 @@ import 'package:flutter_hbb/models/platform_model.dart';
 
 class PrinterScale extends StatefulWidget {
   final bool enabled;
+  final String? initialValue;
+  final ValueChanged<String>? onChanged;
 
-  const PrinterScale({super.key, this.enabled = true});
+  const PrinterScale({
+    super.key,
+    this.enabled = true,
+    this.initialValue,
+    this.onChanged,
+  });
 
   @override
   State<PrinterScale> createState() => _PrinterScaleState();
@@ -15,7 +22,7 @@ class PrinterScale extends StatefulWidget {
 
 class _PrinterScaleState extends State<PrinterScale> {
   static const _fit = 'fit';
-  static const _actual = '';
+  static const _actual = 'actual';
   static const _custom = 'custom';
   static const _fullSize = '100';
   static const _fieldHeight = 42.0;
@@ -28,9 +35,13 @@ class _PrinterScaleState extends State<PrinterScale> {
   @override
   void initState() {
     super.initState();
-    final value = bind.mainGetLocalOption(key: kKeyPrinterScale);
-    _mode = value == _fit || value == _actual ? value : _custom;
-    if (_mode == _custom) _percent = value;
+    final value =
+        widget.initialValue ?? bind.mainGetLocalOption(key: kKeyPrinterScale);
+    _mode = value.isEmpty ? _actual : value;
+    if (_mode != _fit && _mode != _actual) {
+      _mode = _custom;
+      _percent = value;
+    }
     _field.text = _percent;
   }
 
@@ -41,9 +52,15 @@ class _PrinterScaleState extends State<PrinterScale> {
   }
 
   void _save() {
-    if (_field.text != _percent) _field.text = _percent;
-    bind.mainSetLocalOption(
-        key: kKeyPrinterScale, value: _mode == _custom ? _percent : _mode);
+    if (_field.text != _percent) {
+      _field.value = TextEditingValue(
+        text: _percent,
+        selection: TextSelection.collapsed(offset: _percent.length),
+      );
+    }
+    final value = _mode == _custom ? _percent : _mode;
+    widget.onChanged?.call(value);
+    bind.mainSetLocalOption(key: kKeyPrinterScale, value: value);
   }
 
   bool _valid(int? value) =>
@@ -73,6 +90,7 @@ class _PrinterScaleState extends State<PrinterScale> {
 
   Widget _percentage(bool editable) {
     return Focus(
+      skipTraversal: true,
       onKeyEvent: (_, event) {
         if (!editable || event is KeyUpEvent) return KeyEventResult.ignored;
         final key = event.logicalKey;

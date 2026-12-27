@@ -2285,33 +2285,40 @@ impl<T: InvokeUiSession> Remote<T> {
                                         );
                                         #[cfg(target_os = "windows")]
                                         if let Some(data) = printer_data {
-                                            let printer_name = self
+                                            let Some((printer_name, scale)) = self
                                                 .handler
-                                                .printer_names
+                                                .printer_jobs
                                                 .write()
                                                 .unwrap()
-                                                .remove(&d.id);
-                                            let scale = LocalConfig::get_option(
-                                                keys::OPTION_PRINTER_SCALE,
-                                            );
-                                            let ui = (!scale.is_empty())
+                                                .remove(&d.id)
+                                            else {
+                                                log::error!(
+                                                    "Missing settings for print job {}",
+                                                    d.id
+                                                );
+                                                return true;
+                                            };
+                                            let ui = crate::platform::should_scale_print(&scale)
                                                 .then(|| self.handler.ui_handler.clone());
                                             // Spawn a new thread to handle the print job.
                                             // Or print job will block the ui thread.
                                             std::thread::spawn(move || {
                                                 if let Err(e) =
                                                     crate::platform::send_raw_data_to_printer(
-                                                        printer_name,
+                                                        Some(printer_name),
                                                         data,
                                                         &scale,
                                                     )
                                                 {
                                                     log::error!("Print job error: {}", e);
                                                     if let Some(ui) = ui {
+                                                        let title = crate::lang::translate(
+                                                            "Printer".into(),
+                                                        );
                                                         ui.msgbox(
                                                             "custom-error-printer",
-                                                            "Printer",
-                                                            &e.to_string(),
+                                                            &title,
+                                                            &format!("{title}: {e}"),
                                                             "",
                                                             false,
                                                         );

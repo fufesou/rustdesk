@@ -20,6 +20,7 @@ use windows::{
 };
 
 const XPS_UNITS_PER_INCH: f32 = 96.0;
+const POINTS_PER_INCH: f32 = 72.0;
 const TENTHS_MM_PER_INCH: f32 = 254.0;
 const TENTHS_PER_MM: f32 = 10.0;
 const ACTUAL_SIZE_PERCENT: u16 = 100;
@@ -33,14 +34,18 @@ impl Drop for Apartment {
     }
 }
 
+pub(crate) fn should_scale_print(scale: &str) -> bool {
+    !matches!(scale, "" | "actual") && scale.parse() != Ok(ACTUAL_SIZE_PERCENT)
+}
+
 pub(super) fn prepare(name: &str, data: Vec<u8>, scale: &str) -> ResultType<Vec<u8>> {
-    let custom = match scale {
-        "" => return Ok(data),
-        "fit" => None,
-        value => match parse_percent(value)? {
-            ACTUAL_SIZE_PERCENT => return Ok(data),
-            percent => Some(percent),
-        },
+    if !should_scale_print(scale) {
+        return Ok(data);
+    }
+    let custom = if scale == "fit" {
+        None
+    } else {
+        Some(parse_percent(scale)?)
     };
     prepare_scaled(name, data, custom)
 }
@@ -183,8 +188,8 @@ fn printable_axis(extent: f32, caps: [i32; 4]) -> ResultType<(f32, f32)> {
         bail!("Invalid printer dimensions: {caps:?}");
     }
     let pixel = XPS_UNITS_PER_INCH / dpi as f32;
-    // DEVMODE rounds to tenths of a millimeter and GDI reports whole pixels.
-    let precision = XPS_UNITS_PER_INCH / TENTHS_MM_PER_INCH + pixel;
+    // A document may round the paper to whole points and GDI to whole pixels.
+    let precision = XPS_UNITS_PER_INCH / POINTS_PER_INCH + pixel;
     if (physical as f32 * pixel - extent).abs() > precision {
         bail!("The printer did not accept the XPS paper size");
     }
