@@ -4,7 +4,8 @@ use hbb_common::{bail, ResultType};
 use uuid::Uuid;
 use winapi::shared::winerror::ERROR_NOT_FOUND;
 
-pub(super) const COUNT: u32 = 4;
+// IDD_MAX_CONNECTORS in RustDeskIddDriver/DisplayProfile.h.
+const COUNT: u32 = 6;
 const QUERY_CONNECTOR: u32 = profile_ioctl(0x807);
 const QUERY_COLOR: u32 = profile_ioctl(0x803);
 const STATE_BYTES: usize = std::mem::size_of::<[u8; 16]>() + std::mem::size_of::<u64>();
@@ -63,12 +64,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn headless_and_privacy_share_the_four_peer_connectors() {
-        let mut used = vec![0, 1];
+    fn headless_and_privacy_share_capacity_with_four_peer_displays() {
+        let mut used = vec![1, 2, 3, 4];
         for preferred in [0, 1] {
             used.push(available(preferred, |i| Ok(used.contains(&i))).unwrap());
         }
-        assert_eq!(used, [0, 1, 2, 3]);
+        assert_eq!(used, [1, 2, 3, 4, 0, 5]);
         assert!(available(0, |i| Ok(used.contains(&i))).is_err());
     }
 }

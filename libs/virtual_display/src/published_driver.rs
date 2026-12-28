@@ -32,12 +32,14 @@ use winreg::{
 };
 
 // Exact INF files from the two build_github_ci_test_sign archives pinned in res/windows_idd.py.
-const INF_BYTES: u64 = 5708;
-const PREVIOUS_INF_BYTES: u64 = 4416;
+const INF_BYTES: u64 = 5706;
+const PREVIOUS_INF_BYTES: &[u64] = &[4416, 5708];
 const INF_DIGESTS: &[&str] = &[
+    "4f328a8c6158c3b3c555bc6af0d21891c13b2d3d57f0749a0a3b7ff871dd51fd",
+    "235950fe6d5568f900f8cdfbb8a089bb61f79996c90dc2cd945fcc6a5b03ba31",
+    // An upgrade can leave receipts for packages staged by earlier test builds.
     "e2d0b559628f74065c8c5d634983cdeec7fa2e8c1983e3e67ae5551a9f98e1b9",
     "8151c7273cd2c4eb29f1ae2c794c6367fac1f15fb7daf6fd1793ce63ceef2f41",
-    // An upgrade can leave receipts for packages staged by the previous test build.
     "30e72e61a99204b651f2209012774c0ce83949146e5a984c16f21a585a74578e",
     "60208d8609d0735fa4a50f3fba113ece526d1db81900c31c50b9d26c7816e496",
 ];
@@ -214,11 +216,12 @@ fn file_identity(file: &File) -> ResultType<String> {
 }
 
 fn matches_inf(file: &File, digests: &[&str]) -> ResultType<bool> {
-    if !matches!(file.metadata()?.len(), INF_BYTES | PREVIOUS_INF_BYTES) {
+    let size = file.metadata()?.len();
+    if size != INF_BYTES && !PREVIOUS_INF_BYTES.contains(&size) {
         return Ok(false);
     }
     let mut contents = Vec::new();
-    file.take(INF_BYTES + 1).read_to_end(&mut contents)?;
+    file.take(size + 1).read_to_end(&mut contents)?;
     let digest = format!("{:x}", Sha256::digest(contents));
     Ok(digests.contains(&digest.as_str()))
 }

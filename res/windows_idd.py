@@ -11,8 +11,8 @@ RELEASE_URL = ('https://github.com/fufesou/RustDeskIddDriver/releases/download/'
                'build_github_ci_test_sign')
 DOWNLOAD_TIMEOUT_SECONDS = 30
 ARCHIVE_SHA256 = {
-    'x64': '7103d849a97626b74605e20c0a68de643abf4f6348109b908b04c6efe8ed67fd',
-    'arm64': '7ea7c3586d7eb036d5c243ff0f51da88d965c64a89e72e56a54a9b4239ca65ce',
+    'x64': '6be20c7a1077804ea6f8950aa1960e7cd3d3c3b4c4d40278a06ee901b3b9d5ac',
+    'arm64': '438b9e43c9767bcee5f832486ab1ef0b5c75a34006f152f451505888280230b3',
 }
 
 
