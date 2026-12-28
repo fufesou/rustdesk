@@ -4,8 +4,8 @@ use hbb_common::{bail, ResultType};
 use uuid::Uuid;
 use winapi::shared::winerror::ERROR_NOT_FOUND;
 
-// IDD_MAX_CONNECTORS in RustDeskIddDriver/DisplayProfile.h.
-const COUNT: u32 = 6;
+// The driver exposes six connectors. Keep slots 4 and 5 reserved for future use.
+pub(super) const ACTIVE_COUNT: u32 = 4;
 const QUERY_CONNECTOR: u32 = profile_ioctl(0x807);
 const QUERY_COLOR: u32 = profile_ioctl(0x803);
 const STATE_BYTES: usize = std::mem::size_of::<[u8; 16]>() + std::mem::size_of::<u64>();
@@ -14,8 +14,8 @@ pub(super) fn available(
     preferred: u32,
     mut occupied: impl FnMut(u32) -> Result<bool, DeviceError>,
 ) -> Result<u32, DeviceError> {
-    for offset in 0..COUNT {
-        let index = (preferred + offset) % COUNT;
+    for offset in 0..ACTIVE_COUNT {
+        let index = (preferred + offset) % ACTIVE_COUNT;
         if !occupied(index)? {
             return Ok(index);
         }
@@ -64,12 +64,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn headless_and_privacy_share_capacity_with_four_peer_displays() {
-        let mut used = vec![1, 2, 3, 4];
-        for preferred in [0, 1] {
+    fn headless_peer_and_privacy_displays_leave_slots_four_and_five_unused() {
+        let mut used = Vec::new();
+        for preferred in [0, 1, 4, 5] {
             used.push(available(preferred, |i| Ok(used.contains(&i))).unwrap());
         }
-        assert_eq!(used, [1, 2, 3, 4, 0, 5]);
-        assert!(available(0, |i| Ok(used.contains(&i))).is_err());
+        assert_eq!(used, [0, 1, 2, 3]);
+        assert!(available(2, |i| Ok(used.contains(&i))).is_err());
     }
 }

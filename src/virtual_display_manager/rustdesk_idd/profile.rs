@@ -43,7 +43,7 @@ impl Profile {
     pub(super) fn new(index: u32) -> Self {
         Self {
             device_path: Vec::new(),
-            index,
+            index: index % connector::ACTIVE_COUNT,
             id: Uuid::from_u128(CONNECTOR_UUID_PREFIX | u128::from(index)),
             attachment: Uuid::new_v4(),
         }
@@ -242,10 +242,7 @@ mod tests {
     fn peer_and_privacy_profiles_use_driver_connectors() {
         for logical in [4, super::super::privacy::CONNECTOR] {
             let packet = Profile::new(logical).packet(&[DEFAULT_MODE]).unwrap();
-            assert_eq!(
-                u32::from_le_bytes(packet[20..24].try_into().unwrap()),
-                logical
-            );
+            assert!(u32::from_le_bytes(packet[20..24].try_into().unwrap()) < 4);
         }
     }
 

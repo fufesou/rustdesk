@@ -7,7 +7,7 @@ use hbb_common::{
     ResultType,
 };
 
-// Logical ID outside the peer range. All displays share the six driver connectors.
+// Logical ID only. The privacy display shares driver slots 0 through 3 with all other displays.
 pub(crate) const CONNECTOR: u32 = 5;
 // Keep peer display changes out of the interval between preparation and privacy activation.
 pub(crate) static TOPOLOGY: Mutex<()> = Mutex::const_new(());
