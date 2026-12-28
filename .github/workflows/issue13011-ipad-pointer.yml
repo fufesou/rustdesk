@@ -52,7 +52,7 @@ jobs:
     env:
       WITH_17892: ${{ matrix.combined && 'true' || 'false' }}
       BASELINE: ${{ matrix.baseline && 'true' || 'false' }}
-      SOURCE: ${{ matrix.baseline && '36e587bdfff4bb1ece3cacb19e60fd0bca86a69c' || '9061276df956556310507e05d68d5b81338c7092' }}
+      SOURCE: ${{ matrix.baseline && '36e587bdfff4bb1ece3cacb19e60fd0bca86a69c' || '6a272b36107d2be7c97cd9fd8e50e2d213df859c' }}
       MODE: ${{ matrix.mode }}
       HOST_VERSION: ${{ matrix.host }}
       RESULTS: ${{ github.workspace }}/measurements.txt
