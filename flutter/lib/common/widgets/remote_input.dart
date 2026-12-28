@@ -95,7 +95,6 @@ class _RawTouchGestureDetectorRegionState
 
   // Workaround tap down event when two fingers are used to scale(mobile)
   TapDownDetails? _lastTapDownDetails;
-  Future<bool>? _androidTapDown;
 
   PointerDeviceKind? lastDeviceKind;
 
@@ -118,14 +117,17 @@ class _RawTouchGestureDetectorRegionState
   bool get handleTouch => (isDesktop || isWebDesktop) || ffiModel.touchMode;
   SessionID get sessionId => ffi.sessionId;
   bool get canvasLocked => isMobile && ffi.canvasModel.locked;
-  bool get _androidHandlesTaps =>
-      isIOS && !widget.isCamera && ffiModel.isPeerAndroid;
 
   @override
   Widget build(BuildContext context) {
+    // Keep pinch available after a mouse layout without enabling tap or drag.
+    final pinchOnly =
+        isIOS && !widget.isCamera && inputModel.isPhysicalMouse.value;
     return RawGestureDetector(
+      // Reusing the full recognizer would retain its one-finger callbacks.
+      key: pinchOnly ? const ValueKey('pinch-only') : null,
       child: widget.child,
-      gestures: makeGestures(context),
+      gestures: pinchOnly ? _pinchGestures() : makeGestures(context),
     );
   }
 
@@ -160,16 +162,6 @@ class _RawTouchGestureDetectorRegionState
     final TapDownDetails? lastTapDownDetails = _lastTapDownDetails;
     _lastTapDownDetails = null;
     if (isNotTouchBasedDevice()) {
-      return;
-    }
-    if (_androidHandlesTaps && handleTouch) {
-      // A quick tap can end before the initial move and press finish.
-      // Moving to the lift position can turn a tap into a swipe.
-      final down = _androidTapDown;
-      _androidTapDown = null;
-      if (down != null && await down) {
-        await inputModel.tapUp(MouseButtons.left);
-      }
       return;
     }
     // Filter duplicate touch tap events on iOS (Magic Mouse issue).
@@ -251,22 +243,11 @@ class _RawTouchGestureDetectorRegionState
     if (handleTouch) {
       _lastPosOfDoubleTapDown = d.localPosition;
       _cacheLongPressPosition = d.localPosition;
-      if (_androidHandlesTaps) _androidTapDown = null;
       if (!ffi.cursorModel.isInRemoteRect(d.localPosition)) {
         return;
       }
       _cacheLongPressPositionTs = DateTime.now().millisecondsSinceEpoch;
-      if (ffiModel.isPeerMobile &&
-          !inputModel.shouldIgnoreTouchTap(d.globalPosition)) {
-        if (_androidHandlesTaps) {
-          _androidTapDown = ffi.cursorModel
-              .move(d.localPosition.dx, d.localPosition.dy)
-              .then((moved) async {
-            if (moved) await inputModel.tapDown(MouseButtons.left);
-            return moved;
-          });
-          return;
-        }
+      if (ffiModel.isPeerMobile) {
         await ffi.cursorModel
             .move(_cacheLongPressPosition.dx, _cacheLongPressPosition.dy);
         await inputModel.tapDown(MouseButtons.left);
@@ -525,7 +506,6 @@ class _RawTouchGestureDetectorRegionState
     if (isNotTouchBasedDevice()) {
       return;
     }
-    final touchTransform = isIOS && handleTouch && !canvasLocked;
     if ((isDesktop || isWebDesktop)) {
       if (widget.isCamera) return;
       await bind.sessionSendPointer(
@@ -539,11 +519,7 @@ class _RawTouchGestureDetectorRegionState
       // bind.sessionSetViewStyle(sessionId: sessionId, value: "");
     }
     if (!isSpecialHoldDragActive) {
-      final refresh = touchTransform && inputModel.canRefreshMouseAfterTouch;
-      final releaseFirst = refresh && ffiModel.isPeerMobile;
-      if (refresh && !releaseFirst) inputModel.refreshMousePos();
       await inputModel.sendMouse('up', MouseButtons.left);
-      if (releaseFirst && mounted) inputModel.refreshMousePos();
     }
   }
 
@@ -560,19 +536,28 @@ class _RawTouchGestureDetectorRegionState
           }
         };
 
+  Map<Type, GestureRecognizerFactory> _pinchGestures() => {
+        CustomTouchGestureRecognizer:
+            GestureRecognizerFactoryWithHandlers<CustomTouchGestureRecognizer>(
+                () => CustomTouchGestureRecognizer(
+                    supportedDevices: kTouchBasedDeviceKinds), (instance) {
+          instance
+            ..onTwoFingerScaleUpdate = (d) {
+              if (canvasLocked || d.scale == _scale) return;
+              ffi.canvasModel.updateScale(d.scale / _scale, d.focalPoint);
+              _scale = d.scale;
+            }
+            ..onTwoFingerScaleEnd = (_) => _scale = 1;
+        }),
+      };
+
   makeGestures(BuildContext context) {
-    final devices = isIOS && !widget.isCamera ? kTouchBasedDeviceKinds : null;
-    // Android gets each press immediately. Multi-tap recognizers can consume
-    // the release of a real tap following a filtered mouse echo.
-    final multiTapDevices =
-        _androidHandlesTaps ? const <PointerDeviceKind>{} : devices;
     return <Type, GestureRecognizerFactory>{
       // Official
       TapGestureRecognizer:
           GestureRecognizerFactoryWithHandlers<TapGestureRecognizer>(
               () => TapGestureRecognizer(), (instance) {
         instance
-          ..supportedDevices = devices
           ..onTapDown = onTapDown
           ..onTapUp = onTapUp
           ..onTap = onTap;
@@ -581,7 +566,6 @@ class _RawTouchGestureDetectorRegionState
           GestureRecognizerFactoryWithHandlers<DoubleTapGestureRecognizer>(
               () => DoubleTapGestureRecognizer(), (instance) {
         instance
-          ..supportedDevices = multiTapDevices
           ..onDoubleTapDown = onDoubleTapDown
           ..onDoubleTap = onDoubleTap;
       }),
@@ -589,7 +573,6 @@ class _RawTouchGestureDetectorRegionState
           GestureRecognizerFactoryWithHandlers<LongPressGestureRecognizer>(
               () => LongPressGestureRecognizer(), (instance) {
         instance
-          ..supportedDevices = devices
           ..onLongPressDown = onLongPressDown
           ..onLongPressUp = onLongPressUp
           ..onLongPress = onLongPress
@@ -600,7 +583,6 @@ class _RawTouchGestureDetectorRegionState
           GestureRecognizerFactoryWithHandlers<HoldTapMoveGestureRecognizer>(
               () => HoldTapMoveGestureRecognizer(),
               (instance) => instance
-                ..supportedDevices = multiTapDevices
                 ..onHoldDragStart = onHoldDragStart
                 ..onHoldDragUpdate = onHoldDragUpdate
                 ..onHoldDragCancel = onHoldDragEnd
@@ -609,7 +591,6 @@ class _RawTouchGestureDetectorRegionState
           GestureRecognizerFactoryWithHandlers<DoubleFinerTapGestureRecognizer>(
               () => DoubleFinerTapGestureRecognizer(), (instance) {
         instance
-          ..supportedDevices = multiTapDevices
           ..onDoubleFinerTap = onDoubleFinerTap
           ..onDoubleFinerTapDown = onDoubleFinerTapDown;
       }),
@@ -619,7 +600,8 @@ class _RawTouchGestureDetectorRegionState
         instance.onOneFingerPanStart =
             (DragStartDetails d) => onOneFingerPanStart(context, d);
         instance
-          ..supportedDevices = devices
+          ..supportedDevices =
+              isIOS && !widget.isCamera ? kTouchBasedDeviceKinds : null
           ..onOneFingerPanUpdate = onOneFingerPanUpdate
           ..onOneFingerPanEnd = onOneFingerPanEnd
           ..onOneFingerPanCancel = onOneFingerPanCancel
