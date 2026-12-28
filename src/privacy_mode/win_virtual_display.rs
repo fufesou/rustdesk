@@ -29,6 +29,10 @@ use winapi::{
     },
 };
 
+mod restore_layout;
+mod session;
+use session::Session;
+
 pub(super) const PRIVACY_MODE_IMPL: &str = super::PRIVACY_MODE_IMPL_WIN_VIRTUAL_DISPLAY;
 
 const CONFIG_KEY_REG_RECOVERY: &str = base::config::keys::OPTION_REG_RECOVERY;
@@ -60,18 +64,37 @@ fn check_active_displays(displays: impl Iterator<Item = DISPLAY_DEVICEW>) -> Res
 }
 
 fn check_current_displays() -> ResultType<()> {
-    check_active_displays((0..).map_while(|index| {
+    check_active_displays(display_devices())
+}
+
+fn display_devices() -> impl Iterator<Item = DISPLAY_DEVICEW> {
+    (0..).map_while(|index| {
         let mut display: DISPLAY_DEVICEW = unsafe { std::mem::zeroed() };
         display.cb = std::mem::size_of::<DISPLAY_DEVICEW>() as _;
         let result = unsafe { EnumDisplayDevicesW(std::ptr::null(), index, &mut display, 0) };
         (result != FALSE).then_some(display)
-    }))
+    })
+}
+
+fn has_active_physical_display() -> bool {
+    let driver: Vec<_> = virtual_display_manager::get_cur_device_string()
+        .encode_utf16()
+        .collect();
+    display_devices().any(|d| {
+        d.StateFlags & DISPLAY_DEVICE_ACTIVE != 0
+            && d.StateFlags & DISPLAY_DEVICE_MIRRORING_DRIVER == 0
+            && !d.DeviceString.starts_with(&driver)
+    })
 }
 
 fn notify_privacy_mode_exit<'a>(
     connections: impl IntoIterator<Item = (i32, &'a UnboundedSender<crate::ipc::Data>)>,
     owner_id: i32,
+    notified: &mut bool,
 ) -> ResultType<()> {
+    if *notified {
+        return Ok(());
+    }
     let Some((_, sender)) = connections
         .into_iter()
         .find(|(conn_id, _)| *conn_id == owner_id)
@@ -83,6 +106,7 @@ fn notify_privacy_mode_exit<'a>(
         PrivacyModeState::OffUnknown,
         PRIVACY_MODE_IMPL.to_owned(),
     )))?;
+    *notified = true;
     Ok(())
 }
 
@@ -109,26 +133,35 @@ pub fn check_privacy_mode() {
         return;
     }
     let Err(error) = check_current_displays() else {
+        if let Err(error) = privacy_mode.retry_pending_display_restore() {
+            hbb_common::throttled_log!(
+                STATE_CHECK_LOG_INTERVAL,
+                error,
+                "Cannot restore the physical desktop: {error:#}"
+            );
+        }
         return;
     };
 
-    let cleanup = privacy_mode.turn_off_privacy(conn_id, None);
-    // The connection manager may be absent; notify the owner through its server channel.
-    let notification = {
-        let connections = crate::server::AUTHED_CONNS.lock().unwrap();
-        notify_privacy_mode_exit(
-            connections.iter().map(|conn| (conn.conn_id, &conn.sender)),
-            conn_id,
-        )
-    };
+    let cleanup = privacy_mode.turn_off_privacy(conn_id, Some(PrivacyModeState::OffUnknown));
+    if !virtual_display_manager::is_amyuni_idd()
+        && cleanup
+            .as_ref()
+            .is_err_and(|e| !e.is::<PrivacyDisplayCleanup>())
+    {
+        // The desktop is already exposed even if Windows cannot restore its saved layout yet.
+        if let Err(error) = super::win_input::unhook() {
+            hbb_common::throttled_log!(
+                STATE_CHECK_LOG_INTERVAL,
+                error,
+                "Cannot release local input: {error:#}"
+            );
+        }
+    }
     hbb_common::throttled_log!(
         STATE_CHECK_LOG_INTERVAL,
         error,
-        "Privacy mode is no longer active: {}; conn_id: {}; cleanup: {:?}; notification: {:?}",
-        error,
-        conn_id,
-        cleanup,
-        notification
+        "Privacy mode is no longer active: {error}; conn_id: {conn_id}; cleanup: {cleanup:?}"
     );
 }
 
@@ -248,12 +281,23 @@ fn monitor_dpi(monitor: winapi::shared::windef::HMONITOR) -> ResultType<u32> {
     Ok(dpi_x)
 }
 
+#[derive(Debug)]
+pub(crate) struct PrivacyDisplayCleanup;
+
+impl std::fmt::Display for PrivacyDisplayCleanup {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Privacy mode is off, but its virtual display could not be unplugged")
+    }
+}
+
 pub struct PrivacyModeImpl {
     impl_key: String,
-    conn_id: i32,
+    session: Session,
+    loss_notified: bool,
     displays: Vec<Display>,
     virtual_displays: Vec<Display>,
     virtual_displays_added: Vec<u32>,
+    saved_layout: Option<restore_layout::RestoreLayout>,
 }
 
 struct TurnOnGuard<'a> {
@@ -278,9 +322,9 @@ impl<'a> DerefMut for TurnOnGuard<'a> {
 impl<'a> Drop for TurnOnGuard<'a> {
     fn drop(&mut self) {
         if !self.succeeded {
-            self.privacy_mode
-                .turn_off_privacy(INVALID_PRIVACY_MODE_CONN_ID, None)
-                .ok();
+            allow_err!(self
+                .privacy_mode
+                .turn_off_privacy(INVALID_PRIVACY_MODE_CONN_ID, None));
         }
     }
 }
@@ -289,10 +333,28 @@ impl PrivacyModeImpl {
     pub fn new(impl_key: &str) -> Self {
         Self {
             impl_key: impl_key.to_owned(),
-            conn_id: INVALID_PRIVACY_MODE_CONN_ID,
+            session: Session::Off,
+            loss_notified: false,
             displays: Vec::new(),
             virtual_displays: Vec::new(),
             virtual_displays_added: Vec::new(),
+            saved_layout: None,
+        }
+    }
+
+    fn notify_owner_of_loss(&mut self, owner: i32) {
+        // The connection manager may be absent. Send directly to the owner.
+        let connections = crate::server::AUTHED_CONNS.lock().unwrap();
+        if let Err(error) = notify_privacy_mode_exit(
+            connections.iter().map(|conn| (conn.conn_id, &conn.sender)),
+            owner,
+            &mut self.loss_notified,
+        ) {
+            hbb_common::throttled_log!(
+                STATE_CHECK_LOG_INTERVAL,
+                error,
+                "Cannot notify privacy mode owner: {error:#}"
+            );
         }
     }
 
@@ -350,7 +412,7 @@ impl PrivacyModeImpl {
 
             let ds = virtual_display_manager::get_cur_device_string();
             if let Ok(s) = String::from_utf16(&dd.DeviceString) {
-                if s.len() >= ds.len() && &s[..ds.len()] == ds {
+                if s.starts_with(ds) {
                     self.virtual_displays.push(display);
                     continue;
                 }
@@ -359,13 +421,20 @@ impl PrivacyModeImpl {
         }
     }
 
-    fn restore_plug_out_monitor(&mut self) {
-        let _ = virtual_display_manager::plug_out_monitor_indices(
-            &self.virtual_displays_added,
+    fn restore_plug_out_monitor(&mut self) -> ResultType<()> {
+        if !virtual_display_manager::is_amyuni_idd() {
+            // The IDD manager keeps this reserved connector until the driver confirms removal.
+            return virtual_display_manager::plug_out_monitor_indices(
+                &[virtual_display_manager::rustdesk_idd::privacy::CONNECTOR],
+                true,
+                false,
+            );
+        }
+        virtual_display_manager::plug_out_monitor_indices(
+            &std::mem::take(&mut self.virtual_displays_added),
             true,
             false,
-        );
-        self.virtual_displays_added.clear();
+        )
     }
 
     #[inline]
@@ -610,15 +679,30 @@ impl PrivacyModeImpl {
         Ok(())
     }
 
-    fn restore(&mut self) {
-        Self::restore_displays(&self.displays);
-        Self::restore_displays(&self.virtual_displays);
-        allow_err!(Self::commit_change_display(0));
+    fn restore(&mut self) -> ResultType<()> {
+        if virtual_display_manager::is_amyuni_idd() {
+            allow_err!(Self::restore_displays(&self.displays));
+            allow_err!(Self::restore_displays(&self.virtual_displays));
+            allow_err!(Self::commit_change_display(0));
+        } else if let Some(layout) = self.saved_layout.as_ref() {
+            layout.restore()?;
+            self.saved_layout = None;
+        }
         self.displays.clear();
         self.virtual_displays.clear();
-        let is_virtual_display_added = self.virtual_displays_added.len() > 0;
-        if is_virtual_display_added {
-            self.restore_plug_out_monitor();
+        if !virtual_display_manager::is_amyuni_idd() {
+            return self.restore_plug_out_monitor().map_err(|error| {
+                let error = error.context(PrivacyDisplayCleanup);
+                hbb_common::throttled_log!(STATE_CHECK_LOG_INTERVAL, error, "{error:#}");
+                error
+            });
+        }
+        if !self.virtual_displays_added.is_empty() {
+            if let Err(error) = self.restore_plug_out_monitor() {
+                log::error!(
+                    "Privacy mode restored displays but failed to unplug its monitor: {error:#}"
+                );
+            }
         } else {
             // https://github.com/rustdesk/rustdesk/pull/12114#issuecomment-2983054370
             // No virtual displays added, we need to change the display combination to force the display settings to be reloaded.
@@ -630,9 +714,11 @@ impl PrivacyModeImpl {
             // We can't replug the virtual displays here.
             // TODO: plug out + plug in the virtual displays (`IDD_IMPL_AMYUNI`) in a short time makes the server side crash.
         }
+        Ok(())
     }
 
-    fn restore_displays(displays: &[Display]) {
+    fn restore_displays(displays: &[Display]) -> ResultType<()> {
+        let mut result = Ok(());
         for display in displays {
             unsafe {
                 let mut dm = display.dm.clone();
@@ -641,19 +727,38 @@ impl PrivacyModeImpl {
                 } else {
                     CDS_NORESET | CDS_UPDATEREGISTRY
                 };
-                ChangeDisplaySettingsExW(
+                let rc = ChangeDisplaySettingsExW(
                     display.name.as_ptr(),
                     &mut dm,
                     std::ptr::null_mut(),
                     flags,
                     std::ptr::null_mut(),
                 );
+                if rc != DISP_CHANGE_SUCCESSFUL && result.is_ok() {
+                    result = Err(hbb_common::anyhow::anyhow!(
+                        "Failed to restore display {}: {}",
+                        String::from_utf16_lossy(&display.name).trim_end_matches('\0'),
+                        Self::change_display_settings_ex_err_msg(rc)
+                    ));
+                }
             }
         }
+        result
     }
 }
 
 impl PrivacyMode for PrivacyModeImpl {
+    fn retry_pending_display_restore(&mut self) -> ResultType<()> {
+        let Session::Restoring(owner) = self.session else {
+            return Ok(());
+        };
+        let result = self.turn_off_privacy(owner, None);
+        if self.session.owner() == INVALID_PRIVACY_MODE_CONN_ID {
+            self.notify_owner_of_loss(owner);
+        }
+        result
+    }
+
     fn add_prepared_virtual_display(&mut self, index: u32) -> ResultType<()> {
         // Preparation created this monitor before ensure_virtual_display could record it.
         self.virtual_displays_added.push(index);
@@ -669,20 +774,22 @@ impl PrivacyMode for PrivacyModeImpl {
     }
 
     fn clear(&mut self) {
-        allow_err!(self.turn_off_privacy(self.conn_id, None));
+        allow_err!(self.turn_off_privacy(self.session.owner(), None));
     }
 
     fn turn_on_privacy(&mut self, conn_id: i32) -> ResultType<bool> {
-        if !virtual_display_manager::is_virtual_display_supported() {
-            bail!("idd_not_support_under_win10_2004_tip");
-        }
+        virtual_display_manager::require_virtual_display_support()?;
 
         if self.check_on_conn_id(conn_id)? {
             log::debug!("Privacy mode of conn {} is already on", conn_id);
             return Ok(true);
         }
+        self.loss_notified = false;
         self.set_displays();
         if self.displays.is_empty() {
+            if !virtual_display_manager::is_amyuni_idd() {
+                self.restore_plug_out_monitor()?;
+            }
             log::debug!("{}", NO_PHYSICAL_DISPLAYS);
             bail!(NO_PHYSICAL_DISPLAYS);
         }
@@ -699,13 +806,19 @@ impl PrivacyMode for PrivacyModeImpl {
             succeeded: false,
         };
 
-        guard.ensure_virtual_display(is_async_mode)?;
+        if is_async_mode {
+            guard.ensure_virtual_display(is_async_mode)?;
+        }
         if guard.virtual_displays.is_empty() {
             log::debug!("No virtual displays");
             bail!("No virtual displays.");
         }
 
         let reg_connectivity_1 = reg_display_settings::read_reg_connectivity()?;
+        if !virtual_display_manager::is_amyuni_idd() {
+            guard.saved_layout = Some(restore_layout::RestoreLayout::capture(&guard.displays)?);
+            guard.session = Session::Restoring(conn_id);
+        }
         let primary_display_name = guard.set_primary_display()?;
         guard.disable_physical_displays()?;
         Self::commit_change_display(CDS_RESET)?;
@@ -754,11 +867,13 @@ impl PrivacyMode for PrivacyModeImpl {
 
         check_current_displays()?;
 
-        // OpenInputDesktop and block the others' input ?
-        guard.conn_id = conn_id;
+        if virtual_display_manager::is_amyuni_idd() {
+            allow_err!(super::win_input::hook());
+        } else {
+            super::win_input::hook()?;
+        }
+        guard.session = Session::Active(conn_id);
         guard.succeeded = true;
-
-        allow_err!(super::win_input::hook());
 
         Ok(true)
     }
@@ -769,14 +884,41 @@ impl PrivacyMode for PrivacyModeImpl {
         state: Option<PrivacyModeState>,
     ) -> ResultType<()> {
         self.check_off_conn_id(conn_id)?;
-        super::win_input::unhook()?;
+        let owner = self.session.owner();
+        let state = match state {
+            Some(PrivacyModeState::OffUnknown) => {
+                self.notify_owner_of_loss(owner);
+                None
+            }
+            state => state,
+        };
+        if !virtual_display_manager::is_amyuni_idd() && owner != INVALID_PRIVACY_MODE_CONN_ID {
+            self.session = Session::Restoring(owner);
+        }
+        let local_override = conn_id == INVALID_PRIVACY_MODE_CONN_ID
+            && matches!(state, Some(PrivacyModeState::OffByPeer));
+        let release_input_first = virtual_display_manager::is_amyuni_idd() || local_override;
+        if release_input_first {
+            super::win_input::unhook()?;
+        }
         let _tmp_ignore_changed_holder = crate::display_service::temp_ignore_displays_changed();
-        self.restore();
+        let cleanup = self.restore();
+        if let Err(error) = &cleanup {
+            if !error.is::<PrivacyDisplayCleanup>() {
+                if local_override && owner != INVALID_PRIVACY_MODE_CONN_ID {
+                    self.notify_owner_of_loss(owner);
+                }
+                return cleanup;
+            }
+        }
+        if !release_input_first {
+            super::win_input::unhook()?;
+        }
         // We need to force restore the registry connectivity.
         // This is because the registry connection may be changed by `self.restore()`, but will not be fully restored.
         restore_reg_connectivity(false, true);
 
-        if self.conn_id != INVALID_PRIVACY_MODE_CONN_ID {
+        if owner != INVALID_PRIVACY_MODE_CONN_ID {
             if let Some(state) = state {
                 allow_err!(super::set_privacy_mode_state(
                     conn_id,
@@ -785,15 +927,19 @@ impl PrivacyMode for PrivacyModeImpl {
                     1_000
                 ));
             }
-            self.conn_id = INVALID_PRIVACY_MODE_CONN_ID.to_owned();
+            self.session = Session::Off;
         }
 
-        Ok(())
+        cleanup
     }
 
     #[inline]
     fn pre_conn_id(&self) -> i32 {
-        self.conn_id
+        self.session.owner()
+    }
+
+    fn check_on_conn_id(&self, conn_id: i32) -> ResultType<bool> {
+        self.session.check_on(conn_id)
     }
 
     #[inline]
@@ -804,8 +950,8 @@ impl PrivacyMode for PrivacyModeImpl {
 
 impl Drop for PrivacyModeImpl {
     fn drop(&mut self) {
-        if self.conn_id != INVALID_PRIVACY_MODE_CONN_ID {
-            allow_err!(self.turn_off_privacy(self.conn_id, None));
+        if self.session.owner() != INVALID_PRIVACY_MODE_CONN_ID {
+            self.clear();
         }
     }
 }
@@ -917,7 +1063,14 @@ mod tests {
 
     #[test]
     fn privacy_mode_checks_active_displays() {
-        let virtual_name = virtual_display_manager::get_cur_device_string();
+        let virtual_name = if cfg!(all(
+            feature = "flutter",
+            any(target_arch = "x86_64", target_arch = "aarch64")
+        )) {
+            virtual_display_manager::RUSTDESK_IDD_DEVICE_STRING
+        } else {
+            virtual_display_manager::AMYUNI_IDD_DEVICE_STRING
+        };
         let active = DISPLAY_DEVICE_ACTIVE;
         let mirror = active | DISPLAY_DEVICE_MIRRORING_DRIVER;
         for (devices, expected) in [
@@ -958,15 +1111,19 @@ mod tests {
             (OTHER_CONN_ID, &other_sender),
         ];
 
-        assert!(notify_privacy_mode_exit([], OWNER_CONN_ID).is_err());
-        notify_privacy_mode_exit(connections, OWNER_CONN_ID).unwrap();
+        let mut notified = false;
+        assert!(notify_privacy_mode_exit([], OWNER_CONN_ID, &mut notified).is_err());
+        notify_privacy_mode_exit(connections, OWNER_CONN_ID, &mut notified).unwrap();
+        notify_privacy_mode_exit(connections, OWNER_CONN_ID, &mut notified).unwrap();
         assert!(matches!(
             owner_receiver.try_recv().unwrap(),
             crate::ipc::Data::PrivacyModeState((OWNER_CONN_ID, PrivacyModeState::OffUnknown, impl_key))
                 if impl_key == PRIVACY_MODE_IMPL
         ));
+        assert_eq!(owner_receiver.try_recv().err(), Some(TryRecvError::Empty));
         assert_eq!(other_receiver.try_recv().err(), Some(TryRecvError::Empty));
         drop(owner_receiver);
-        assert!(notify_privacy_mode_exit(connections, OWNER_CONN_ID).is_err());
+        let mut next_loss = false;
+        assert!(notify_privacy_mode_exit(connections, OWNER_CONN_ID, &mut next_loss).is_err());
     }
 }

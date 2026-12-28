@@ -100,6 +100,7 @@ use windows_service::{
 use winreg::{enums::*, RegKey};
 
 mod acl;
+pub(crate) mod idd_uninstall;
 pub(crate) mod installer_files;
 mod installer_handoff;
 mod installer_shell;
@@ -1869,10 +1870,10 @@ pub fn run_after_install() -> ResultType<()> {
 }
 
 pub fn run_before_uninstall() -> ResultType<()> {
-    run_cmds(get_before_uninstall(true)?, true, "before_install")
+    run_cmds(get_before_uninstall(true, false)?, true, "before_install")
 }
 
-fn get_before_uninstall(kill_self: bool) -> ResultType<String> {
+fn get_before_uninstall(kill_self: bool, uninstall_rustdesk_idd: bool) -> ResultType<String> {
     let app_name = crate::get_app_name();
     let (_, _, _, exe) = get_install_info();
     let remove_service = service_control_command("remove", &exe, false)?;
@@ -1882,17 +1883,23 @@ fn get_before_uninstall(kill_self: bool) -> ResultType<String> {
     } else {
         format!(" /FI \"PID ne {}\"", get_current_pid())
     };
+    let stop_processes = format!(
+        "taskkill /F /IM {WIN_TOPMOST_INJECTED_PROCESS_EXE}\r\ntaskkill /F /IM {app_name}.exe{filter}"
+    );
+    let service_commands = if uninstall_rustdesk_idd {
+        let cleanup = idd_uninstall::before_service_removal(&app_name, &stop_processes)?;
+        format!("{cleanup}\r\n{remove_service}")
+    } else {
+        format!("{remove_service}\r\n{stop_processes}")
+    };
     Ok(format!(
         "
     chcp 65001
-    {remove_service}
-    taskkill /F /IM {broker_exe}
-    taskkill /F /IM {app_name}.exe{filter}
+    {service_commands}
     reg delete HKEY_CLASSES_ROOT\\.{ext} /f
     reg delete HKEY_CLASSES_ROOT\\{ext} /f
     netsh advfirewall firewall delete rule name=\"{app_name} Service\"
-    ",
-        broker_exe = WIN_TOPMOST_INJECTED_PROCESS_EXE,
+    "
     ))
 }
 
@@ -1902,13 +1909,8 @@ fn get_before_uninstall(kill_self: bool) -> ResultType<String> {
 /// - `kill_self`: The command will kill the process of current app name. If `true`, it will kill
 ///   the current process as well. If `false`, it will exclude the current process from the kill
 ///   command.
-/// - `uninstall_printer`: If `true`, includes commands to uninstall the remote printer.
-///
-/// # Details
-/// The `uninstall_printer` parameter determines whether the command to uninstall the remote printer
-/// is included in the generated uninstall script. If `uninstall_printer` is `false`, the printer
-/// related command is omitted from the script.
-fn get_uninstall(kill_self: bool, uninstall_printer: bool) -> ResultType<String> {
+/// - `uninstall_drivers`: Remove the printer and bundled RustDesk IDD on full uninstall.
+fn get_uninstall(kill_self: bool, uninstall_drivers: bool) -> ResultType<String> {
     let (subkey, path, start_menu, _) = get_install_info();
     let installer_state = get_windows_installer_state(&subkey)?;
     if let Some(product_code) = get_msi_product_code(&subkey, installer_state)? {
@@ -1923,11 +1925,14 @@ fn get_uninstall(kill_self: bool, uninstall_printer: bool) -> ResultType<String>
     if let Ok(exe) = std::env::current_exe() {
         if let Some(exe_path) = exe.to_str() {
             uninstall_cert_cmd = format!("\"{}\" --uninstall-cert", exe_path);
-            if uninstall_printer {
+            if uninstall_drivers {
                 uninstall_printer_cmd = format!("\"{}\" --uninstall-remote-printer", &exe_path);
             }
         }
     }
+    let uninstall_idd = uninstall_drivers
+        && !crate::virtual_display_manager::is_amyuni_idd()
+        && crate::virtual_display_manager::is_virtual_display_supported();
     Ok(format!(
         "
     {before_uninstall}
@@ -1940,7 +1945,7 @@ fn get_uninstall(kill_self: bool, uninstall_printer: bool) -> ResultType<String>
     if exist \"%PUBLIC%\\Desktop\\{app_name}.lnk\" del /f /q \"%PUBLIC%\\Desktop\\{app_name}.lnk\"
     if exist \"%PROGRAMDATA%\\Microsoft\\Windows\\Start Menu\\Programs\\Startup\\{app_name} Tray.lnk\" del /f /q \"%PROGRAMDATA%\\Microsoft\\Windows\\Start Menu\\Programs\\Startup\\{app_name} Tray.lnk\"
     ",
-        before_uninstall=get_before_uninstall(kill_self)?,
+        before_uninstall=get_before_uninstall(kill_self, uninstall_idd)?,
         uninstall_amyuni_idd=get_uninstall_amyuni_idd(),
         app_name = crate::get_app_name(),
     ))
@@ -3145,6 +3150,7 @@ fn str_to_device_name(name: &str) -> [u16; 32] {
 pub fn resolutions(name: &str) -> Vec<Resolution> {
     unsafe {
         let mut dm: DEVMODEW = std::mem::zeroed();
+        dm.dmSize = std::mem::size_of::<DEVMODEW>() as _;
         let mut v = vec![];
         let mut num = 0;
         let device_name = str_to_device_name(name);

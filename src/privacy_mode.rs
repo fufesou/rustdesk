@@ -4,6 +4,7 @@ use crate::{
     display_service,
     ipc::{connect, Data},
     platform::is_installed,
+    virtual_display_manager::rustdesk_idd::DisconnectedDisplays,
 };
 #[cfg(windows)]
 use hbb_common::tokio;
@@ -31,6 +32,8 @@ pub mod linux;
 
 #[cfg(windows)]
 mod win_virtual_display;
+#[cfg(windows)]
+pub(crate) use win_virtual_display::PrivacyDisplayCleanup;
 #[cfg(windows)]
 pub use win_virtual_display::{check_privacy_mode, restore_reg_connectivity};
 
@@ -65,6 +68,11 @@ pub trait PrivacyMode: Sync + Send {
     fn pre_conn_id(&self) -> i32;
 
     fn get_impl_key(&self) -> &str;
+
+    #[cfg(windows)]
+    fn retry_pending_display_restore(&mut self) -> ResultType<()> {
+        Ok(())
+    }
 
     #[cfg(windows)]
     fn add_prepared_virtual_display(&mut self, _index: u32) -> ResultType<()> {
@@ -216,8 +224,112 @@ pub fn switch(impl_key: &str) {
     }
 
     if let Some(creator) = PRIVACY_MODE_CREATOR.lock().unwrap().get(impl_key) {
+        #[cfg(windows)]
+        if let Some(mode) = privacy_mode_lock.as_deref_mut() {
+            if let Some(Err(error)) = restore_rustdesk_privacy(mode) {
+                hbb_common::log::error!("Cannot switch privacy implementations: {error:#}");
+                return;
+            }
+        }
         *privacy_mode_lock = Some(creator(impl_key));
     }
+}
+
+#[cfg(windows)]
+fn restore_rustdesk_privacy(mode: &mut dyn PrivacyMode) -> Option<ResultType<()>> {
+    (mode.get_impl_key() == PRIVACY_MODE_IMPL_WIN_VIRTUAL_DISPLAY
+        && !crate::virtual_display_manager::is_amyuni_idd())
+    .then(|| match mode.turn_off_privacy(mode.pre_conn_id(), None) {
+        Err(error) if error.is::<PrivacyDisplayCleanup>() => Ok(()),
+        result => result,
+    })
+}
+
+#[cfg(windows)]
+static DISCONNECT_RETRY: Mutex<Option<(i32, DisconnectedDisplays)>> = Mutex::new(None);
+
+#[cfg(windows)]
+pub(crate) fn reset_after_disconnect(conn_id: i32) -> ResultType<()> {
+    if crate::virtual_display_manager::is_amyuni_idd() {
+        return crate::virtual_display_manager::reset_all();
+    }
+    let mut pending = DISCONNECT_RETRY.lock().unwrap();
+    let mut displays = DisconnectedDisplays::default();
+    let result = reset_disconnected_displays(conn_id, &mut displays);
+    if result.is_err() && pending.replace((conn_id, displays)).is_none() {
+        // The display service stops polling when the last subscriber disconnects.
+        if let Err(error) = std::thread::Builder::new()
+            .name("privacy-display-restore".into())
+            .spawn(retry_disconnected_displays)
+        {
+            *pending = None;
+            return Err(error.into());
+        }
+    }
+    result
+}
+
+#[cfg(windows)]
+fn retry_disconnected_displays() {
+    const RETRY_INTERVAL: std::time::Duration = std::time::Duration::from_secs(5);
+    loop {
+        std::thread::sleep(RETRY_INTERVAL);
+        let mut pending = DISCONNECT_RETRY.lock().unwrap();
+        let Some((conn_id, displays)) = pending.as_mut() else {
+            return;
+        };
+        match reset_disconnected_displays(*conn_id, displays) {
+            Ok(()) => {
+                *pending = None;
+                return;
+            }
+            Err(error) => hbb_common::throttled_log!(
+                std::time::Duration::from_secs(60),
+                error,
+                "Cannot restore disconnected privacy display: {error:#}"
+            ),
+        }
+    }
+}
+
+#[cfg(windows)]
+fn reset_disconnected_displays(
+    conn_id: i32,
+    displays: &mut DisconnectedDisplays,
+) -> ResultType<()> {
+    let mut privacy = PRIVACY_MODE.lock().unwrap();
+    if let Some(mode) = privacy.as_deref_mut() {
+        let owner = mode.pre_conn_id();
+        if owner != INVALID_PRIVACY_MODE_CONN_ID && owner != conn_id {
+            return Ok(());
+        }
+        if owner == conn_id {
+            if crate::server::AUTHED_CONNS
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|c| c.conn_id == owner)
+            {
+                return Ok(());
+            }
+            if let Some(Err(error)) = restore_rustdesk_privacy(mode) {
+                // The remote owner is gone. Keep the local operator's keyboard available for recovery.
+                let unhook = win_input::unhook();
+                displays.remember();
+                if let Err(unhook) = unhook {
+                    return Err(error.context(format!("Cannot release local input: {unhook:#}")));
+                }
+                return Err(error);
+            }
+        }
+    }
+    displays.detach_if(|| {
+        !crate::server::AUTHED_CONNS
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|c| c.conn_type == crate::server::AuthConnType::Remote)
+    })
 }
 
 fn get_supported_impl(impl_key: &str) -> String {
@@ -239,49 +351,118 @@ fn get_supported_impl(impl_key: &str) -> String {
 }
 
 #[cfg(windows)]
-pub fn prepare_virtual_display(
+pub(crate) enum PreparedDisplay {
+    Amyuni(u32),
+    RustDesk(crate::virtual_display_manager::rustdesk_idd::privacy::PreparedMonitor),
+}
+
+#[cfg(windows)]
+pub(crate) type Preparation = oneshot::Receiver<ResultType<Option<PreparedDisplay>>>;
+
+#[cfg(windows)]
+pub(crate) fn prepare_virtual_display(
     impl_key: &str,
     conn_id: i32,
-) -> ResultType<Option<oneshot::Receiver<ResultType<Option<u32>>>>> {
+    submit: impl FnOnce(Box<dyn FnOnce() + Send>) -> ResultType<()>,
+) -> ResultType<Option<Preparation>> {
     const LOG_INTERVAL: std::time::Duration = std::time::Duration::from_secs(1);
     if get_supported_impl(impl_key) != PRIVACY_MODE_IMPL_WIN_VIRTUAL_DISPLAY
-        || !crate::virtual_display_manager::is_amyuni_idd()
         || !crate::virtual_display_manager::is_virtual_display_supported()
-        || get_privacy_mode_conn_id()
-            .is_some_and(|owner| owner != INVALID_PRIVACY_MODE_CONN_ID && owner != conn_id)
     {
         return Ok(None);
     }
+    if get_privacy_mode_conn_id()
+        .is_some_and(|owner| owner != INVALID_PRIVACY_MODE_CONN_ID && owner != conn_id)
+    {
+        if crate::virtual_display_manager::is_amyuni_idd() {
+            return Ok(None);
+        }
+        bail!(OCCUPIED);
+    }
     win_virtual_display::record_native_resolution();
     let (tx, rx) = oneshot::channel();
-    std::thread::Builder::new()
-        .name("privacy-prepare".to_owned())
-        .spawn(move || {
-            let result =
-                crate::virtual_display_manager::amyuni_idd::prepare_privacy_monitor(|| {
-                    tx.is_closed()
-                });
-            if let Err(Err(error)) = tx.send(result) {
-                hbb_common::throttled_log!(
-                    LOG_INTERVAL,
-                    debug,
-                    "Privacy mode preparation ended after cancellation: {}",
-                    error
-                );
-            }
-        })?;
+    let prepare = move || {
+        use crate::virtual_display_manager::{amyuni_idd, is_amyuni_idd, rustdesk_idd};
+        let cancelled = || tx.is_closed();
+        let result = if is_amyuni_idd() {
+            amyuni_idd::prepare_privacy_monitor(cancelled).map(|m| m.map(PreparedDisplay::Amyuni))
+        } else {
+            rustdesk_idd::privacy::PreparedMonitor::prepare(cancelled)
+                .map(|m| Some(PreparedDisplay::RustDesk(m)))
+        };
+        if let Err(Err(error)) = tx.send(result) {
+            hbb_common::throttled_log!(
+                LOG_INTERVAL,
+                debug,
+                "Privacy mode preparation ended after cancellation: {}",
+                error
+            );
+        }
+    };
+    if crate::virtual_display_manager::is_amyuni_idd() {
+        std::thread::Builder::new()
+            .name("privacy-prepare".into())
+            .spawn(prepare)?;
+    } else {
+        submit(Box::new(prepare))?;
+    }
     Ok(Some(rx))
 }
 
-pub async fn turn_on_privacy(
+#[cfg(windows)]
+pub(crate) fn with_virtual_display_privacy<T>(operation: impl FnOnce(bool) -> T) -> T {
+    if crate::virtual_display_manager::is_amyuni_idd() {
+        return operation(false);
+    }
+    let _topology = crate::virtual_display_manager::rustdesk_idd::privacy::TOPOLOGY.blocking_lock();
+    let mode = PRIVACY_MODE.lock().unwrap();
+    let private = mode.as_ref().is_some_and(|m| {
+        m.get_impl_key() == PRIVACY_MODE_IMPL_WIN_VIRTUAL_DISPLAY
+            && m.pre_conn_id() != INVALID_PRIVACY_MODE_CONN_ID
+    });
+    drop(mode);
+    operation(private)
+}
+
+#[cfg(windows)]
+pub(crate) fn toggle_virtual_display(
+    index: i32,
+    on: bool,
+    control: &crate::virtual_display_manager::rustdesk_idd::ResolutionControl,
+) -> ResultType<()> {
+    with_virtual_display_privacy(|private| {
+        if !control.is_allowed() {
+            bail!("Peer denied");
+        }
+        if private {
+            bail!("Turn off privacy mode before adding or removing virtual displays");
+        }
+        if on {
+            crate::virtual_display_manager::plug_in_monitor(index as _, Vec::new())
+        } else {
+            crate::virtual_display_manager::plug_out_monitor(index, false, true)
+        }
+    })
+}
+
+pub(crate) async fn turn_on_privacy(
     impl_key: &str,
     conn_id: i32,
-    #[cfg(windows)] prepared_display: Option<u32>,
+    #[cfg(windows)] prepared_display: Option<PreparedDisplay>,
 ) -> Option<ResultType<bool>> {
     #[cfg(windows)]
-    if get_supported_impl(impl_key) == PRIVACY_MODE_IMPL_WIN_VIRTUAL_DISPLAY
-        && crate::virtual_display_manager::is_amyuni_idd()
-    {
+    if get_supported_impl(impl_key) == PRIVACY_MODE_IMPL_WIN_VIRTUAL_DISPLAY {
+        if !crate::virtual_display_manager::is_amyuni_idd() {
+            let impl_key = impl_key.to_owned();
+            return match hbb_common::tokio::task::spawn_blocking(move || {
+                turn_on_privacy_sync(&impl_key, conn_id, prepared_display)
+            })
+            .await
+            {
+                Ok(result) => result,
+                Err(error) => Some(Err(error.into())),
+            };
+        }
         return turn_on_privacy_async(impl_key.to_string(), conn_id, prepared_display).await;
     }
     if is_async_privacy_mode() {
@@ -315,7 +496,7 @@ fn is_async_privacy_mode() -> bool {
 async fn turn_on_privacy_async(
     impl_key: String,
     conn_id: i32,
-    #[cfg(windows)] prepared_display: Option<u32>,
+    #[cfg(windows)] prepared_display: Option<PreparedDisplay>,
 ) -> Option<ResultType<bool>> {
     let (tx, rx) = oneshot::channel();
     std::thread::spawn(move || {
@@ -342,7 +523,7 @@ async fn turn_on_privacy_async(
 fn turn_on_privacy_sync(
     impl_key: &str,
     conn_id: i32,
-    #[cfg(windows)] prepared_display: Option<u32>,
+    #[cfg(windows)] prepared_display: Option<PreparedDisplay>,
 ) -> Option<ResultType<bool>> {
     // Check if privacy mode is already on or occupied by another one
     let mut privacy_mode_lock = PRIVACY_MODE.lock().unwrap();
@@ -375,6 +556,13 @@ fn turn_on_privacy_sync(
             .get(&(&impl_key as &str))
         {
             if let Some(privacy_mode) = privacy_mode_lock.as_mut() {
+                #[cfg(windows)]
+                match restore_rustdesk_privacy(privacy_mode.as_mut()) {
+                    Some(Err(error)) => return Some(Err(error)),
+                    Some(Ok(())) => {}
+                    None => privacy_mode.clear(),
+                }
+                #[cfg(not(windows))]
                 privacy_mode.clear();
             }
 
@@ -386,9 +574,18 @@ fn turn_on_privacy_sync(
 
     let privacy_mode = privacy_mode_lock.as_mut()?;
     #[cfg(windows)]
-    if let Some(index) = prepared_display {
-        if let Err(error) = privacy_mode.add_prepared_virtual_display(index) {
-            return Some(Err(error));
+    if let Some(display) = prepared_display {
+        match display {
+            PreparedDisplay::Amyuni(index) => {
+                if let Err(error) = privacy_mode.add_prepared_virtual_display(index) {
+                    return Some(Err(error));
+                }
+            }
+            PreparedDisplay::RustDesk(monitor) => {
+                if privacy_mode.get_impl_key() == PRIVACY_MODE_IMPL_WIN_VIRTUAL_DISPLAY {
+                    monitor.adopt();
+                }
+            }
         }
     }
 

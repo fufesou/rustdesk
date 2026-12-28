@@ -8,3 +8,7 @@ edition = "2021"
 [dependencies]
 lazy_static = "1.4"
 hbb_common = { path = "../hbb_common" }
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.61", features = ["Win32_Devices_DeviceAndDriverInstallation", "Win32_Storage_FileSystem", "Win32_System_Com", "Win32_UI_Shell"] }
+winreg = "0.11"

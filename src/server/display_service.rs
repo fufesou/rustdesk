@@ -3,12 +3,15 @@ use crate::common::SimpleCallOnReturn;
 #[cfg(target_os = "linux")]
 use crate::platform::linux::is_x11;
 #[cfg(windows)]
-use crate::virtual_display_manager;
+use crate::virtual_display_manager::{self, rustdesk_idd};
 #[cfg(windows)]
 use hbb_common::get_version_number;
 use hbb_common::protobuf::MessageField;
 use scrap::Display;
 use std::sync::atomic::{AtomicBool, Ordering};
+
+#[cfg(windows)]
+mod headless;
 
 // https://github.com/rustdesk/rustdesk/discussions/6042, avoiding dbus call
 
@@ -500,6 +503,8 @@ static TEMP_IGNORE_DISPLAYS_CHANGED: AtomicBool = AtomicBool::new(false);
 #[derive(Default)]
 struct SyncDisplaysInfo {
     displays: Vec<DisplayInfo>,
+    #[cfg(windows)]
+    resolution_targets: std::collections::BTreeMap<String, rustdesk_idd::Monitor>,
     is_synced: bool,
 }
 
@@ -522,6 +527,11 @@ impl SyncDisplaysInfo {
         self.is_synced = true;
         Some(self.displays.clone())
     }
+}
+
+#[cfg(windows)]
+pub(crate) fn virtual_display_slots_changed() {
+    SYNC_DISPLAYS.lock().unwrap().is_synced = false;
 }
 
 pub fn temp_ignore_displays_changed() -> SimpleCallOnReturn {
@@ -632,7 +642,7 @@ pub fn new() -> GenericService {
     svc.sp
 }
 
-fn displays_to_msg(displays: Vec<DisplayInfo>) -> Message {
+pub(super) fn displays_to_msg(displays: Vec<DisplayInfo>) -> Message {
     let mut pi = PeerInfo {
         ..Default::default()
     };
@@ -741,18 +751,7 @@ pub(super) fn get_original_resolution(
     w: usize,
     h: usize,
 ) -> MessageField<Resolution> {
-    #[cfg(windows)]
-    let is_rustdesk_virtual_display =
-        crate::virtual_display_manager::rustdesk_idd::is_virtual_display(&display_name);
-    #[cfg(not(windows))]
-    let is_rustdesk_virtual_display = false;
-    Some(if is_rustdesk_virtual_display {
-        Resolution {
-            width: 0,
-            height: 0,
-            ..Default::default()
-        }
-    } else {
+    Some({
         let changed_resolutions = CHANGED_RESOLUTIONS.write().unwrap();
         let (width, height) = match changed_resolutions.get(display_name) {
             Some(res) => {
@@ -786,6 +785,27 @@ pub(super) fn get_sync_displays() -> Vec<DisplayInfo> {
 
 pub(super) fn get_display_info(idx: usize) -> Option<DisplayInfo> {
     SYNC_DISPLAYS.lock().unwrap().displays.get(idx).cloned()
+}
+
+#[cfg(windows)]
+pub(super) use rustdesk_idd::display_target::PhysicalDisplay;
+
+#[cfg(windows)]
+pub(super) enum ResolutionTarget {
+    Virtual(rustdesk_idd::Monitor),
+    Physical(PhysicalDisplay),
+}
+
+#[cfg(windows)]
+pub(super) fn resolution_target(idx: usize) -> Option<ResultType<ResolutionTarget>> {
+    let sync = SYNC_DISPLAYS.lock().unwrap();
+    let name = &sync.displays.get(idx)?.name;
+    if let Some(monitor) = sync.resolution_targets.get(name.trim_end_matches('\0')) {
+        return Some(Ok(ResolutionTarget::Virtual(monitor.clone())));
+    }
+    let name = name.clone();
+    drop(sync);
+    Some(PhysicalDisplay::capture(name).map(ResolutionTarget::Physical))
 }
 
 // True when at least one advertised (synced) display is NOT served by the DRM/KMS capture path,
@@ -883,7 +903,24 @@ pub(super) fn update_sync_displays(all: &Vec<Display>) -> Vec<DisplayInfo> {
             }
         })
         .collect::<Vec<DisplayInfo>>();
-    SYNC_DISPLAYS.lock().unwrap().check_changed(&displays);
+    #[cfg(windows)]
+    let targets = rustdesk_idd::resolution_targets();
+    #[cfg(windows)]
+    let displays = {
+        let mut displays = displays;
+        for display in &mut displays {
+            if targets.contains_key(display.name.trim_end_matches('\0')) {
+                display.original_resolution = Some(Resolution::default()).into();
+            }
+        }
+        displays
+    };
+    let mut sync = SYNC_DISPLAYS.lock().unwrap();
+    #[cfg(windows)]
+    {
+        sync.resolution_targets = targets;
+    }
+    sync.check_changed(&displays);
     displays
 }
 
@@ -939,16 +976,51 @@ pub async fn update_get_sync_displays_on_login() -> ResultType<(Vec<DisplayInfo>
             return Ok((displays, primary_display_idx));
         }
     }
+    get_sync_displays_on_login()
+}
+
+pub(super) fn get_sync_displays_on_login() -> ResultType<(Vec<DisplayInfo>, usize)> {
     #[cfg(not(windows))]
     let displays = display_service::try_get_displays();
     #[cfg(windows)]
     let displays = display_service::try_get_displays_add_amyuni_headless();
+    Ok(login_snapshot(&displays?))
+}
+
+#[cfg(windows)]
+pub(super) fn connected_login_displays() -> ResultType<Option<(Vec<DisplayInfo>, usize)>> {
+    let displays = Display::all()?;
+    Ok((!no_displays(&displays)).then(|| login_snapshot(&displays)))
+}
+
+#[cfg(windows)]
+pub(super) fn current_login_displays(
+    prepared: ResultType<()>,
+) -> ResultType<(Vec<DisplayInfo>, usize)> {
+    let displays = Display::all();
+    if let Err(error) = prepared {
+        if displays.as_ref().map_or(true, |d| d.is_empty()) {
+            return Err(error);
+        }
+        hbb_common::throttled_log!(
+            std::time::Duration::from_secs(1),
+            warn,
+            "Headless display setup failed, using the connected display: {error:#}"
+        );
+    }
     let displays = displays?;
-    let primary_display_idx = get_primary_2(&displays);
-    let sync_displays = update_sync_displays(&displays);
+    if displays.is_empty() {
+        bail!("No active display after headless display setup");
+    }
+    Ok(login_snapshot(&displays))
+}
+
+fn login_snapshot(displays: &Vec<Display>) -> (Vec<DisplayInfo>, usize) {
+    let primary_display_idx = get_primary_2(displays);
+    let sync_displays = update_sync_displays(displays);
     let primary_display_idx =
         normalize_primary_display_idx(primary_display_idx, sync_displays.len());
-    Ok((sync_displays, primary_display_idx))
+    (sync_displays, primary_display_idx)
 }
 
 #[inline]
@@ -1024,10 +1096,11 @@ pub fn try_get_displays_(add_amyuni_headless: bool) -> ResultType<Vec<Display>> 
         return Ok(displays);
     }
 
-    // Enable headless virtual display when
-    // 1. `amyuni` idd is not used.
-    // 2. `amyuni` idd is used and `add_amyuni_headless` is true.
-    if virtual_display_manager::is_amyuni_idd() && !add_amyuni_headless {
+    // Login may try an IDD for a low-resolution output. Polling can keep using that output.
+    if !add_amyuni_headless {
+        if displays.is_empty() && !virtual_display_manager::is_amyuni_idd() && headless::poll() {
+            return Ok(Display::all()?);
+        }
         return Ok(displays);
     }
 
@@ -1053,6 +1126,9 @@ pub fn try_get_displays_(add_amyuni_headless: bool) -> ResultType<Vec<Display>> 
     if no_displays_v {
         log::debug!("no displays, create virtual display");
         if let Err(e) = virtual_display_manager::plug_in_headless() {
+            if !virtual_display_manager::is_amyuni_idd() && displays.is_empty() {
+                bail!("Failed to create the headless RustDesk display: {e:#}");
+            }
             log::error!("plug in headless failed {}", e);
         } else {
             displays = Display::all()?;

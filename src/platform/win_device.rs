@@ -21,7 +21,7 @@ use winapi::{
         handleapi::{CloseHandle, INVALID_HANDLE_VALUE},
         ioapiset::DeviceIoControl,
         setupapi::*,
-        winnt::{GENERIC_READ, GENERIC_WRITE},
+        winnt::{FILE_SHARE_READ, FILE_SHARE_WRITE, GENERIC_READ, GENERIC_WRITE},
     },
 };
 
@@ -334,7 +334,43 @@ pub unsafe fn device_io_control(
     inbuf: &[u8],
     outbuf_max_len: usize,
 ) -> Result<Vec<u8>, DeviceError> {
-    let h_device = open_device_handle(interface_guid)?;
+    let devices = DeviceInfo::setup_di_get_class_devs_ex_w(
+        interface_guid,
+        DIGCF_PRESENT | DIGCF_DEVICEINTERFACE,
+    )?;
+    let path = get_device_path(interface_guid, devices)?;
+    let device = DeviceHandle(open_device_handle(&path, 0)?);
+    device.control(control_code, inbuf, outbuf_max_len)
+}
+
+pub(crate) struct DeviceHandle(HANDLE);
+
+impl DeviceHandle {
+    pub(crate) unsafe fn open_shared(path: &[u16]) -> Result<Self, DeviceError> {
+        open_device_handle(path, FILE_SHARE_READ | FILE_SHARE_WRITE).map(Self)
+    }
+
+    pub(crate) fn control(
+        &self,
+        code: u32,
+        input: &[u8],
+        output_size: usize,
+    ) -> Result<Vec<u8>, DeviceError> {
+        unsafe { submit_device_control(self.0, code, (input, output_size)) }
+    }
+}
+
+impl Drop for DeviceHandle {
+    fn drop(&mut self) {
+        unsafe { CloseHandle(self.0) };
+    }
+}
+
+unsafe fn submit_device_control(
+    h_device: HANDLE,
+    control_code: u32,
+    (inbuf, outbuf_max_len): (&[u8], usize),
+) -> Result<Vec<u8>, DeviceError> {
     let mut bytes_returned = 0;
     let mut outbuf: Vec<u8> = vec![];
     let outbuf_ptr = if outbuf_max_len > 0 {
@@ -353,9 +389,9 @@ pub unsafe fn device_io_control(
         &mut bytes_returned,
         null_mut(),
     );
-    CloseHandle(h_device);
-    if result == FALSE {
-        return Err(DeviceError::new_api_last_err("DeviceIoControl"));
+    let error = (result == FALSE).then(|| DeviceError::new_api_last_err("DeviceIoControl"));
+    if let Some(error) = error {
+        return Err(error);
     }
     if outbuf_max_len > 0 {
         outbuf.set_len(bytes_returned as _);
@@ -365,11 +401,27 @@ pub unsafe fn device_io_control(
     }
 }
 
-unsafe fn get_device_path(interface_guid: &GUID) -> Result<Vec<u16>, DeviceError> {
-    let dev_info = DeviceInfo::setup_di_get_class_devs_ex_w(
+pub(crate) unsafe fn get_instance_device_path(
+    interface_guid: &GUID,
+    instance: &str,
+) -> Result<Vec<u16>, DeviceError> {
+    let instance: Vec<_> = instance.encode_utf16().chain(Some(0)).collect();
+    let devices = SetupDiGetClassDevsW(
         interface_guid,
+        instance.as_ptr(),
+        null_mut(),
         DIGCF_PRESENT | DIGCF_DEVICEINTERFACE,
-    )?;
+    );
+    if devices == INVALID_HANDLE_VALUE {
+        return Err(DeviceError::new_api_last_err("SetupDiGetClassDevsW"));
+    }
+    get_device_path(interface_guid, DeviceInfo(devices))
+}
+
+unsafe fn get_device_path(
+    interface_guid: &GUID,
+    dev_info: DeviceInfo,
+) -> Result<Vec<u16>, DeviceError> {
     let mut device_interface_data = SP_DEVICE_INTERFACE_DATA {
         cbSize: std::mem::size_of::<SP_DEVICE_INTERFACE_DATA>() as _,
         InterfaceClassGuid: *interface_guid,
@@ -441,12 +493,14 @@ unsafe fn get_device_path(interface_guid: &GUID) -> Result<Vec<u16>, DeviceError
     Ok(path)
 }
 
-unsafe fn open_device_handle(interface_guid: &GUID) -> Result<HANDLE, DeviceError> {
-    let device_path = get_device_path(interface_guid)?;
+unsafe fn open_device_handle(
+    device_path: &[u16],
+    share_mode: DWORD,
+) -> Result<HANDLE, DeviceError> {
     let h_device = CreateFileW(
         device_path.as_ptr(),
         GENERIC_READ | GENERIC_WRITE,
-        0,
+        share_mode,
         null_mut(),
         OPEN_EXISTING,
         0,
@@ -456,4 +510,30 @@ unsafe fn open_device_handle(interface_guid: &GUID) -> Result<HANDLE, DeviceErro
         return Err(DeviceError::new_api_last_err("CreateFileW"));
     }
     Ok(h_device)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rustdesk_idd_control_can_open_an_interface_already_open_for_query() {
+        let path = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        let held = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create_new(true)
+            .open(&path)
+            .unwrap();
+        let wide: Vec<_> = path.as_os_str().encode_wide().chain(Some(0)).collect();
+        // A regular file rejects this command after the second open succeeds.
+        let result = unsafe { DeviceHandle::open_shared(&wide) }.and_then(|d| d.control(0, &[], 0));
+        drop(held);
+        std::fs::remove_file(path).unwrap();
+        let error = result.unwrap_err();
+        assert!(
+            matches!(&error, DeviceError::WinApiLastErr(api, _) if api == "DeviceIoControl"),
+            "{error}"
+        );
+    }
 }

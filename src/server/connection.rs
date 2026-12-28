@@ -75,6 +75,8 @@ use windows::Win32::Foundation::{CloseHandle, HANDLE};
 use crate::virtual_display_manager;
 pub type Sender = mpsc::UnboundedSender<(Instant, Arc<Message>)>;
 
+#[cfg(windows)]
+mod display_jobs;
 #[cfg(target_os = "linux")]
 mod linux_terminal;
 mod trusted_devices;
@@ -414,10 +416,11 @@ pub struct Connection<'a> {
     privacy_mode: bool,
     // Dropping the receiver cancels the pending activation.
     #[cfg(windows)]
-    privacy_preparation: Option<(
-        String,
-        hbb_common::tokio::sync::oneshot::Receiver<ResultType<Option<u32>>>,
-    )>,
+    privacy_preparation: Option<(String, privacy_mode::Preparation)>,
+    #[cfg(windows)]
+    anonymous_display_controls: bool,
+    #[cfg(windows)]
+    display_jobs: display_jobs::DisplayJobs,
     control_permissions: Option<ControlPermissions>,
     last_test_delay: Option<Instant>,
     network_delay: u32,
@@ -658,6 +661,10 @@ impl Connection<'_> {
             privacy_mode: Self::permission(keys::OPTION_ENABLE_PRIVACY_MODE, &control_permissions),
             #[cfg(windows)]
             privacy_preparation: None,
+            #[cfg(windows)]
+            anonymous_display_controls: false,
+            #[cfg(windows)]
+            display_jobs: Default::default(),
             control_permissions,
             last_test_delay: None,
             network_delay: 0,
@@ -806,7 +813,7 @@ impl Connection<'_> {
                     conn.on_close("Timeout", true).await;
                     break;
                 }
-                _ = login_deadline(conn.authorized, started) => {
+                _ = login_deadline(conn.authed_conn_id.is_some(), started) => {
                     conn.on_close("Timeout", true).await;
                     break;
                 }
@@ -872,6 +879,10 @@ impl Connection<'_> {
                                 #[cfg(not(any(target_os = "android", target_os = "ios")))]
                                 if !enabled && conn.authorized {
                                     conn.tx_input.send(MessageInput::ReleaseKeys).ok();
+                                }
+                                #[cfg(windows)]
+                                if !enabled {
+                                    conn.display_jobs.revoke_resolutions();
                                 }
                                 conn.send_permission(Permission::Keyboard, enabled).await;
                                 // Until authorized, only record the value; try_sub_monitor_services subscribes from it.
@@ -968,14 +979,16 @@ impl Connection<'_> {
                                                         turn_off_res,
                                                         impl_key,
                                                     );
+                                                    let turn_off_failed = msg_out.misc().back_notification().privacy_mode_state()
+                                                        == back_notification::PrivacyModeState::PrvOffFailed;
                                                     conn.send(msg_out).await;
-                                                    // Turn-off failed, so revert CM's optimistic toggle
-                                                    // and keep the previous permission value.
-                                                    conn.send_to_cm(ipc::Data::SwitchPermission {
-                                                        name: "privacy_mode".to_owned(),
-                                                        enabled: conn.privacy_mode,
-                                                    });
-                                                    continue;
+                                                    if turn_off_failed {
+                                                        conn.send_to_cm(ipc::Data::SwitchPermission {
+                                                            name: "privacy_mode".to_owned(),
+                                                            enabled: conn.privacy_mode,
+                                                        });
+                                                        continue;
+                                                    }
                                                 }
                                             }
                                         }
@@ -1204,6 +1217,13 @@ impl Connection<'_> {
                             conn.refresh_video_display(None);
                             #[cfg(target_os = "macos")]
                             conn.retina.set_displays(&_pi.displays);
+                            #[cfg(windows)]
+                            if conn.anonymous_display_controls {
+                                let pi = Arc::make_mut(&mut msg).mut_peer_info();
+                                if let Err(error) = virtual_display_manager::use_anonymous_display_controls(&mut pi.platform_additions) {
+                                    log::error!("Failed to send count-based display controls: {error}");
+                                }
+                            }
                         }
                         Some(message::Union::CursorPosition(pos)) => {
                             #[cfg(not(any(target_os = "android", target_os = "ios")))]
@@ -1250,10 +1270,14 @@ impl Connection<'_> {
                         ipc::Data::PrivacyModeState((_, privacy_mode::PrivacyModeState::OffUnknown, impl_key)) => {
                             if privacy_mode::get_cur_impl_key().as_deref() == Some(impl_key.as_str()) {
                                 conn.privacy_preparation = None;
-                                conn.send(crate::common::make_privacy_mode_msg(
+                                let msg = crate::common::make_privacy_mode_msg(
                                     back_notification::PrivacyModeState::PrvOffUnknown,
                                     impl_key,
-                                )).await;
+                                );
+                                if let Err(error) = conn.stream.send(&msg).await {
+                                    conn.on_close(&error.to_string(), true).await;
+                                    break;
+                                }
                             }
                         }
                         #[cfg(target_os = "linux")]
@@ -1277,6 +1301,10 @@ impl Connection<'_> {
                     }
                 }
                 _ = second_timer.tick() => {
+                    #[cfg(windows)]
+                    if conn.display_jobs.poll_login() && !conn.complete_display_login().await {
+                        break;
+                    }
                     #[cfg(windows)]
                     conn.portable_check();
                     #[cfg(windows)]
@@ -1995,7 +2023,7 @@ impl Connection<'_> {
     // Returns whether this connection should be kept alive.
     // `true` does not necessarily mean authorization succeeded (e.g. REQUIRE_2FA case).
     async fn send_logon_response_and_keep_alive(&mut self) -> bool {
-        if self.authorized {
+        if self.authed_conn_id.is_some() {
             return true;
         }
         if self.require_2fa.is_some() && !self.is_recent_session(true) && !self.from_switch {
@@ -2050,7 +2078,6 @@ impl Connection<'_> {
             return false;
         }
         self.lr.trusted_device_v2_token.clear();
-        self.authorized = true;
         self.unauthorized_id = None;
         // One-time means gone once it has let a peer in, not once that peer
         // leaves. This session's later logins come in on the password the
@@ -2075,7 +2102,6 @@ impl Connection<'_> {
             auth_conn_type,
             self.session_key(),
             self.tx_from_authed.clone(),
-            self.lr.clone(),
         ));
         self.session_last_recv_time = SESSIONS
             .lock()
@@ -2091,6 +2117,13 @@ impl Connection<'_> {
             audit["two_factor"] = json!(self.conn_audit_two_factor.as_i64());
         }
         self.post_conn_audit(audit);
+        self.send_authorized_login_response().await
+    }
+
+    async fn send_authorized_login_response(&mut self) -> bool {
+        #[cfg(windows)]
+        let deferred_display_login = self.display_jobs.headless_login_ready();
+        self.authorized = true;
         #[allow(unused_mut)]
         let mut username = crate::platform::get_active_username();
         let mut res = LoginResponse::new();
@@ -2309,21 +2342,35 @@ impl Connection<'_> {
             self.last_supported_encoding = Some(supported_encoding.clone());
             log::info!("peer info supported_encoding: {:?}", supported_encoding);
             pi.encoding = Some(supported_encoding).into();
-            let select_screen_msg = super::display_service::is_inited_msg();
-
-            try_activate_screen();
-
-            let displays_on_login = match select_screen_msg {
-                Some(msg_out) => {
-                    super::display_service::update_get_sync_displays_on_login_with_msg(
-                        self.send(msg_out),
-                    )
-                    .await
-                }
-                None => super::display_service::update_get_sync_displays_on_login().await,
+            #[cfg(windows)]
+            let Some(displays) = self.display_jobs.login_displays() else {
+                self.authorized = false;
+                return true;
             };
-            match displays_on_login {
+            #[cfg(not(windows))]
+            let displays = {
+                let select_screen_msg = super::display_service::is_inited_msg();
+                try_activate_screen();
+                match select_screen_msg {
+                    Some(msg_out) => {
+                        super::display_service::update_get_sync_displays_on_login_with_msg(
+                            self.send(msg_out),
+                        )
+                        .await
+                    }
+                    None => super::display_service::update_get_sync_displays_on_login().await,
+                }
+            };
+            match displays {
                 Err(err) => {
+                    #[cfg(windows)]
+                    if !virtual_display_manager::is_amyuni_idd() {
+                        self.authorized = false;
+                        let reason = format!("{err:#}");
+                        self.send_login_error(&reason).await;
+                        self.on_close(&reason, false).await;
+                        return false;
+                    }
                     res.set_error(format!("{}", err));
                 }
                 Ok((displays, primary_display_idx)) => {
@@ -2368,7 +2415,21 @@ impl Connection<'_> {
         }
         let mut msg_out = Message::new();
         msg_out.set_login_response(res);
-        self.send(msg_out).await;
+        let sent = self.stream.send(&msg_out).await;
+        #[cfg(windows)]
+        if let (true, Err(error)) = (deferred_display_login, &sent) {
+            self.authorized = false;
+            self.on_close(&format!("Failed to send headless login response: {error}"), false)
+                .await;
+            return false;
+        }
+        #[cfg(all(windows, feature = "flutter"))]
+        super::printer_service::enable_for_login(
+            self.inner.id(),
+            &self.lr,
+            sub_service && sent.is_ok(),
+        );
+        allow_err!(sent);
         self.update_scoped_login_options().await;
         if let Some((dir, show_hidden)) = self.file_transfer.clone() {
             self.keyboard = false;
@@ -2549,6 +2610,8 @@ impl Connection<'_> {
     }
 
     fn try_start_cm(&mut self, peer_id: String, name: String, authorized: bool) {
+        #[cfg(windows)]
+        let authorized = authorized || self.display_jobs.login_pending();
         self.send_to_cm(ipc::Data::Login {
             id: self.inner.id(),
             is_file_transfer: self.file_transfer.is_some(),
@@ -3089,6 +3152,17 @@ impl Connection<'_> {
                 raii::AuthedConnID::check_remove_session(self.inner.id(), self.session_key());
                 return false;
             }
+        }
+        #[cfg(windows)]
+        if self.display_jobs.login_pending()
+            && !matches!(&msg.union, Some(message::Union::TestDelay(_)))
+        {
+            if let Err(error) = self.display_jobs.defer_until_login(msg) {
+                self.send_login_error(&error.to_string()).await;
+                self.on_close(&error.to_string(), true).await;
+                return false;
+            }
+            return true;
         }
         if self.authorized {
             if matches!(msg.union.as_ref(), Some(message::Union::LoginRequest(_))) {
@@ -4122,7 +4196,7 @@ impl Connection<'_> {
                     #[cfg(windows)]
                     Some(misc::Union::ToggleVirtualDisplay(t)) => {
                         if !self.view_camera {
-                            self.toggle_virtual_display(t).await;
+                            self.toggle_virtual_display(t);
                         }
                     }
                     Some(misc::Union::TogglePrivacyMode(t)) => {
@@ -5027,51 +5101,31 @@ impl Connection<'_> {
     }
 
     #[cfg(windows)]
-    async fn toggle_virtual_display(&mut self, t: ToggleVirtualDisplay) {
-        let make_msg = |text: String| {
-            let mut msg_out = Message::new();
-            let res = MessageBox {
-                msgtype: "nook-nocancel-hasclose".to_owned(),
-                title: "Virtual display".to_owned(),
-                text,
-                link: "".to_owned(),
-                ..Default::default()
-            };
-            msg_out.set_message_box(res);
-            msg_out
-        };
-
-        // Released controllers still offer the menu without keyboard permission: tell them.
+    fn toggle_virtual_display(&mut self, t: ToggleVirtualDisplay) {
         if !self.peer_keyboard_enabled() {
-            self.send(make_msg("Peer denied".to_owned())).await;
+            display_jobs::report(&mut self.inner, hbb_common::anyhow::anyhow!("Peer denied"));
             return;
         }
-
-        if t.on {
-            if !virtual_display_manager::is_virtual_display_supported() {
-                self.send(make_msg("idd_not_support_under_win10_2004_tip".to_string()))
-                    .await;
-            } else {
-                if let Err(e) = virtual_display_manager::plug_in_monitor(t.display as _, Vec::new())
-                {
-                    log::error!("Failed to plug in virtual display: {}", e);
-                    self.send(make_msg(format!(
-                        "Failed to plug in virtual display: {}",
-                        e
-                    )))
-                    .await;
-                }
-            }
-        } else {
-            if let Err(e) = virtual_display_manager::plug_out_monitor(t.display, false, true) {
-                log::error!("Failed to plug out virtual display {}: {}", t.display, e);
-                self.send(make_msg(format!(
-                    "Failed to plug out virtual displays: {}",
-                    e
-                )))
-                .await;
-            }
+        let anonymous = t.display == 0
+            && t.on
+            && !self.anonymous_display_controls
+            && !virtual_display_manager::is_amyuni_idd();
+        self.anonymous_display_controls |= anonymous;
+        if anonymous {
+            self.inner.send(
+                display_service::displays_to_msg(display_service::get_sync_displays()).into(),
+            );
         }
+        let control = self.display_jobs.display_control();
+        self.dispatch_display(move || {
+            if t.on {
+                virtual_display_manager::require_virtual_display_support()?;
+            }
+            privacy_mode::toggle_virtual_display(t.display, t.on, &control).map_err(|error| {
+                let action = if t.on { "plug in" } else { "plug out" };
+                error.context(format!("Failed to {action} virtual display {}", t.display))
+            })
+        });
     }
 
     async fn toggle_privacy_mode(&mut self, t: TogglePrivacyMode) {
@@ -5084,56 +5138,118 @@ impl Connection<'_> {
 
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     fn change_resolution(&mut self, d: Option<usize>, r: &Resolution) {
-        if self.keyboard {
-            if let Ok(displays) = display_service::try_get_displays() {
-                let display_idx = d.unwrap_or(self.display_idx);
-                if let Some(display) = displays.get(display_idx) {
-                    let name = display.name();
-                    #[cfg(windows)]
-                    if let Some(_ok) =
-                        virtual_display_manager::rustdesk_idd::change_resolution_if_is_virtual_display(
-                            &name,
-                            r.width as _,
-                            r.height as _,
+        if !self.keyboard {
+            return;
+        }
+        let display_idx = d.unwrap_or(self.display_idx);
+        let size = (r.width, r.height);
+        #[cfg(windows)]
+        {
+            if virtual_display_manager::is_amyuni_idd() {
+                self.dispatch_display(move || {
+                    Self::apply_display_resolution(display_idx, size, None)
+                });
+                return;
+            }
+            use display_service::ResolutionTarget;
+            if self.disable_keyboard {
+                return;
+            }
+            let Some(target) = display_service::resolution_target(display_idx) else {
+                return;
+            };
+            let change = self.display_jobs.resolution_request(move |control| {
+                let result = match target? {
+                    ResolutionTarget::Virtual(target) => {
+                        virtual_display_manager::rustdesk_idd::change_resolution(
+                            target,
+                            (size.0 as _, size.1 as _),
+                            control,
                         )
-                    {
-                        return;
                     }
-                    #[allow(unused_mut)]
-                    let mut record_changed = true;
-                    #[cfg(windows)]
-                    if virtual_display_manager::amyuni_idd::is_my_display(&name) {
-                        record_changed = false;
+                    ResolutionTarget::Physical(display) => {
+                        Self::apply_display_resolution(display_idx, size, Some((&display, control)))
                     }
-                    #[cfg(not(target_os = "macos"))]
-                    let scale = 1.0;
-                    #[cfg(target_os = "macos")]
-                    let scale = display.scale();
-                    let original = (
-                        ((display.width() as f64) / scale).round() as _,
-                        (display.height() as f64 / scale).round() as _,
-                    );
-                    if record_changed {
-                        display_service::set_last_changed_resolution(
-                            &name,
-                            original,
-                            (r.width, r.height),
-                        );
-                    }
-                    if let Err(e) =
-                        crate::platform::change_resolution(&name, r.width as _, r.height as _)
-                    {
-                        log::error!(
-                            "Failed to change resolution '{}' to ({},{}): {:?}",
-                            &name,
-                            r.width,
-                            r.height,
-                            e
-                        );
-                    }
-                }
+                };
+                result
+                    .map_err(|error| error.context(format!("Failed to set {}x{}", size.0, size.1)))
+            });
+            self.dispatch_display(change);
+        }
+        #[cfg(not(windows))]
+        hbb_common::allow_err!(Self::apply_display_resolution(display_idx, size));
+    }
+
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    fn apply_display_resolution(
+        display_idx: usize,
+        (width, height): (i32, i32),
+        #[cfg(windows)] requested_display: Option<(
+            &display_service::PhysicalDisplay,
+            &virtual_display_manager::rustdesk_idd::ResolutionControl,
+        )>,
+    ) -> ResultType<()> {
+        #[cfg(windows)]
+        let displays = match requested_display {
+            Some(_) => Ok(scrap::Display::all()?),
+            None => display_service::try_get_displays(),
+        };
+        #[cfg(not(windows))]
+        let displays = display_service::try_get_displays();
+        let Ok(displays) = displays else {
+            return Ok(());
+        };
+        let display = displays.get(display_idx);
+        #[cfg(windows)]
+        let display = if let Some((target, _)) = requested_display {
+            let name = target.name.as_str();
+            Some(displays.iter().find(|d| d.name() == name).ok_or_else(|| {
+                hbb_common::anyhow::anyhow!("Requested display is no longer connected")
+            })?)
+        } else {
+            display
+        };
+        let Some(display) = display else {
+            return Ok(());
+        };
+        let name = display.name();
+        #[allow(unused_mut)]
+        let mut record_changed = true;
+        #[cfg(windows)]
+        if virtual_display_manager::amyuni_idd::is_my_display(&name) {
+            record_changed = false;
+        }
+        #[cfg(not(target_os = "macos"))]
+        let scale = 1.0;
+        #[cfg(target_os = "macos")]
+        let scale = display.scale();
+        let original = (
+            ((display.width() as f64) / scale).round() as _,
+            ((display.height() as f64) / scale).round() as _,
+        );
+        #[cfg(windows)]
+        if let Some((target, control)) = requested_display {
+            if virtual_display_manager::rustdesk_idd::is_driver_display(&name) {
+                bail!("The virtual display changed before applying its resolution");
+            }
+            target.check_connected()?;
+            if !control.is_allowed() {
+                return Ok(());
             }
         }
+        if record_changed {
+            display_service::set_last_changed_resolution(&name, original, (width, height));
+        }
+        if let Err(e) = crate::platform::change_resolution(&name, width as _, height as _) {
+            log::error!(
+                "Failed to change resolution '{}' to ({},{}): {:?}",
+                &name,
+                width,
+                height,
+                e
+            );
+        }
+        Ok(())
     }
 
     pub async fn handle_voice_call(&mut self, accepted: bool) {
@@ -5307,6 +5423,10 @@ impl Connection<'_> {
         if let Ok(q) = o.disable_keyboard.enum_value() {
             if q != BoolOption::NotSet {
                 self.disable_keyboard = q == BoolOption::Yes;
+                #[cfg(windows)]
+                if self.disable_keyboard {
+                    self.display_jobs.revoke_resolutions();
+                }
                 if let Some(s) = self.server.upgrade() {
                     s.write().unwrap().subscribe(
                         super::clipboard_service::NAME,
@@ -5427,7 +5547,7 @@ impl Connection<'_> {
     fn poll_privacy_preparation(
         &mut self,
         impl_key: &str,
-    ) -> ResultType<std::task::Poll<Option<u32>>> {
+    ) -> ResultType<std::task::Poll<Option<privacy_mode::PreparedDisplay>>> {
         use hbb_common::tokio::sync::oneshot::error::TryRecvError;
         use std::task::Poll;
         if matches!(&self.privacy_preparation, Some((key, _)) if key != impl_key) {
@@ -5442,7 +5562,10 @@ impl Connection<'_> {
             self.privacy_preparation = None;
             return result.map(Poll::Ready);
         }
-        self.privacy_preparation = privacy_mode::prepare_virtual_display(impl_key, self.inner.id)?
+        self.privacy_preparation =
+            privacy_mode::prepare_virtual_display(impl_key, self.inner.id, |job| {
+                self.display_jobs.submit(job)
+            })?
             .map(|receiver| (impl_key.to_owned(), receiver));
         Ok(if self.privacy_preparation.is_some() {
             Poll::Pending
@@ -5612,6 +5735,14 @@ impl Connection<'_> {
                 back_notification::PrivacyModeState::PrvOffSucceeded,
                 impl_key,
             ),
+            #[cfg(windows)]
+            Some(Err(e)) if e.is::<privacy_mode::PrivacyDisplayCleanup>() => {
+                crate::common::make_privacy_mode_msg_with_details(
+                    back_notification::PrivacyModeState::PrvOffUnknown,
+                    format!("{e:#}"),
+                    impl_key,
+                )
+            }
             Some(Err(e)) => {
                 log::error!("Failed to turn off privacy mode {}", e);
                 crate::common::make_privacy_mode_msg_with_details(
@@ -5634,7 +5765,10 @@ impl Connection<'_> {
         }
         self.closed = true;
         #[cfg(windows)]
-        self.privacy_preparation.take();
+        {
+            self.privacy_preparation.take();
+            self.display_jobs.stop();
+        }
         // If voice A,B -> C, and A,B has voice call
         // B disconnects, C will reset the voice call input.
         //
@@ -5671,6 +5805,8 @@ impl Connection<'_> {
         if let Some(mut mux) = self.port_forward_mux.take() {
             mux.close_all();
         }
+        #[cfg(windows)]
+        self.display_jobs.finish().await;
     }
 
     // The `reason` should be consistent with `check_if_retry` if not empty
@@ -7270,17 +7406,13 @@ mod raii {
             conn_type: AuthConnType,
             session_key: SessionKey,
             sender: mpsc::UnboundedSender<Data>,
-            lr: LoginRequest,
         ) -> Self {
-            let printer = conn_type == crate::server::AuthConnType::Remote
-                && crate::is_support_remote_print(&lr.version)
-                && lr.my_platform == hbb_common::whoami::Platform::Windows.to_string();
             AUTHED_CONNS.lock().unwrap().push(AuthedConn {
                 conn_id,
                 conn_type,
                 session_key,
                 sender,
-                printer,
+                printer: false,
             });
             Self::check_wake_lock();
             use std::sync::Once;
@@ -7433,11 +7565,18 @@ mod raii {
                 }
                 #[cfg(not(any(target_os = "android", target_os = "ios")))]
                 display_service::restore_resolutions();
-                #[cfg(windows)]
-                let _ = virtual_display_manager::reset_all();
                 #[cfg(target_os = "linux")]
                 if self.1 == AuthConnType::Remote || self.1 == AuthConnType::ViewCamera {
                     wayland::try_close_portal_session();
+                }
+            }
+            #[cfg(windows)]
+            if remote_count == 0
+                || (self.1 == AuthConnType::Remote
+                    && !crate::virtual_display_manager::is_amyuni_idd())
+            {
+                if let Err(error) = privacy_mode::reset_after_disconnect(self.0) {
+                    log::error!("Failed to disconnect virtual displays: {error:#}");
                 }
             }
             Self::check_wake_lock();
@@ -7583,6 +7722,20 @@ mod test {
     // The registry is process-global and the harness runs tests in parallel threads, so every
     // test that admits connections holds this first; a poisoned lock is still a lock.
     static UNAUTHORIZED_TESTS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    #[cfg(windows)]
+    #[test]
+    fn virtual_display_cleanup_error_tells_the_peer_privacy_is_off() {
+        let error =
+            hbb_common::anyhow::anyhow!("driver busy").context(privacy_mode::PrivacyDisplayCleanup);
+        let msg = Connection::turn_off_privacy_result_to_msg(Some(Err(error)), String::new());
+        let notice = msg.misc().back_notification();
+        assert_eq!(
+            notice.privacy_mode_state(),
+            back_notification::PrivacyModeState::PrvOffUnknown
+        );
+        assert!(notice.details.contains("driver busy"));
+    }
 
     fn unauthorized_count() -> usize {
         UNAUTHORIZED_CONNS.lock().unwrap().len()

@@ -126,6 +126,45 @@ impl ParsedPeerInfo {
     }
 }
 
+fn migrate_virtual_displays(saved: &str) -> Option<String> {
+    let mut indices: Vec<i32> = saved.split(',').filter_map(|s| s.parse().ok()).collect();
+    let anonymous = indices.iter().filter(|&&i| i == 0).count();
+    if anonymous == 0 {
+        return None;
+    }
+    indices.retain(|&i| i != 0);
+    const PEER_CONNECTORS: std::ops::RangeInclusive<i32> = 1..=4;
+    let available: Vec<_> = PEER_CONNECTORS
+        .filter(|i| !indices.contains(i))
+        .take(anonymous)
+        .collect();
+    indices.extend(available);
+    indices.sort_unstable();
+    Some(
+        indices
+            .iter()
+            .map(i32::to_string)
+            .collect::<Vec<_>>()
+            .join(","),
+    )
+}
+
+#[cfg(test)]
+mod virtual_display_tests {
+    #[test]
+    fn reconnect_assigns_legacy_displays_around_saved_connectors() {
+        assert_eq!(
+            super::migrate_virtual_displays(",0,2,0").as_deref(),
+            Some("1,2,3")
+        );
+        assert_eq!(
+            super::migrate_virtual_displays(",0,0").as_deref(),
+            Some("1,2")
+        );
+        assert_eq!(super::migrate_virtual_displays("1,2"), None);
+    }
+}
+
 impl<T: InvokeUiSession> Remote<T> {
     pub fn new(
         handler: Session<T>,
@@ -1543,13 +1582,25 @@ impl<T: InvokeUiSession> Remote<T> {
         if !self.peer_info.is_support_virtual_display() {
             return;
         }
-        let lc = self.handler.lc.read().unwrap();
         // The host refuses virtual displays without keyboard permission; the saved ones stay for a
         // later connection that has it.
-        if lc.view_only.v || !*self.handler.server_keyboard_enabled.read().unwrap() {
+        if self.handler.lc.read().unwrap().view_only.v
+            || !*self.handler.server_keyboard_enabled.read().unwrap()
+        {
             return;
         }
-        let displays = lc.get_option("virtual-display");
+        let displays = if self.peer_info.idd_impl == "rustdesk_idd" {
+            let mut lc = self.handler.lc.write().unwrap();
+            let saved = lc.get_option("virtual-display");
+            if let Some(displays) = migrate_virtual_displays(&saved) {
+                lc.set_option("virtual-display".into(), displays.clone());
+                displays
+            } else {
+                saved
+            }
+        } else {
+            self.handler.lc.read().unwrap().get_option("virtual-display")
+        };
         for d in displays.split(',') {
             if let Ok(index) = d.parse::<i32>() {
                 let mut misc = Misc::new();
@@ -2876,8 +2927,16 @@ impl<T: InvokeUiSession> Remote<T> {
                 );
             }
             back_notification::PrivacyModeState::PrvOffUnknown => {
-                self.handler
-                    .msgbox("custom-error", "Privacy mode", "Turned off", "");
+                self.handler.msgbox(
+                    "custom-error",
+                    "Privacy mode",
+                    if details.is_empty() {
+                        "Turned off"
+                    } else {
+                        &details
+                    },
+                    "",
+                );
                 // log::error!("Privacy mode is turned off with unknown reason");
                 self.update_privacy_mode(impl_key, false);
             }
