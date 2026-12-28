@@ -1,6 +1,8 @@
 import 'dart:convert';
+import 'dart:io';
 import 'dart:ui' as ui;
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter_hbb/common.dart';
 import 'package:flutter_hbb/consts.dart';
 import 'package:flutter_hbb/generated_bridge.dart';
@@ -15,6 +17,14 @@ const _view = ui.Size(520, 600);
 
 class _Packets extends Fake implements RustdeskImpl {
   final events = <String>[];
+  final scales = <int>[];
+
+  @override
+  Future<void> sessionSendPointer(
+      {required SessionID sessionId, required String msg, dynamic hint}) async {
+    final event = jsonDecode(msg)['v'];
+    if (event['t'] == 'scale') scales.add(event['v'] as int);
+  }
 
   @override
   Future<void> sessionSendMouse(
@@ -48,7 +58,7 @@ class _Canvas extends CanvasModel {
 
 class _Session extends Fake implements FFI {
   @override
-  final id = 'edge';
+  final id = 'windows';
   @override
   final sessionId = const Uuid().v4obj();
   @override
@@ -66,7 +76,7 @@ class _Session extends Fake implements FFI {
 }
 
 void main() {
-  testWidgets('iOS Mouse Mode keeps the Windows endpoint at 520 / 3840',
+  testWidgets('Windows keeps remote trackpad zoom and existing mouse routing',
       (tester) async {
     expect(isIOS, isTrue);
     tester.view.devicePixelRatio = 2;
@@ -86,29 +96,39 @@ void main() {
       ..updateSize()
       ..update(0, (_view.height - _screen.height * scale) / 2, scale);
     expect(session.canvasModel.size, _view);
-    final mouse = TestPointer(1, ui.PointerDeviceKind.mouse);
     final at = _view.center(ui.Offset.zero);
     final input = session.inputModel;
+    final trackpad = TestPointer(1, ui.PointerDeviceKind.trackpad);
+    input.onPointerPanZoomStart(trackpad.panZoomStart(at));
+    input.onPointerPanZoomUpdate(trackpad.panZoomUpdate(at, scale: 1.25));
+    input.onPointerPanZoomEnd(trackpad.panZoomEnd());
+    expect(session.canvasModel.scale, scale);
+    expect(packets.scales, [250, 0]);
+
+    final mouse = TestPointer(2, ui.PointerDeviceKind.mouse);
     input.onPointHoverImage(mouse.hover(at));
-    await session.cursorModel.updatePan(const ui.Offset(300, 0), at, false);
-    expect(packets.events.last, 'move 3840 1080');
     packets.events.clear();
     input.onPointDownImage(mouse.down(at));
     input.onPointUpImage(mouse.up());
     expect(packets.events, ['down left', 'up left']);
     packets.events.clear();
 
-    final end = at.translate(0, 40);
+    // An iPad hover can release the button before a synthetic move with
+    // stale buttons. Only the separate #17892 patch changes this sequence.
     input.onPointDownImage(mouse.down(at));
-    input.onPointMoveImage(mouse.move(end));
-    input.onPointUpImage(mouse.up());
-    input.onPointDownImage(mouse.down(end));
-    input.onPointUpImage(mouse.up());
-    expect(packets.events,
-        ['down left', 'move 3840 1375', 'up left', 'down left', 'up left']);
-
-    // A second press must leave the next swipe at the virtual cursor.
-    await session.cursorModel.updatePan(const ui.Offset(-20, 0), end, false);
-    expect(packets.events.last, 'move 3692 1375');
+    input.onPointHoverImage(
+        PointerHoverEvent(kind: ui.PointerDeviceKind.mouse, position: at));
+    input.onPointMoveImage(PointerMoveEvent(
+        kind: ui.PointerDeviceKind.mouse,
+        position: at,
+        buttons: 1,
+        synthesized: true));
+    input.onPointUpImage(PointerUpEvent(
+        kind: ui.PointerDeviceKind.mouse, position: at, buttons: 1));
+    final combined = Platform.environment['WITH_17892'] == 'true';
+    final mouseButtons = packets.events.where((e) => !e.startsWith('move '));
+    print('Stale-button trace with #17892=$combined: $mouseButtons');
+    const pair = ['down left', 'up left'];
+    expect(mouseButtons, [...pair, if (!combined) ...pair]);
   });
 }

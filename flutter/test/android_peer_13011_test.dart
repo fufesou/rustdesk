@@ -87,12 +87,10 @@ Future<void> touchThenTrackpad(
   record('Trackpad target: hover=$before start=$start end=$end');
   record(
       'Trackpad after touch: scale=${canvas.scale}, remote scales=${sender.scales}');
-  expect(canvas.scale, previous ? initialScale : trackpadScale);
+  expect(canvas.scale, trackpadScale);
   expect(sender.scales, isEmpty);
   await observe(tester, 'pad');
-  if (!master && !previous) {
-    expect([before, start, end], everyElement(center));
-  }
+  expect([start, end], everyElement(before));
 }
 
 Future<TestGesture> hover(WidgetTester tester) async {
@@ -144,27 +142,13 @@ Future<void> verifyPinch(WidgetTester tester, AndroidSender sender) async {
   record('Touch pinch after mouse and resize: $initialScale -> $scale');
   final events = await observe(tester, 'pinch');
   record('Pinch mouse messages: ${sender.mouse}');
-  if (master) {
-    expect(scale, initialScale);
-    expect(events, isEmpty);
+  expect(scale, master ? equals(initialScale) : greaterThan(initialScale));
+  if (previous) {
+    // The previous PR brought back all tap callbacks after resize.
+    expectClick(events, center - spread);
   } else {
-    expect(scale, greaterThan(initialScale));
-    final under = gFFI.cursorModel.getRemotePosInRect(clickPoint)!;
-    final move = 'move ${under.dx.toInt()} ${under.dy.toInt()}';
-    final start = center - spread;
-    expect(sender.mouse, [
-      'move ${start.dx.toInt()} ${start.dy.toInt()}',
-      'down',
-      if (previous) move,
-      'up',
-      if (!previous) move,
-    ]);
-    if (previous) {
-      expect(events.first, 'DOWN ${start.dx.toInt()} ${start.dy.toInt()}');
-      expect(events, contains('UP ${under.dx.toInt()} ${under.dy.toInt()}'));
-    } else {
-      expectClick(events, start);
-    }
+    expect(sender.mouse, isEmpty);
+    expect(events, isEmpty);
   }
   await mouse.removePointer();
   tester.view.physicalSize = viewport;
@@ -205,16 +189,9 @@ Future<void> verifyDuplicate(WidgetTester tester, AndroidSender sender,
   await tester.pump(kDoubleTapTimeout);
   final events = await observe(tester, 'duplicate');
   record('Click and touch at $echo: ${sender.buttons}');
-  expect(sender.buttons, ['left:down', 'left:up', if (previous) 'left:down']);
-  if (previous) {
-    expect(events, contains('LONG_PRESS'));
-  } else {
-    // Master auto-pans the image, but its cursor stays at the last hover.
-    expectClick(events, master ? clickPoint : target);
-  }
-  if (!master && !previous) {
-    await verifyHold(tester, mouse, sender, stylus: displaced);
-  }
+  expect(sender.buttons, ['left:down', 'left:up']);
+  // Automatic panning changes the image after the hover on master and the reduced build.
+  expectClick(events, previous ? target : clickPoint);
   await mouse.removePointer();
 }
 
@@ -290,27 +267,17 @@ void main() {
       await observe(tester, 'touchOnly');
       sender.mouse.clear();
       await touchThenTrackpad(tester, sender);
-      // Master still has the touch detector before resize. Undo its auto-pan.
-      if (!previous) {
-        final mouse = await hover(tester);
-        canvas.update(0, 0, initialScale);
-        await tester.pump();
-        record('Stylus before resize');
-        await verifyHold(tester, mouse, sender, stylus: true);
-        await mouse.removePointer();
-      }
+      final mouse = await hover(tester);
+      canvas.update(0, 0, initialScale);
+      await tester.pump();
+      record('Stylus before resize');
+      await verifyHold(tester, mouse, sender, stylus: true);
+      await mouse.removePointer();
       await verifyPinch(tester, sender);
       await verifyDuplicate(tester, sender);
-      if (!previous) {
-        await verifyDuplicate(tester, sender, displaced: true);
-        await verifyEchoPair(tester, sender);
-        await verifyPostEchoTap(tester, sender);
-        if (!master) {
-          await verifyFingerDoubleTap(tester, sender);
-          await verifyTapDrift(tester, sender);
-          await verifyBlockedTap(tester, sender);
-        }
-      }
+      await verifyDuplicate(tester, sender, displaced: true);
+      await verifyEchoPair(tester, sender);
+      await verifyPostEchoTap(tester, sender);
       record('Completed Android receiver replay');
     } finally {
       await tester.pumpWidget(const SizedBox.shrink());

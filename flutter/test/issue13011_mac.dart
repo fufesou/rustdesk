@@ -252,7 +252,7 @@ Future<void> _trackpadPinch(
   record('Trackpad route=${model.pi.platform} viewOnly=${model.viewOnly} '
       'local=${canvas.scale} sent=${sender.scales}');
   if (model.viewOnly) {
-    expect(sender.scales, isEmpty);
+    expect(sender.scales, baseline ? [0] : isEmpty);
   } else {
     expect(sender.scales, [greaterThan(0), greaterThan(0), 0]);
   }

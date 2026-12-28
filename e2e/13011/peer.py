@@ -103,7 +103,7 @@ def main():
         return
     setup()
     failures = []
-    # Run the PR with the stuck button last, so it cannot affect another session.
+    # Compare the original baseline, the reduced PR and its previous full detector.
     for label in ("master", "candidate", "previous"):
         try:
             replay(label)

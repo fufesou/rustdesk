@@ -23,7 +23,7 @@ concurrency:
 
 env:
   BASE: 36e587bdfff4bb1ece3cacb19e60fd0bca86a69c
-  PREVIOUS: 4f279479fb5b1f5dba841986ccfdbc5eaf6d7ddf
+  PREVIOUS: 9c478d9357dff8e4ad678beeff4274d77d8557e9
   BRIDGE_RUN: '50647060481'
   BRIDGE_SHA256: 8f096fa75c62bfafa846f0f90cde1aeb331c22c54f155da95eb0b893d350e47d
   LINUX_SHA256: 351ad84e10042e061170287ef5332c9fd8d2c8a41596441ea1fefbc452f4f26f
@@ -31,7 +31,7 @@ env:
 jobs:
   receiver:
     if: github.repository == 'fufesou/rustdesk'
-    name: Flutter iOS input to Android ${{ matrix.version }}${{ matrix.combined && ' (combined)' || '' }}
+    name: Flutter iOS input to Android ${{ matrix.version }}${{ matrix.combined && ' (with 17892)' || '' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     strategy:
@@ -47,9 +47,10 @@ jobs:
           - version: '1.5.5'
             cpu: x86_64
             sha: 45d7a83502ef6db51bb59f3e513b4ed074b88ec9fd6750a3b24c294d2fe8673b
-            combined: fd15dfa67e5df6fa40831efd970138a6c80cf87a
+            combined: true
     env:
-      SOURCE: ${{ matrix.combined || '9c478d9357dff8e4ad678beeff4274d77d8557e9' }}
+      WITH_17892: ${{ matrix.combined && 'true' || 'false' }}
+      SOURCE: 9061276df956556310507e05d68d5b81338c7092
       HOST_VERSION: ${{ matrix.version }}
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
@@ -97,6 +98,13 @@ jobs:
           test "$(git -C app rev-parse HEAD)" = "$BASE"
           test "$(git -C previous rev-parse HEAD)" = "$PREVIOUS"
           test "$(git -C candidate rev-parse HEAD)" = "$SOURCE"
+          if [[ "$WITH_17892" == true ]]; then
+            gh api -H 'Accept: application/vnd.github.diff' \
+              'repos/rustdesk/rustdesk/compare/8cf22665d2fa4023bfb2f04767f30cfae449d244...4280207bf38fdc7fce23a14254cb353c5d0ae794' > "$RUNNER_TEMP/17892.diff"
+            git -C candidate apply --include=flutter/lib/models/input_model.dart "$RUNNER_TEMP/17892.diff"
+            test "$(git -C candidate hash-object flutter/lib/models/input_model.dart)" = ce5db419a8388fae06d0f034df5b50af7d0ba8fd
+            echo "Also testing rustdesk/rustdesk#17892 at 4280207bf38fdc7fce23a14254cb353c5d0ae794"
+          fi
           echo "$ImageOS $ImageVersion $RUNNER_ARCH. Master $BASE, PR $SOURCE and prior PR $PREVIOUS."
           echo "Replay Flutter iOS events through Linux. Enable input and share the disposable Android screen."
           api="repos/$GITHUB_REPOSITORY/actions"

@@ -120,72 +120,13 @@ Future<void> verifyPostEchoTap(
         'packets=${sender.mouse} host=$events');
     await mouse.removePointer();
     expectClick(events.take(3).toList(), clickPoint);
-    if (master) {
+    if (!previous) {
+      // The mouse layout only adds pinch. Finger taps still need a touch layout.
       expect(sender.mouse, isEmpty);
       expect(events, hasLength(3));
     } else {
       expect(sender.buttons, ['left:down', 'left:up']);
       expectClick(events.skip(3).toList(), center);
-    }
-  }
-}
-
-Future<void> verifyFingerDoubleTap(
-    WidgetTester tester, AndroidSender sender) async {
-  sender.buttons.clear();
-  await _fingerTap(tester);
-  await _advance(tester, kPressTimeout);
-  await _fingerTap(tester);
-  await tester.pump(kDoubleTapTimeout + kPressTimeout);
-  final events = await observe(tester, 'duplicate');
-  record('Finger double tap: ${sender.buttons} host=$events');
-  expect(sender.buttons, ['left:down', 'left:up', 'left:down', 'left:up']);
-  expectClick(events.take(3).toList(), center);
-  expectClick(events.skip(3).toList(), center);
-}
-
-Future<void> verifyTapDrift(WidgetTester tester, AndroidSender sender) async {
-  const target = Offset(450, 600);
-  const zoom = 0.5;
-  final origin = center - target * zoom;
-  canvas.update(origin.dx, origin.dy, zoom);
-  await tester.pump();
-  sender.mouse.clear();
-  final finger = await tester.runAsync(() => tester.startGesture(center));
-  await _advance(tester, _fingerHold);
-  await tester.runAsync(() => finger!.moveBy(const Offset(0, -12)));
-  await _advance(tester, frame);
-  await tester.runAsync(() => finger!.up());
-  final events = await observe(tester, 'touch');
-  record('Tap with drift: packets=${sender.mouse} host=$events');
-  expectClick(events, target);
-  expect(sender.mouse, ['move 450 600', 'down', 'up']);
-}
-
-Future<void> verifyBlockedTap(WidgetTester tester, AndroidSender sender) async {
-  // The pinned toolbar reports global bounds. The listener gets local points.
-  const top = 24.0;
-  const bar = Rect.fromLTWH(0, top, 800, 140);
-  const at = Offset(400, 176);
-  const target = Offset(400, 152);
-  final cursor = gFFI.cursorModel;
-  tester.view.padding = const FakeViewPadding(top: top);
-  await tester.pump(kDoubleTapTimeout + kPressTimeout);
-  canvas.update(0, 0, initialScale);
-  await tester.pump();
-  expect(cursor.getRemotePosInRect(target), target);
-  for (final blocked in [true, false]) {
-    cursor.keyHelpToolsVisibilityChanged(blocked ? bar : null, false);
-    sender.mouse.clear();
-    await _fingerTap(tester, at);
-    await tester.pump(kDoubleTapTimeout + kPressTimeout);
-    final events = await observe(tester, 'touch');
-    record('Blocked=$blocked packets=${sender.mouse} host=$events');
-    if (blocked) {
-      expect(sender.mouse, isEmpty);
-      expect(events, isEmpty);
-    } else {
-      expectClick(events, target);
     }
   }
 }

@@ -29,7 +29,7 @@ env:
 
 jobs:
   replay:
-    name: Flutter iOS input in ${{ matrix.mode }} mode to macOS ${{ matrix.host }}${{ matrix.combined && ' (combined)' || '' }}
+    name: Flutter iOS input in ${{ matrix.mode }} mode to macOS ${{ matrix.host }}${{ matrix.combined && ' (with 17892)' || matrix.baseline && ' (master)' || '' }}
     if: github.repository == 'fufesou/rustdesk'
     runs-on: macos-26-intel
     timeout-minutes: 20
@@ -45,9 +45,14 @@ jobs:
             host: '1.4.2'
           - mode: mouse
             host: '1.5.5'
-            combined: fd15dfa67e5df6fa40831efd970138a6c80cf87a
+            combined: true
+          - mode: mouse
+            host: '1.5.5'
+            baseline: true
     env:
-      SOURCE: ${{ matrix.combined || '9c478d9357dff8e4ad678beeff4274d77d8557e9' }}
+      WITH_17892: ${{ matrix.combined && 'true' || 'false' }}
+      BASELINE: ${{ matrix.baseline && 'true' || 'false' }}
+      SOURCE: ${{ matrix.baseline && '36e587bdfff4bb1ece3cacb19e60fd0bca86a69c' || '9061276df956556310507e05d68d5b81338c7092' }}
       MODE: ${{ matrix.mode }}
       HOST_VERSION: ${{ matrix.host }}
       RESULTS: ${{ github.workspace }}/measurements.txt
@@ -75,6 +80,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           test "$(git -C app rev-parse HEAD)" = "$SOURCE"
+          if [[ "$WITH_17892" == true ]]; then
+            gh api -H 'Accept: application/vnd.github.diff' \
+              'repos/rustdesk/rustdesk/compare/8cf22665d2fa4023bfb2f04767f30cfae449d244...4280207bf38fdc7fce23a14254cb353c5d0ae794' > "$RUNNER_TEMP/17892.diff"
+            git -C app apply --include=flutter/lib/models/input_model.dart "$RUNNER_TEMP/17892.diff"
+            test "$(git -C app hash-object flutter/lib/models/input_model.dart)" = ce5db419a8388fae06d0f034df5b50af7d0ba8fd
+            echo "Also testing rustdesk/rustdesk#17892 at 4280207bf38fdc7fce23a14254cb353c5d0ae794"
+          fi
           test "$(uname -m)" = x86_64
           echo "$MODE mode, $ImageOS $ImageVersion $RUNNER_ARCH" > "$RESULTS"
           echo "Flutter source $SOURCE, bridge run $BRIDGE_RUN, macOS host $HOST_VERSION, library $LIBRARY_VERSION" >> "$RESULTS"
@@ -117,7 +129,7 @@ jobs:
         run: python3 -u e2e/13011/run.py
 
       # run.py selects the iOS controller paths in app/flutter.
-      - name: Check Windows endpoint packets and iPad gesture handling
+      - name: Check Windows remote zoom and the iPad mouse release trace
         if: matrix.mode == 'mouse' && matrix.host == '1.5.5'
         run: |
           cp flutter/test/issue13011_windows_test.dart app/flutter/test/
@@ -135,7 +147,7 @@ jobs:
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         if: always()
         with:
-          name: issue13011-${{ matrix.mode }}-${{ matrix.host }}${{ matrix.combined && '-combined' || '' }}-attempt-${{ github.run_attempt }}
+          name: issue13011-${{ matrix.mode }}-${{ matrix.host }}${{ matrix.combined && '-combined' || matrix.baseline && '-master' || '' }}-attempt-${{ github.run_attempt }}
           path: |
             ${{ env.RESULTS }}
             ${{ github.workspace }}/pinch.png
