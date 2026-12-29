@@ -5,6 +5,8 @@ on:
     paths:
       - .github/workflows/file-drop-macos.yml
       - e2e/macos-drop/**
+      - flutter/lib/main.dart
+      - flutter/lib/utils/platform_channel.dart
       - flutter/macos/Runner/MainFlutterWindow.swift
 
 permissions:
@@ -47,21 +49,40 @@ jobs:
           package.write_text(package.read_text().replace('\ndependencies:\n',
               f'\ndependencies:\n  desktop_drop: {version}\n  desktop_multi_window:\n{multi}\n'))
           runner = Path('flutter/macos/Runner/MainFlutterWindow.swift').read_text()
-          registration = runner.split('self.setMethodHandler(registrar: controller.registrar')[1].split('\n', 1)[1].split('DeviceInfoPlusMacosPlugin.register')[0]
-          assert 'DesktopDropPlugin.register' in registration
+          registration = runner[runner.index('case "registerFileDrop":'):runner.index('case "setWindowTheme":')]
+          assert 'DesktopDropPlugin.register' in registration and runner.count('DesktopDropPlugin.register') == 1
           probe = Path('e2e/macos-drop/MainFlutterWindow.swift').read_text()
           (app / 'macos/Runner/MainFlutterWindow.swift').write_text(probe.replace('// REGISTER_DROP', registration))
+          # Keep the app's window cases and file-drop call, omitting unrelated UI startup.
+          main = Path('flutter/lib/main.dart').read_text()
+          cases = main.split('void runMultiWindow(')[1].split('switch (appType) {')[1].split('default:')[0]
+          channel = Path('flutter/lib/utils/platform_channel.dart').read_text()
+          types = Path('flutter/lib/consts.dart').read_text().splitlines()
+          (app / 'lib/drop.dart').write_text('\n'.join([
+              "import 'dart:async';", "import 'dart:io';", "import 'package:flutter/services.dart';",
+              *(line for line in types if line.startswith('const String kAppTypeDesktop')),
+              channel[channel.index('class RdPlatformChannel {'):channel.index('  /// Let this sub-window')], '}',
+              'void setup(String appType) { final isMacOS = Platform.isMacOS; switch (appType) {',
+              *(line for line in cases.splitlines() if line.strip().startswith(('case ', 'break;')) or 'registerFileDrop(' in line),
+              '}}',
+          ]))
           PY
           cd "$RUNNER_TEMP/drop_probe"
           cat >lib/main.dart <<'DART'
           import 'package:desktop_multi_window/desktop_multi_window.dart';
+          import 'package:flutter/services.dart';
           import 'package:flutter/widgets.dart';
+          import 'drop.dart';
           Future<void> main(List<String> args) async {
             WidgetsFlutterBinding.ensureInitialized();
-            if (args.isNotEmpty && args.first == 'multi_window') return;
-            await DesktopMultiWindow.createWindow('remote');
-            await DesktopMultiWindow.createWindow('file-transfer');
-            await DesktopMultiWindow.createWindow('remote');
+            if (args.isNotEmpty && args.first == 'multi_window') {
+              setup(args[2]);
+              await const MethodChannel('org.rustdesk.rustdesk/host').invokeMethod<void>('probeReady');
+              return;
+            }
+            await DesktopMultiWindow.createWindow(kAppTypeDesktopRemote);
+            await DesktopMultiWindow.createWindow(kAppTypeDesktopFileTransfer);
+            await DesktopMultiWindow.createWindow(kAppTypeDesktopRemote);
           }
           DART
           flutter build macos --debug
