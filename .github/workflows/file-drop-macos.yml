@@ -59,11 +59,12 @@ jobs:
           Future<void> main(List<String> args) async {
             WidgetsFlutterBinding.ensureInitialized();
             if (args.isNotEmpty && args.first == 'multi_window') return;
-            await DesktopMultiWindow.createWindow('first');
-            await DesktopMultiWindow.createWindow('second');
+            await DesktopMultiWindow.createWindow('remote');
+            await DesktopMultiWindow.createWindow('file-transfer');
+            await DesktopMultiWindow.createWindow('remote');
           }
           DART
           flutter build macos --debug
-      - name: Verify file URL receivers in the main window and both subwindows
+      - name: Verify only remote subwindows receive file URLs
         timeout-minutes: 1
         run: '"$RUNNER_TEMP"/drop_probe/build/macos/Build/Products/Debug/drop_probe.app/Contents/MacOS/drop_probe'

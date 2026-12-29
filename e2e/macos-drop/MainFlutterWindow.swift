@@ -23,9 +23,9 @@ class MainFlutterWindow: NSWindow {
             let restored = (NSApp.delegate as? FlutterAppDelegate)?.mainFlutterWindow === self
             NSLog("File receivers before=%d main=%d children=%@ restored=%d",
                   originalCount, fileTargets(main), String(describing: counts), restored ? 1 : 0)
-            if children.count == 2 {
+            if children.count == 3 {
                 let valid = originalCount == 1 && fileTargets(main) == originalCount &&
-                    counts == [1, 1] && restored
+                    counts == [1, 0, 1] && restored
                 exit(valid ? 0 : 1)
             }
         }
