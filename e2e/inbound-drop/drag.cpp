@@ -52,6 +52,16 @@ static HRESULT file_object(const wchar_t* path, IDataObject** data) {
     return hr;
 }
 
+static HWND capture_source() {
+    auto window = CreateWindowExW(0, L"STATIC", L"Drop source", WS_POPUP | WS_VISIBLE,
+                                  0, 0, 24, 24, nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
+    if (window) {
+        SetForegroundWindow(window);
+        SetCapture(window);
+    }
+    return window;
+}
+
 int wmain(int argc, wchar_t** argv) {
     if (argc != 4 || !GetEnvironmentVariableW(L"GITHUB_ACTIONS", nullptr, 0)) return 2;
     SetProcessDPIAware();
@@ -64,11 +74,16 @@ int wmain(int argc, wchar_t** argv) {
     WCHAR name[120] = {};
     GetClassNameW(hit, name, ARRAYSIZE(name));
     wprintf(L"Controller drop at %ld, %ld over %ls\n", pt.x, pt.y, name);
+    // Capture the pointer as an actual drag source does. The viewer and the
+    // controlled desktop share a pointer on this single-machine fixture.
+    HWND origin = capture_source();
+    if (!origin || GetCapture() != origin) return 7;
     if (!SetCursorPos(pt.x, pt.y) || !PostThreadMessageW(GetCurrentThreadId(),
             WM_MOUSEMOVE, MK_LBUTTON, MAKELPARAM(pt.x,pt.y))) return 5;
     Source source;
     DWORD effect = 0;
     hr = DoDragDrop(object, &source, DROPEFFECT_COPY, &effect);
+    DestroyWindow(origin);
     object->Release();
     OleUninitialize();
     wprintf(L"Controller OLE status %#lx, effect %lu\n", hr, effect);
