@@ -19,7 +19,11 @@ class Source final : public IDropSource {
     ULONG STDMETHODCALLTYPE Release() override { return --refs; }
     HRESULT STDMETHODCALLTYPE QueryContinueDrag(BOOL esc, DWORD) override {
         if (esc) return DRAGDROP_S_CANCEL;
-        return release ? DRAGDROP_S_DROP : S_OK;
+        if (!release) return S_OK;
+        // The capture ends when this callback returns. Move back to the source
+        // before the shared desktop starts feeding viewer hover events to itself.
+        if (!SetCursorPos(10, 10)) return E_FAIL;
+        return DRAGDROP_S_DROP;
     }
     HRESULT STDMETHODCALLTYPE GiveFeedback(DWORD) override {
         if (!release) {

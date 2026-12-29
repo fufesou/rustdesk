@@ -11,6 +11,9 @@ import time
 
 assert os.environ["GITHUB_ACTIONS"] == "true"
 APP = Path(os.environ["RUNNER_TEMP"]) / "drop-app" / "rustdesk.exe"
+MODE = os.environ["DROP_TARGET"]
+LEGACY = MODE in {"1.2.3", "1.4.6"}
+HOST = APP if not LEGACY else Path(os.environ["RUNNER_TEMP"]) / "legacy.exe"
 CONFIG = Path(os.environ["APPDATA"]) / "RustDesk" / "config"
 ROOT = Path(os.environ["RUNNER_TEMP"]) / "rd-drop-fixture"
 TARGET = ROOT / "rd-target-explorer"
@@ -54,6 +57,11 @@ disable_audio = true
 platform = 'Windows'
 """
     default = "[options]\nenable-file-copy-paste = 'Y'\nview_style = 'adaptive'\n"
+    if MODE == "no-file-permission":
+        options = options.replace("enable-file-transfer = 'Y'", "enable-file-transfer = 'N'")
+    if MODE == "disabled":
+        profile = profile.replace("enable-file-copy-paste = true", "enable-file-copy-paste = false")
+        default = default.replace("enable-file-copy-paste = 'Y'", "enable-file-copy-paste = 'N'")
     files = {"RustDesk.toml": f"password = '{password}'\n", "RustDesk2.toml": options,
              "RustDesk_local.toml": local, "RustDesk_default.toml": default}
     for name, content in files.items():
@@ -146,6 +154,13 @@ def run_drag(view):
     point = layout(view)
     before = USER.GetClipboardSequenceNumber()
     subprocess.run(["drag.exe", str(source), *map(str, point)], timeout=12, check=True)
+    if MODE != "current":
+        time.sleep(5)
+        assert not list(TARGET.iterdir()), "Unexpected copy to a restricted target"
+        assert source.exists() and before == USER.GetClipboardSequenceNumber()
+        assert USER.IsWindow(view)
+        print("Rejected drop with no new files or clipboard change, viewer still open", MODE)
+        return
     wait_for("No matching file in the Explorer target",
              lambda: destination.exists() and destination.stat().st_size == source.stat().st_size)
     data = source.read_bytes()
@@ -155,22 +170,25 @@ def run_drag(view):
     print("Local file preserved and system clipboard unchanged")
 
 
-def start(*args):
-    return subprocess.Popen([APP, *args], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+def start(binary, *args):
+    return subprocess.Popen([binary, *args], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
 def main():
     TARGET.mkdir(parents=True)
     password = secrets.token_hex(12)
     configure(password)
-    server = start("--server")
-    time.sleep(4)
-    assert server.poll() is None, "Server quit before login"
-    client = start("--connect", "127.0.0.1:21118", "--password", password)
+    server = start(HOST, "--server")
+    time.sleep(10 if LEGACY else 4)
+    assert LEGACY or server.poll() is None, "Server quit before login"
+    client = start(APP, "--connect", "127.0.0.1:21118", "--password", password)
     try:
         wait_for("Login did not finish", lambda: "handle_peer_info :" in logs(), timeout=50)
-        assert "has_file_drop" in logs(), "Missing peer capability"
-        print("Loopback session authenticated with file drop capability")
+        data = logs()
+        assert ("has_file_drop" in data) != LEGACY, "Unexpected peer capability"
+        if LEGACY:
+            assert any(MODE in line for line in data.splitlines() if "handle_peer_info :" in line)
+        print("Loopback session authenticated", MODE)
         view = wait_for("Remote viewer", remote)
         run_drag(view)
     except Exception:
