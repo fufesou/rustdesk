@@ -16,7 +16,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: [current, desktop, no-file-permission, disabled, '1.2.3', '1.4.6']
+        target: [current, desktop, directory, no-file-permission, disabled, '1.2.3', '1.4.6']
     env:
       DROP_TARGET: ${{ matrix.target }}
     timeout-minutes: 6

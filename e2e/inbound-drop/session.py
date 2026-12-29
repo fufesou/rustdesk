@@ -135,7 +135,11 @@ def diagnostics():
 def layout(view):
     width, height = USER.GetSystemMetrics(0), USER.GetSystemMetrics(1)
     layout = [(view, width // 2)]
-    if MODE != "desktop":
+    if MODE == "desktop":
+        for window in windows():
+            if text(window) == "ConsoleWindowClass":
+                USER.ShowWindow(window, 6)
+    else:
         subprocess.Popen(["explorer.exe", "/n," + str(TARGET)])
         explorer = wait_for("Explorer", lambda: next((w for w in windows()
                             if text(w) == "CabinetWClass" and TARGET.name in text(w, True)), None))
@@ -146,6 +150,13 @@ def layout(view):
     time.sleep(2)
     x, y, w, h = bounds(view)
     print("Screen", width, height, "Viewer", text(view), (x, y, w, h))
+    if MODE in ("desktop", "current"):
+        # Point at the first row of the fitted remote display. A loopback
+        # pointer leaving the controller also maps to this top edge.
+        top = y + (h + 20 - (w - 16) * height // width) // 2
+        if MODE == "current":
+            assert USER.SetWindowPos(explorer, 0, 0, -220, width // 2, height, 0x14)
+        return x + w * 35 // 100, top - 1
     return x + w * 35 // 100, y + h * 55 // 100
 
 
@@ -154,12 +165,18 @@ def run_drag(view):
     source.parent.mkdir()
     source.write_bytes(bytes(range(251)) * 5003)
     folder = Path.home() / "Desktop" if MODE == "desktop" else TARGET
+    offered = source
+    if MODE == "directory":
+        offered = source.parent
+        for index in range(256):
+            (offered / f"empty-{index}.txt").touch()
+        folder = folder / offered.name
     destination = folder / source.name
     assert not destination.exists()
     point = layout(view)
     before = USER.GetClipboardSequenceNumber()
-    subprocess.run(["drag.exe", str(source), *map(str, point)], timeout=12, check=True)
-    if MODE not in ("current", "desktop"):
+    subprocess.run(["drag.exe", str(offered), *map(str, point)], timeout=12, check=True)
+    if MODE not in ("current", "desktop", "directory"):
         time.sleep(5)
         assert not list(TARGET.iterdir()), "Unexpected copy to a restricted target"
         assert source.exists() and before == USER.GetClipboardSequenceNumber()
@@ -170,6 +187,9 @@ def run_drag(view):
              lambda: destination.exists() and destination.stat().st_size == source.stat().st_size)
     data = source.read_bytes()
     assert destination.read_bytes() == data
+    if MODE == "directory":
+        wait_for("Directory incomplete", lambda: len(list(folder.iterdir())) == 257)
+        assert sorted(p.name for p in offered.iterdir()) == sorted(p.name for p in folder.iterdir())
     assert before == USER.GetClipboardSequenceNumber()
     print("Flutter loopback verified", len(data), "bytes, SHA-256", hashlib.sha256(data).hexdigest())
     print("Local file preserved and system clipboard unchanged")
