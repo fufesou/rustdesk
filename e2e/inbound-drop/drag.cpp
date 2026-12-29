@@ -44,7 +44,9 @@ class Source final : public IDropSource {
             if (!SetCursorPos(destination_.x, destination_.y)) return E_FAIL;
             return DRAGDROP_S_USEDEFAULTCURSORS;
         }
-        if (!(effect & DROPEFFECT_COPY)) return DRAGDROP_S_USEDEFAULTCURSORS;
+        POINT cursor{};
+        if (!GetCursorPos(&cursor) || cursor.x != destination_.x || cursor.y != destination_.y)
+            return E_FAIL;
         if (!release) {
             HWND capture = GetCapture();
             POINT pt{};
@@ -88,7 +90,7 @@ static HWND capture_source() {
 }
 
 int wmain(int argc, wchar_t** argv) {
-    if (argc != 4 || !GetEnvironmentVariableW(L"GITHUB_ACTIONS", nullptr, 0)) return 2;
+    if (argc != 5 || !GetEnvironmentVariableW(L"GITHUB_ACTIONS", nullptr, 0)) return 2;
     SetProcessDPIAware();
     if (FAILED(OleInitialize(nullptr))) return 3;
     IDataObject* object = nullptr;
@@ -112,5 +114,7 @@ int wmain(int argc, wchar_t** argv) {
     object->Release();
     OleUninitialize();
     wprintf(L"Controller OLE status %#lx, effect %lu\n", hr, effect);
+    if (!wcscmp(argv[4], L"reject"))
+        return SUCCEEDED(hr) && effect == DROPEFFECT_NONE ? 0 : 8;
     return hr == DRAGDROP_S_DROP && effect == DROPEFFECT_COPY ? 0 : 6;
 }

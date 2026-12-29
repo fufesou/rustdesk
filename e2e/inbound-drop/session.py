@@ -13,6 +13,7 @@ assert os.environ["GITHUB_ACTIONS"] == "true"
 APP = Path(os.environ["RUNNER_TEMP"]) / "drop-app" / "rustdesk.exe"
 MODE = os.environ["DROP_TARGET"]
 LEGACY = MODE in {"1.2.3", "1.4.6"}
+MASTER = os.environ.get("DROP_MASTER") == "true"
 HOST = APP if not LEGACY else Path(os.environ["RUNNER_TEMP"]) / "legacy.exe"
 CONFIG = Path(os.environ["APPDATA"]) / "RustDesk" / "config"
 ROOT = Path(os.environ["RUNNER_TEMP"]) / "rd-drop-fixture"
@@ -150,12 +151,36 @@ def layout(view):
     time.sleep(2)
     x, y, w, h = bounds(view)
     print("Screen", width, height, "Viewer", text(view), (x, y, w, h))
+    if MODE == "file-manager":
+        return x + w // 2, y + h // 2
     if MODE == "edge":
         # Put the upper left corner of the captured display in a folder view.
         top = y + (h + 20 - (w - 16) * height // width) // 2
         assert USER.SetWindowPos(explorer, 0, -220, -220, width // 2, height, 0x14)
         return x + 8, top - 1
     return x + w * 35 // 100, y + h * 55 // 100
+
+
+def replace_after_wait():
+    dialog = wait_for("Replace dialog", lambda: next(
+        (w for w in windows() if "Replace or Skip Files" in text(w, True)), None))
+    # Stay in the real shell prompt beyond the original controller idle timeout.
+    time.sleep(33)
+    assert USER.IsWindow(dialog)
+    print("Accepting Explorer conflict after 33 seconds")
+    script = """
+    Add-Type -AssemblyName UIAutomationClient
+    $element = [System.Windows.Automation.AutomationElement]::FromHandle([IntPtr]DIALOG)
+    $descendants = [System.Windows.Automation.TreeScope]::Descendants
+    $all = [System.Windows.Automation.Condition]::TrueCondition
+    $button = $element.FindAll($descendants, $all) | Where-Object {
+        $_.Current.Name -like 'Replace the file in the destination*'
+    } | Select-Object -First 1
+    if (!$button) { throw 'Replace button missing' }
+    $button.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+    """
+    subprocess.run(["powershell", "-NoProfile", "-Command", script.replace("DIALOG", str(dialog))],
+                   timeout=12, check=True)
 
 
 def run_drag(view):
@@ -171,16 +196,27 @@ def run_drag(view):
         folder = folder / offered.name
     destination = folder / source.name
     assert not destination.exists()
+    if MODE == "conflict":
+        destination.write_bytes(b"existing")
     point = layout(view)
     before = USER.GetClipboardSequenceNumber()
-    subprocess.run(["drag.exe", str(offered), *map(str, point)], timeout=12, check=True)
-    if MODE not in ("current", "desktop", "directory", "edge"):
+    reject = MODE not in ("current", "desktop", "directory", "edge", "conflict")
+    driver = subprocess.run(["drag.exe", str(offered), *map(str, point),
+                             "reject" if reject else "copy"], timeout=12)
+    if reject:
         time.sleep(5)
+        if MODE == "file-manager":
+            assert not any("New job" in line and source.name in line for line in logs().splitlines()), \
+                "File manager requested a download using the local source path"
+        driver.check_returncode()
         assert not list(TARGET.iterdir()), "Unexpected copy to a restricted target"
         assert source.exists() and before == USER.GetClipboardSequenceNumber()
         assert USER.IsWindow(view)
         print("Rejected drop with no new files or clipboard change, viewer still open", MODE)
         return
+    driver.check_returncode()
+    if MODE == "conflict":
+        replace_after_wait()
     wait_for("No matching file in the Explorer target",
              lambda: destination.exists() and destination.stat().st_size == source.stat().st_size)
     data = source.read_bytes()
@@ -204,11 +240,13 @@ def main():
     server = start(HOST, "--server")
     time.sleep(10 if LEGACY else 4)
     assert LEGACY or server.poll() is None, "Server quit before login"
-    client = start(APP, "--connect", "127.0.0.1:21118", "--password", password)
+    action = "--file-transfer" if MODE == "file-manager" else "--connect"
+    client = start(APP, action, "127.0.0.1:21118", "--password", password)
     try:
         wait_for("Login did not finish", lambda: "handle_peer_info :" in logs(), timeout=50)
         data = logs()
-        assert ("has_file_drop" in data) != LEGACY, "Unexpected peer capability"
+        assert ("has_file_drop" in data) == (not LEGACY and not MASTER and MODE != "file-manager"), \
+            "Unexpected peer capability"
         if LEGACY:
             assert any(MODE in line for line in data.splitlines() if "handle_peer_info :" in line)
         print("Loopback session authenticated", MODE)

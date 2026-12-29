@@ -16,9 +16,15 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: [current, desktop, directory, edge, no-file-permission, disabled, '1.2.3', '1.4.6']
+        master: [false]
+        target: [current, file-manager, conflict, no-file-permission, disabled, '1.2.3', '1.4.6']
+        include:
+          - {target: file-manager, master: true}
+          - {target: disabled, master: true}
+          - {target: no-file-permission, master: true}
     env:
       DROP_TARGET: ${{ matrix.target }}
+      DROP_MASTER: ${{ matrix.master }}
     timeout-minutes: 6
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
@@ -28,8 +34,8 @@ jobs:
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
           github-token: ${{ github.token }}
-          run-id: 52494839800
-          name: file-drop-windows
+          run-id: ${{ matrix.master && '52458287761' || '52494839800' }}
+          name: ${{ matrix.master && 'rustdesk-unsigned-windows-x86_64' || 'file-drop-windows' }}
           path: ${{ runner.temp }}/drop-app
       - name: Compile shell drag driver
         shell: cmd
@@ -54,7 +60,7 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
-          name: disposable-view-${{ matrix.target }}
+          name: disposable-view-${{ matrix.target }}-${{ matrix.master }}
           path: ${{ runner.temp }}/view.cms
           retention-days: 1
           if-no-files-found: warn
