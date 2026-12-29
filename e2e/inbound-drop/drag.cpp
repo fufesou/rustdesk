@@ -44,13 +44,14 @@ class Source final : public IDropSource {
             if (!SetCursorPos(destination_.x, destination_.y)) return E_FAIL;
             return DRAGDROP_S_USEDEFAULTCURSORS;
         }
-        POINT cursor{};
-        if (!GetCursorPos(&cursor) || cursor.x != destination_.x || cursor.y != destination_.y)
-            return E_FAIL;
+        // OLE can call GiveFeedback again after QueryContinueDrag moved back.
         if (!release) {
             HWND capture = GetCapture();
             POINT pt{};
-            if (!capture || !GetCursorPos(&pt) || !ScreenToClient(capture, &pt)) return E_FAIL;
+            if (!capture || !GetCursorPos(&pt)) return E_FAIL;
+            if (pt.x != destination_.x || pt.y != destination_.y) return DRAGDROP_S_USEDEFAULTCURSORS;
+            wprintf(L"Feedback at destination %lu\n", effect);
+            if (!ScreenToClient(capture, &pt)) return E_FAIL;
             release = true;
             if (!PostMessageW(capture, WM_LBUTTONUP, 0, MAKELPARAM(pt.x,pt.y))) return E_FAIL;
         }
