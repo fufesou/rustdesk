@@ -7,6 +7,7 @@
 
 class Source final : public IDropSource {
  public:
+    explicit Source(POINT destination) : destination_(destination) {}
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID iid, void** out) override {
         if (!out) return E_POINTER;
         *out = nullptr;
@@ -25,7 +26,15 @@ class Source final : public IDropSource {
         if (!SetCursorPos(10, 10)) return E_FAIL;
         return DRAGDROP_S_DROP;
     }
-    HRESULT STDMETHODCALLTYPE GiveFeedback(DWORD) override {
+    HRESULT STDMETHODCALLTYPE GiveFeedback(DWORD effect) override {
+        if (!entered) {
+            entered = true;
+            // Start over the source. Only move onto the viewer once OLE
+            // owns capture, so it receives DragEnter rather than mouse hover.
+            if (!SetCursorPos(destination_.x, destination_.y)) return E_FAIL;
+            return DRAGDROP_S_USEDEFAULTCURSORS;
+        }
+        if (!(effect & DROPEFFECT_COPY)) return DRAGDROP_S_USEDEFAULTCURSORS;
         if (!release) {
             HWND capture = GetCapture();
             POINT pt{};
@@ -36,6 +45,8 @@ class Source final : public IDropSource {
         return DRAGDROP_S_USEDEFAULTCURSORS;
     }
  private:
+    POINT destination_;
+    bool entered = false;
     bool release = false;
     ULONG refs = 1;
 };
@@ -82,9 +93,9 @@ int wmain(int argc, wchar_t** argv) {
     // controlled desktop share a pointer on this single-machine fixture.
     HWND origin = capture_source();
     if (!origin || GetCapture() != origin) return 7;
-    if (!SetCursorPos(pt.x, pt.y) || !PostThreadMessageW(GetCurrentThreadId(),
-            WM_MOUSEMOVE, MK_LBUTTON, MAKELPARAM(pt.x,pt.y))) return 5;
-    Source source;
+    if (!SetCursorPos(10, 10) || !PostThreadMessageW(GetCurrentThreadId(),
+            WM_MOUSEMOVE, MK_LBUTTON, MAKELPARAM(10,10))) return 5;
+    Source source(pt);
     DWORD effect = 0;
     hr = DoDragDrop(object, &source, DROPEFFECT_COPY, &effect);
     DestroyWindow(origin);

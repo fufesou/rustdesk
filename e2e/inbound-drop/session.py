@@ -133,16 +133,19 @@ def diagnostics():
 
 
 def layout(view):
-    subprocess.Popen(["explorer.exe", "/n," + str(TARGET)])
-    explorer = wait_for("Explorer", lambda: next((w for w in windows()
-                        if text(w) == "CabinetWClass" and TARGET.name in text(w, True)), None))
     width, height = USER.GetSystemMetrics(0), USER.GetSystemMetrics(1)
-    for hwnd, x in [(explorer, 0), (view, width // 2)]:
+    layout = [(view, width // 2)]
+    if MODE != "desktop":
+        subprocess.Popen(["explorer.exe", "/n," + str(TARGET)])
+        explorer = wait_for("Explorer", lambda: next((w for w in windows()
+                            if text(w) == "CabinetWClass" and TARGET.name in text(w, True)), None))
+        layout.insert(0, (explorer, 0))
+    for hwnd, x in layout:
         USER.ShowWindow(hwnd, 9)
         assert USER.SetWindowPos(hwnd, 0, x, 0, width // 2, height - 50, 0x40)
     time.sleep(2)
     x, y, w, h = bounds(view)
-    print("Screen", width, height, "Viewer", text(view), (x, y, w, h), "Explorer", bounds(explorer))
+    print("Screen", width, height, "Viewer", text(view), (x, y, w, h))
     return x + w * 35 // 100, y + h * 55 // 100
 
 
@@ -150,11 +153,13 @@ def run_drag(view):
     source = ROOT / "source" / "résumé 测试.bin"
     source.parent.mkdir()
     source.write_bytes(bytes(range(251)) * 5003)
-    destination = TARGET / source.name
+    folder = Path.home() / "Desktop" if MODE == "desktop" else TARGET
+    destination = folder / source.name
+    assert not destination.exists()
     point = layout(view)
     before = USER.GetClipboardSequenceNumber()
     subprocess.run(["drag.exe", str(source), *map(str, point)], timeout=12, check=True)
-    if MODE != "current":
+    if MODE not in ("current", "desktop"):
         time.sleep(5)
         assert not list(TARGET.iterdir()), "Unexpected copy to a restricted target"
         assert source.exists() and before == USER.GetClipboardSequenceNumber()
