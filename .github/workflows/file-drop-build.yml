@@ -137,6 +137,11 @@ jobs:
         run: |
           python3 .\build.py --portable --flutter --skip-portable-pack --hwcodec ${{ matrix.job.build-args }}
           mv ./flutter/build/windows/${{ matrix.job.flutter-arch }}/runner/Release ./rustdesk
+      - name: Compile the Windows connection manager test
+        run: cargo test --locked --release --lib --features flutter,hwcodec,vram --no-run
+      - name: Check in-flight drops after permission changes
+        timeout-minutes: 1
+        run: cargo test --locked --release --lib --features flutter,hwcodec,vram ui_cm_interface::tests::manager_closes_only_without_a_session -- --exact
       - name: Verify the application and provide it to the interactive runner
         shell: pwsh
         run: |
