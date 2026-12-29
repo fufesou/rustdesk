@@ -162,19 +162,34 @@ def layout(view):
 
 
 def replace_after_wait():
-    dialog = wait_for("Replace dialog", lambda: next(
-        (w for w in windows() if "Replace or Skip Files" in text(w, True)), None))
+    def find_dialog():
+        for window in windows():
+            title = text(window, True)
+            if "Replace" in title and text(window) in ("#32770", "OperationStatusWindow"):
+                print("Conflict dialog", text(window), title)
+                return window
+        return None
+
+    time.sleep(3)
+    print("Files after drop", [p.stat().st_size for p in TARGET.iterdir()])
+    print("Window classes", [text(w) for w in windows()])
+    dialog = wait_for("Replace dialog", find_dialog)
     # Stay in the real shell prompt beyond the original controller idle timeout.
     time.sleep(33)
     assert USER.IsWindow(dialog)
     print("Accepting Explorer conflict after 33 seconds")
     script = """
+    $ErrorActionPreference = 'Stop'
     Add-Type -AssemblyName UIAutomationClient
     $element = [System.Windows.Automation.AutomationElement]::FromHandle([IntPtr]DIALOG)
     $descendants = [System.Windows.Automation.TreeScope]::Descendants
     $all = [System.Windows.Automation.Condition]::TrueCondition
-    $button = $element.FindAll($descendants, $all) | Where-Object {
-        $_.Current.Name -like 'Replace the file in the destination*'
+    $buttons = $element.FindAll($descendants, $all) | Where-Object {
+        $_.Current.ControlType -eq [System.Windows.Automation.ControlType]::Button
+    }
+    $buttons | ForEach-Object { Write-Host $_.Current.Name }
+    $button = $buttons | Where-Object {
+        $_.Current.Name -like 'Replace*' -or $_.Current.Name -eq 'Yes'
     } | Select-Object -First 1
     if (!$button) { throw 'Replace button missing' }
     $button.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
