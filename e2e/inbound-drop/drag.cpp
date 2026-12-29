@@ -1,0 +1,76 @@
+#define UNICODE
+#include <windows.h>
+#include <ole2.h>
+#include <shlobj.h>
+#include <cstdio>
+#include <cstdlib>
+
+class Source final : public IDropSource {
+ public:
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID iid, void** out) override {
+        if (!out) return E_POINTER;
+        *out = nullptr;
+        if (iid != IID_IUnknown && iid != IID_IDropSource) return E_NOINTERFACE;
+        *out = this;
+        AddRef();
+        return S_OK;
+    }
+    ULONG STDMETHODCALLTYPE AddRef() override { return ++refs; }
+    ULONG STDMETHODCALLTYPE Release() override { return --refs; }
+    HRESULT STDMETHODCALLTYPE QueryContinueDrag(BOOL esc, DWORD) override {
+        if (esc) return DRAGDROP_S_CANCEL;
+        return release ? DRAGDROP_S_DROP : S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE GiveFeedback(DWORD) override {
+        if (!release) {
+            HWND capture = GetCapture();
+            POINT pt{};
+            if (!capture || !GetCursorPos(&pt) || !ScreenToClient(capture, &pt)) return E_FAIL;
+            release = true;
+            if (!PostMessageW(capture, WM_LBUTTONUP, 0, MAKELPARAM(pt.x,pt.y))) return E_FAIL;
+        }
+        return DRAGDROP_S_USEDEFAULTCURSORS;
+    }
+ private:
+    bool release = false;
+    ULONG refs = 1;
+};
+
+static HRESULT file_object(const wchar_t* path, IDataObject** data) {
+    PIDLIST_ABSOLUTE pidl = nullptr;
+    HRESULT hr = SHParseDisplayName(path, nullptr, &pidl, 0, nullptr);
+    if (FAILED(hr)) return hr;
+    IShellFolder* parent = nullptr;
+    PCUITEMID_CHILD leaf = nullptr;
+    hr = SHBindToParent(pidl, IID_PPV_ARGS(&parent), &leaf);
+    if (SUCCEEDED(hr)) {
+        hr = parent->GetUIObjectOf(nullptr, 1, &leaf, IID_IDataObject, nullptr,
+                                   reinterpret_cast<void**>(data));
+        parent->Release();
+    }
+    CoTaskMemFree(pidl);
+    return hr;
+}
+
+int wmain(int argc, wchar_t** argv) {
+    if (argc != 4 || !GetEnvironmentVariableW(L"GITHUB_ACTIONS", nullptr, 0)) return 2;
+    SetProcessDPIAware();
+    if (FAILED(OleInitialize(nullptr))) return 3;
+    IDataObject* object = nullptr;
+    HRESULT hr = file_object(argv[1], &object);
+    if (FAILED(hr)) return 4;
+    POINT pt{_wtol(argv[2]), _wtol(argv[3])};
+    HWND hit = WindowFromPoint(pt);
+    WCHAR name[120] = {};
+    GetClassNameW(hit, name, ARRAYSIZE(name));
+    wprintf(L"Controller drop at %ld, %ld over %ls\n", pt.x, pt.y, name);
+    if (!SetCursorPos(pt.x, pt.y) || !PostThreadMessageW(GetCurrentThreadId(),
+            WM_MOUSEMOVE, MK_LBUTTON, MAKELPARAM(pt.x,pt.y))) return 5;
+    Source source;
+    DWORD effect = 0;
+    hr = DoDragDrop(object, &source, DROPEFFECT_COPY, &effect);
+    object->Release();
+    OleUninitialize();
+    wprintf(L"Controller OLE status %#lx, effect %lu\n", hr, effect);
+    return hr == DRAGDROP_S_DROP && effect == DROPEFFECT_COPY ? 0 : 6;
+}

@@ -1,0 +1,176 @@
+import base64
+import ctypes as ct
+from ctypes import wintypes as wt
+import hashlib
+import os
+from pathlib import Path
+import secrets
+import subprocess
+import time
+
+
+assert os.environ["GITHUB_ACTIONS"] == "true"
+APP = Path(os.environ["RUNNER_TEMP"]) / "drop-app" / "rustdesk.exe"
+CONFIG = Path(os.environ["APPDATA"]) / "RustDesk" / "config"
+ROOT = Path(os.environ["RUNNER_TEMP"]) / "rd-drop-fixture"
+TARGET = ROOT / "rd-target-explorer"
+USER = ct.windll.user32
+USER.SetProcessDPIAware()
+CALLBACK = ct.WINFUNCTYPE(wt.BOOL, wt.HWND, wt.LPARAM)
+USER.WindowFromPoint.argtypes = [wt.POINT]
+USER.WindowFromPoint.restype = wt.HWND
+
+
+def wait_for(label, check, timeout=30):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        result = check()
+        if result:
+            return result
+        time.sleep(0.2)
+    raise TimeoutError(label)
+
+
+def configure(password):
+    (CONFIG / "peers").mkdir(parents=True, exist_ok=True)
+    options = """[options]
+direct-server = 'Y'
+custom-rendezvous-server = '127.0.0.1'
+enable-lan-discovery = 'N'
+approve-mode = 'password'
+verification-method = 'use-permanent-password'
+enable-file-transfer = 'Y'
+enable-keyboard = 'Y'
+"""
+    local = """[options]
+show-scam-warning = 'N'
+disable-floating-window = 'Y'
+enable-open-new-connections-in-tabs = 'N'
+"""
+    profile = """enable-file-copy-paste = true
+view_style = 'adaptive'
+disable_audio = true
+[info]
+platform = 'Windows'
+"""
+    default = "[options]\nenable-file-copy-paste = 'Y'\nview_style = 'adaptive'\n"
+    files = {"RustDesk.toml": f"password = '{password}'\n", "RustDesk2.toml": options,
+             "RustDesk_local.toml": local, "RustDesk_default.toml": default}
+    for name, content in files.items():
+        (CONFIG / name).write_text(content, encoding="utf-8")
+    port_name = base64.b64encode(b"127.0.0.1:21118").decode()
+    for name in ["127.0.0.1", "base64_" + port_name]:
+        (CONFIG / "peers" / (name + ".toml")).write_text(profile, encoding="utf-8")
+
+
+def text(hwnd, title=False):
+    buf = ct.create_unicode_buffer(512)
+    getter = USER.GetWindowTextW if title else USER.GetClassNameW
+    getter(hwnd, buf, len(buf))
+    return buf.value
+
+
+def bounds(hwnd):
+    rect = wt.RECT()
+    assert USER.GetWindowRect(hwnd, ct.byref(rect))
+    return rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top
+
+
+def windows():
+    matches = []
+
+    @CALLBACK
+    def collect(hwnd, _):
+        if USER.IsWindowVisible(hwnd):
+            matches.append(hwnd)
+        return True
+
+    USER.EnumWindows(collect, 0)
+    return matches
+
+
+def remote():
+    candidates = [hwnd for hwnd in windows()
+                  if text(hwnd) in ("RustdeskMultiWindow", "FLUTTER_RUNNER_WIN32_WINDOW")
+                  and bounds(hwnd)[2] > 400]
+    for hwnd in candidates:
+        if "127.0.0.1" in text(hwnd, True):
+            return hwnd
+    return next((w for w in candidates if text(w) == "RustdeskMultiWindow"), None)
+
+
+def logs():
+    folder = CONFIG.parent / "log"
+    return "\n".join(f.read_text(encoding="utf-8", errors="replace")
+                     for f in folder.rglob("*.log"))
+
+
+def diagnostics():
+    data = logs()
+    for marker in ("handle_peer_info :", "has_file_drop", "Permission denied",
+                   "Login error", "Wrong Password", "file drop", "IPC failed",
+                   "Connection refused", "start --server", "Peer exits", "Timeout"):
+        print(marker, data.lower().count(marker.lower()))
+    for hwnd in windows():
+        if text(hwnd) in ("RustdeskMultiWindow", "FLUTTER_RUNNER_WIN32_WINDOW", "CabinetWClass"):
+            print("Window", text(hwnd), bounds(hwnd), "loopback title", "127.0.0.1" in text(hwnd, True))
+
+
+def layout(view):
+    subprocess.Popen(["explorer.exe", "/n," + str(TARGET)])
+    explorer = wait_for("Explorer", lambda: next((w for w in windows()
+                        if text(w) == "CabinetWClass" and TARGET.name in text(w, True)), None))
+    width, height = USER.GetSystemMetrics(0), USER.GetSystemMetrics(1)
+    for hwnd, x in [(explorer, 0), (view, width // 2)]:
+        USER.ShowWindow(hwnd, 9)
+        assert USER.SetWindowPos(hwnd, 0, x, 0, width // 2, height - 50, 0x40)
+    time.sleep(2)
+    x, y, w, h = bounds(view)
+    print("Screen", width, height, "Viewer", text(view), (x, y, w, h), "Explorer", bounds(explorer))
+    return x + w * 35 // 100, y + h * 55 // 100
+
+
+def run_drag(view):
+    source = ROOT / "source" / "résumé 测试.bin"
+    source.parent.mkdir()
+    source.write_bytes(bytes(range(251)) * 5003)
+    destination = TARGET / source.name
+    point = layout(view)
+    before = USER.GetClipboardSequenceNumber()
+    subprocess.run(["drag.exe", str(source), *map(str, point)], timeout=12, check=True)
+    wait_for("No matching file in the Explorer target",
+             lambda: destination.exists() and destination.stat().st_size == source.stat().st_size)
+    data = source.read_bytes()
+    assert destination.read_bytes() == data
+    assert before == USER.GetClipboardSequenceNumber()
+    print("Flutter loopback verified", len(data), "bytes, SHA-256", hashlib.sha256(data).hexdigest())
+    print("Local file preserved and system clipboard unchanged")
+
+
+def start(*args):
+    return subprocess.Popen([APP, *args], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def main():
+    TARGET.mkdir(parents=True)
+    password = secrets.token_hex(12)
+    configure(password)
+    server = start("--server")
+    time.sleep(4)
+    assert server.poll() is None, "Server quit before login"
+    client = start("--connect", "127.0.0.1:21118", "--password", password)
+    try:
+        wait_for("Login did not finish", lambda: "handle_peer_info :" in logs(), timeout=50)
+        assert "has_file_drop" in logs(), "Missing peer capability"
+        print("Loopback session authenticated with file drop capability")
+        view = wait_for("Remote viewer", remote)
+        run_drag(view)
+    finally:
+        diagnostics()
+        for process in [client, server]:
+            if process.poll() is None:
+                process.terminate()
+
+
+if __name__ == "__main__":
+    main()

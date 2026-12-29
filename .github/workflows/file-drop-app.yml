@@ -1,0 +1,34 @@
+name: File drop Flutter session
+on:
+  push:
+    branches: [e2e/flutter-windows-file-drop]
+    paths:
+      - .github/workflows/file-drop-app.yml
+      - e2e/inbound-drop/**
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  session:
+    runs-on: windows-2022
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          persist-credentials: false
+          sparse-checkout: e2e/inbound-drop
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          github-token: ${{ github.token }}
+          run-id: 52494839800
+          name: file-drop-windows
+          path: ${{ runner.temp }}/drop-app
+      - name: Compile shell drag driver
+        shell: cmd
+        run: |
+          call "%ProgramFiles%\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat"
+          cl /nologo /EHsc /std:c++17 /W4 /Fe:drag.exe e2e\inbound-drop\drag.cpp /link ole32.lib user32.lib shell32.lib uuid.lib
+      - name: Perform the controller drop and verify the controlled Explorer folder
+        run: python -u e2e/inbound-drop/session.py
