@@ -1,0 +1,68 @@
+name: File drop macOS windows
+on:
+  push:
+    branches: [e2e/flutter-windows-file-drop]
+    paths:
+      - .github/workflows/file-drop-macos.yml
+      - e2e/macos-drop/**
+      - flutter/macos/Runner/MainFlutterWindow.swift
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: macos-latest, flutter: '3.44.9' }
+          - { runner: macos-26-intel, flutter: '3.24.5' }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          persist-credentials: false
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2
+        with:
+          channel: stable
+          flutter-version: ${{ matrix.flutter }}
+      - name: Build the pinned plugins and RustDesk's subwindow registration
+        shell: bash
+        run: |
+          if [[ "${{ matrix.flutter }}" == 3.44.* ]]; then
+            flutter config --no-enable-swift-package-manager
+          fi
+          flutter create --no-pub --platforms=macos "$RUNNER_TEMP/drop_probe"
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+          app = Path(os.environ['RUNNER_TEMP']) / 'drop_probe'
+          lock = Path('flutter/pubspec.lock').read_text()
+          version = lock.split('  desktop_drop:\n')[1].split('version: "')[1].split('"')[0]
+          multi = Path('flutter/pubspec.yaml').read_text().split('  desktop_multi_window:\n')[1].split('\n  freezed_annotation:')[0]
+          package = app / 'pubspec.yaml'
+          package.write_text(package.read_text().replace('\ndependencies:\n',
+              f'\ndependencies:\n  desktop_drop: {version}\n  desktop_multi_window:\n{multi}\n'))
+          runner = Path('flutter/macos/Runner/MainFlutterWindow.swift').read_text()
+          registration = runner.split('self.setMethodHandler(registrar: controller.registrar')[1].split('\n', 1)[1].split('DeviceInfoPlusMacosPlugin.register')[0]
+          assert 'DesktopDropPlugin.register' in registration
+          probe = Path('e2e/macos-drop/MainFlutterWindow.swift').read_text()
+          (app / 'macos/Runner/MainFlutterWindow.swift').write_text(probe.replace('// REGISTER_DROP', registration))
+          PY
+          cd "$RUNNER_TEMP/drop_probe"
+          cat >lib/main.dart <<'DART'
+          import 'package:desktop_multi_window/desktop_multi_window.dart';
+          import 'package:flutter/widgets.dart';
+          Future<void> main(List<String> args) async {
+            WidgetsFlutterBinding.ensureInitialized();
+            if (args.isNotEmpty && args.first == 'multi_window') return;
+            await DesktopMultiWindow.createWindow('first');
+            await DesktopMultiWindow.createWindow('second');
+          }
+          DART
+          flutter build macos --debug
+      - name: Verify file URL receivers in the main window and both subwindows
+        timeout-minutes: 1
+        run: '"$RUNNER_TEMP"/drop_probe/build/macos/Build/Products/Debug/drop_probe.app/Contents/MacOS/drop_probe'
