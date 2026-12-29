@@ -4,9 +4,11 @@ on:
     branches: [e2e/flutter-windows-file-drop]
     paths:
       - .github/workflows/file-drop-build.yml
+      - .github/workflows/file-drop-app.yml
+      - 'e2e/inbound-drop/**'
       - 'src/**'
       - 'flutter/**'
-      - 'libs/**/src/**'
+      - 'libs/**'
 
 permissions:
   contents: read
@@ -86,6 +88,10 @@ jobs:
         working-directory: flutter
         run: flutter pub get --enforce-lockfile
 
+      - name: Analyze file drop integration with the generated bridge
+        working-directory: flutter
+        run: flutter analyze --no-pub --no-fatal-infos --no-fatal-warnings lib/desktop/pages/remote_page.dart lib/models/model.dart lib/utils/platform_channel.dart
+
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9
         with:
@@ -143,3 +149,6 @@ jobs:
           path: rustdesk/
           retention-days: 1
           if-no-files-found: error
+  verify:
+    needs: windows
+    uses: ./.github/workflows/file-drop-app.yml

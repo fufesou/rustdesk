@@ -13,7 +13,6 @@ assert os.environ["GITHUB_ACTIONS"] == "true"
 APP = Path(os.environ["RUNNER_TEMP"]) / "drop-app" / "rustdesk.exe"
 MODE = os.environ["DROP_TARGET"]
 LEGACY = MODE in {"1.2.3", "1.4.6"}
-MASTER = os.environ.get("DROP_MASTER") == "true"
 HOST = APP if not LEGACY else Path(os.environ["RUNNER_TEMP"]) / "legacy.exe"
 CONFIG = Path(os.environ["APPDATA"]) / "RustDesk" / "config"
 ROOT = Path(os.environ["RUNNER_TEMP"]) / "rd-drop-fixture"
@@ -60,6 +59,11 @@ platform = 'Windows'
     default = "[options]\nenable-file-copy-paste = 'Y'\nview_style = 'adaptive'\n"
     if MODE == "no-file-permission":
         options = options.replace("enable-file-transfer = 'Y'", "enable-file-transfer = 'N'")
+    if MODE == "no-keyboard":
+        options = options.replace("enable-keyboard = 'Y'", "enable-keyboard = 'N'")
+    if MODE == "view-only":
+        profile = "view_only = true\n" + profile
+        default += "view_only = 'Y'\n"
     if MODE == "disabled":
         profile = profile.replace("enable-file-copy-paste = true", "enable-file-copy-paste = false")
         default = default.replace("enable-file-copy-paste = 'Y'", "enable-file-copy-paste = 'N'")
@@ -162,7 +166,8 @@ def layout(view):
 
 
 def replace_after_wait():
-    time.sleep(3)
+    wait_for("Explorer Copy File dialog", lambda: any(
+        text(w) == "#32770" and text(w, True) == "Copy File" for w in windows()))
     script = """
     $ErrorActionPreference = 'Stop'
     Add-Type -AssemblyName UIAutomationClient
@@ -171,7 +176,7 @@ def replace_after_wait():
     $children = [System.Windows.Automation.TreeScope]::Children
     $descendants = [System.Windows.Automation.TreeScope]::Descendants
     $dialogs = $desktop.FindAll($children, $all) | Where-Object {
-        $_.Current.ClassName -in '#32770', 'OperationStatusWindow' -and
+        $_.Current.Name -eq 'Copy File' -and
         (Get-Process -Id $_.Current.ProcessId).ProcessName -eq 'explorer'
     }
     foreach ($dialog in $dialogs) {
@@ -179,9 +184,8 @@ def replace_after_wait():
         $buttons = $dialog.FindAll($descendants, $all) | Where-Object {
             $_.Current.ControlType -eq [System.Windows.Automation.ControlType]::Button
         }
-        $buttons | ForEach-Object { Write-Host "Dialog button" $_.Current.Name }
         $button = $buttons | Where-Object {
-            $_.Current.Name -match '^(Copy and replace|Replace|Yes$|Overwrite)'
+            $_.Current.Name -eq 'Copy and Replace'
         } | Select-Object -First 1
         if ($button) { break }
     }
@@ -255,7 +259,7 @@ def main():
     try:
         wait_for("Login did not finish", lambda: "handle_peer_info :" in logs(), timeout=50)
         data = logs()
-        assert ("has_file_drop" in data) == (not LEGACY and not MASTER and MODE != "file-manager"), \
+        assert ("has_file_drop" in data) == (not LEGACY and MODE != "file-manager"), \
             "Unexpected peer capability"
         if LEGACY:
             assert any(MODE in line for line in data.splitlines() if "handle_peer_info :" in line)

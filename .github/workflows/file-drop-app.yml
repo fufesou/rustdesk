@@ -1,10 +1,6 @@
 name: File drop Flutter session
 on:
-  push:
-    branches: [e2e/flutter-windows-file-drop]
-    paths:
-      - .github/workflows/file-drop-app.yml
-      - e2e/inbound-drop/**
+  workflow_call:
 
 permissions:
   actions: read
@@ -16,11 +12,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        master: [false]
-        target: [conflict]
+        target: [current, desktop, directory, edge, conflict, file-manager, no-file-permission, no-keyboard, view-only, disabled, '1.2.3', '1.4.6']
     env:
       DROP_TARGET: ${{ matrix.target }}
-      DROP_MASTER: ${{ matrix.master }}
     timeout-minutes: 6
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
@@ -29,9 +23,7 @@ jobs:
           sparse-checkout: e2e/inbound-drop
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
-          github-token: ${{ github.token }}
-          run-id: ${{ matrix.master && '52458287761' || '52494839800' }}
-          name: ${{ matrix.master && 'rustdesk-unsigned-windows-x86_64' || 'file-drop-windows' }}
+          name: file-drop-windows
           path: ${{ runner.temp }}/drop-app
       - name: Compile shell drag driver
         shell: cmd
@@ -56,7 +48,7 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
-          name: disposable-view-${{ matrix.target }}-${{ matrix.master }}
+          name: disposable-view-${{ matrix.target }}
           path: ${{ runner.temp }}/view.cms
           retention-days: 1
           if-no-files-found: warn
