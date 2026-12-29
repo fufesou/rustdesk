@@ -162,40 +162,35 @@ def layout(view):
 
 
 def replace_after_wait():
-    def find_dialog():
-        for window in windows():
-            title = text(window, True)
-            if "Replace" in title and text(window) in ("#32770", "OperationStatusWindow"):
-                print("Conflict dialog", text(window), title)
-                return window
-        return None
-
     time.sleep(3)
-    print("Files after drop", [p.stat().st_size for p in TARGET.iterdir()])
-    print("Window classes", [text(w) for w in windows()])
-    dialog = wait_for("Replace dialog", find_dialog)
-    # Stay in the real shell prompt beyond the original controller idle timeout.
-    time.sleep(33)
-    assert USER.IsWindow(dialog)
-    print("Accepting Explorer conflict after 33 seconds")
     script = """
     $ErrorActionPreference = 'Stop'
     Add-Type -AssemblyName UIAutomationClient
-    $element = [System.Windows.Automation.AutomationElement]::FromHandle([IntPtr]DIALOG)
-    $descendants = [System.Windows.Automation.TreeScope]::Descendants
+    $desktop = [System.Windows.Automation.AutomationElement]::RootElement
     $all = [System.Windows.Automation.Condition]::TrueCondition
-    $buttons = $element.FindAll($descendants, $all) | Where-Object {
-        $_.Current.ControlType -eq [System.Windows.Automation.ControlType]::Button
+    $children = [System.Windows.Automation.TreeScope]::Children
+    $descendants = [System.Windows.Automation.TreeScope]::Descendants
+    $dialogs = $desktop.FindAll($children, $all) | Where-Object {
+        $_.Current.ClassName -in '#32770', 'OperationStatusWindow' -and
+        (Get-Process -Id $_.Current.ProcessId).ProcessName -eq 'explorer'
     }
-    $buttons | ForEach-Object { Write-Host $_.Current.Name }
-    $button = $buttons | Where-Object {
-        $_.Current.Name -like 'Replace*' -or $_.Current.Name -eq 'Yes'
-    } | Select-Object -First 1
+    foreach ($dialog in $dialogs) {
+        Write-Host "Explorer dialog" $dialog.Current.Name
+        $buttons = $dialog.FindAll($descendants, $all) | Where-Object {
+            $_.Current.ControlType -eq [System.Windows.Automation.ControlType]::Button
+        }
+        $buttons | ForEach-Object { Write-Host "Dialog button" $_.Current.Name }
+        $button = $buttons | Where-Object {
+            $_.Current.Name -match '^(Copy and replace|Replace|Yes$|Overwrite)'
+        } | Select-Object -First 1
+        if ($button) { break }
+    }
     if (!$button) { throw 'Replace button missing' }
+    Start-Sleep -Seconds 33
+    Write-Host "Accepting Explorer conflict after 33 seconds"
     $button.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
     """
-    subprocess.run(["powershell", "-NoProfile", "-Command", script.replace("DIALOG", str(dialog))],
-                   timeout=12, check=True)
+    subprocess.run(["powershell", "-NoProfile", "-Command", script], timeout=50, check=True)
 
 
 def run_drag(view):
