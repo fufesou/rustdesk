@@ -123,7 +123,6 @@ class _RawTouchGestureDetectorRegionState
     final afterMouse =
         isIOS && !widget.isCamera && inputModel.isPhysicalMouse.value;
     return RawGestureDetector(
-      key: afterMouse ? const ValueKey('touch-after-mouse') : null,
       child: afterMouse
           ? Listener(onPointerDown: _onTouchDown, child: widget.child)
           : widget.child,
