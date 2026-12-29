@@ -1,0 +1,50 @@
+name: File drop Explorer E2E
+on:
+  push:
+    branches: [e2e/flutter-windows-file-drop]
+    paths:
+      - .github/workflows/file-drop-e2e.yml
+      - libs/clipboard/tests/inbound_drop.rs
+      - libs/clipboard/src/**
+      - libs/base/src/file_drop.rs
+      - libs/base/protos/message.proto
+
+permissions:
+  contents: read
+
+jobs:
+  transport:
+    name: File offer and drop on ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, ubuntu-24.04, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          persist-credentials: false
+          submodules: recursive
+      - uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9
+        with:
+          toolchain: '1.84.1'
+      - name: Install Linux build requirements
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libxkbcommon-dev libwayland-dev libsodium-dev
+      - name: Build the controller tests
+        run: cargo test --locked -p base --lib file_drop:: --no-run
+      - name: Validate the controller file offer
+        timeout-minutes: 1
+        run: cargo test --locked -p base --lib file_drop:: -- --nocapture
+      - name: Build the Windows drop target
+        if: runner.os == 'Windows'
+        run: cargo test --locked -p clipboard --lib --test inbound_drop --no-run
+      - name: Check Windows file names and clipboard formats
+        if: runner.os == 'Windows'
+        timeout-minutes: 1
+        run: cargo test --locked -p clipboard --lib
+      - name: Drop virtual files onto foreground and background Explorer windows
+        if: runner.os == 'Windows'
+        timeout-minutes: 1
+        run: cargo test --locked -p clipboard --test inbound_drop -- --nocapture
