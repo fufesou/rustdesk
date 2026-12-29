@@ -150,13 +150,11 @@ def layout(view):
     time.sleep(2)
     x, y, w, h = bounds(view)
     print("Screen", width, height, "Viewer", text(view), (x, y, w, h))
-    if MODE in ("desktop", "current"):
-        # Point at the first row of the fitted remote display. A loopback
-        # pointer leaving the controller also maps to this top edge.
+    if MODE == "edge":
+        # Put the upper left corner of the captured display in a folder view.
         top = y + (h + 20 - (w - 16) * height // width) // 2
-        if MODE == "current":
-            assert USER.SetWindowPos(explorer, 0, 0, -220, width // 2, height, 0x14)
-        return x + w * 35 // 100, top - 1
+        assert USER.SetWindowPos(explorer, 0, -220, -220, width // 2, height, 0x14)
+        return x + 8, top - 1
     return x + w * 35 // 100, y + h * 55 // 100
 
 
@@ -176,7 +174,7 @@ def run_drag(view):
     point = layout(view)
     before = USER.GetClipboardSequenceNumber()
     subprocess.run(["drag.exe", str(offered), *map(str, point)], timeout=12, check=True)
-    if MODE not in ("current", "desktop", "directory"):
+    if MODE not in ("current", "desktop", "directory", "edge"):
         time.sleep(5)
         assert not list(TARGET.iterdir()), "Unexpected copy to a restricted target"
         assert source.exists() and before == USER.GetClipboardSequenceNumber()

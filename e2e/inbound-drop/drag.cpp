@@ -24,6 +24,16 @@ class Source final : public IDropSource {
         // The capture ends when this callback returns. Move back to the source
         // before the shared desktop starts feeding viewer hover events to itself.
         if (!SetCursorPos(10, 10)) return E_FAIL;
+        // Let the controller process the source's exit before Drop. Both
+        // processes share the same pointer only in the loopback fixture.
+        const auto until = GetTickCount64() + 500;
+        POINT observed{};
+        while (GetTickCount64() < until) {
+            if (!GetCursorPos(&observed)) return E_FAIL;
+            if (observed.x != 10 || observed.y != 10) break;
+            Sleep(5);
+        }
+        wprintf(L"Last pre-drop pointer %ld, %ld\n", observed.x, observed.y);
         return DRAGDROP_S_DROP;
     }
     HRESULT STDMETHODCALLTYPE GiveFeedback(DWORD effect) override {
