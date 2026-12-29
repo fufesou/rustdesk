@@ -16,7 +16,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { runner: macos-latest, flutter: '3.44.9' }
+          - { runner: macos-15, flutter: '3.44.9' }
+          - { runner: macos-26-intel, flutter: '3.44.9' }
           - { runner: macos-26-intel, flutter: '3.24.5' }
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 20
