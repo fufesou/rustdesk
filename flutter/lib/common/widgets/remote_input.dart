@@ -142,6 +142,8 @@ class _RawTouchGestureDetectorRegionState
   void _onTouchTapUp(TapUpDetails d) {
     // The raw listener keeps the mouse active for a duplicate iOS touch.
     if (inputModel.isPhysicalMouse.value) return;
+    final last = _lastTapDownGlobalPosition;
+    if (last != null && (d.globalPosition - last).distance > kTouchSlop) return;
     onTapUp(d);
     onTap();
   }
