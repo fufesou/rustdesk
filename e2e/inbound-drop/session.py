@@ -107,7 +107,15 @@ def logs():
 
 def diagnostics():
     data = logs()
+    point = wt.POINT()
+    USER.GetCursorPos(ct.byref(point))
+    print("Last pointer position", point.x, point.y, text(USER.WindowFromPoint(point)))
+    for cfg in (CONFIG / "peers").glob("*.toml"):
+        enabled = "enable-file-copy-paste = true" in cfg.read_text(encoding="utf8")
+        print("Peer settings include file copy permission", enabled)
     for marker in ("handle_peer_info :", "has_file_drop", "Permission denied",
+                   "Clipboard is enabled from client peer: type 1", "Clipboard is enabled",
+                   "Change permission File", "Change permission Keyboard",
                    "Login error", "Wrong Password", "file drop", "IPC failed",
                    "Connection refused", "start --server", "Peer exits", "Timeout"):
         print(marker, data.lower().count(marker.lower()))
@@ -165,6 +173,9 @@ def main():
         print("Loopback session authenticated with file drop capability")
         view = wait_for("Remote viewer", remote)
         run_drag(view)
+    except Exception:
+        subprocess.run(["pwsh", "-File", "e2e/inbound-drop/snapshot.ps1"], check=True)
+        raise
     finally:
         diagnostics()
         for process in [client, server]:

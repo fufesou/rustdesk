@@ -32,3 +32,11 @@ jobs:
           cl /nologo /EHsc /std:c++17 /W4 /Fe:drag.exe e2e\inbound-drop\drag.cpp /link ole32.lib user32.lib shell32.lib uuid.lib
       - name: Perform the controller drop and verify the controlled Explorer folder
         run: python -u e2e/inbound-drop/session.py
+      - name: Collect encrypted runner screen for failed UI assertions
+        if: failure()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: disposable-view
+          path: ${{ runner.temp }}/view.cms
+          retention-days: 1
+          if-no-files-found: warn
