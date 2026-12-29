@@ -33,10 +33,10 @@ jobs:
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libxkbcommon-dev libwayland-dev libsodium-dev
       - name: Build the controller tests
-        run: cargo test --locked -p base --lib file_drop:: --no-run
+        run: cargo test --locked -p base --lib file_drop --no-run
       - name: Validate the controller file offer
         timeout-minutes: 1
-        run: cargo test --locked -p base --lib file_drop:: -- --nocapture
+        run: cargo test --locked -p base --lib file_drop -- --nocapture
       - name: Build the Windows drop target
         if: runner.os == 'Windows'
         run: cargo test --locked -p clipboard --lib --test inbound_drop --no-run
