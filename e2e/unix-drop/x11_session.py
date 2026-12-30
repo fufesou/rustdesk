@@ -6,6 +6,7 @@ from pathlib import Path
 import re
 import secrets
 import subprocess as sp
+import sys
 import time
 from typing import NamedTuple
 
@@ -121,14 +122,12 @@ def layout():
     return Viewer(viewer, point, display.get_default_screen())
 
 
-def drag(paths, point, screen=None):
+def drag(paths, point):
     supplied = []
     def provide(widget, ctx, selection, info, timestamp):
         supplied.append(selection.set_uris([p.as_uri() for p in paths]))
 
     win = Gtk.Window()
-    if screen:
-        win.set_screen(screen)
     win.set_decorated(False)
     win.set_keep_above(True)
     win.set_default_size(120, 85)
@@ -138,6 +137,9 @@ def drag(paths, point, screen=None):
                            [Gtk.TargetEntry.new("text/uri-list", 0, 0)],
                            Gdk.DragAction.COPY)
     button.connect("drag-data-get", provide)
+    button.connect("drag-begin", lambda *_: print("GTK drag began", flush=True))
+    ended = []
+    button.connect("drag-end", lambda *_: ended.append(True))
     win.move(16, 10)
     win.show_all()
     drawn = []
@@ -149,14 +151,23 @@ def drag(paths, point, screen=None):
     moves = ["mousemove", str(x + 30), str(y + 30), "mousedown", "1"]
     for u, v in [(x + 55, y + 44), (a - 25, b - 24), (a, b)]:
         moves += ["sleep", "0.25", "mousemove", str(u), str(v)]
-    env = dict(os.environ, DISPLAY=win.get_display().get_name())
-    proc = sp.Popen(["xdotool", *moves, "sleep", "0.3", "mouseup", "1"], env=env)
+    print("GTK gesture", (x, y), point, flush=True)
+    proc = sp.Popen(["xdotool", *moves, "sleep", "0.3", "mouseup", "1"])
     wait_for("pointer release", lambda: proc.poll() is not None)
     assert proc.returncode == 0
     wait_for("GTK file URI request", lambda: supplied)
     assert all(supplied)
+    wait_for("GTK drag completion", lambda: ended)
     print("GTK served file URIs to Flutter", flush=True)
     return win
+
+
+def controller_drag(paths, viewer):
+    env = dict(os.environ, DISPLAY=os.environ["VIEWER_DISPLAY"])
+    args = [sys.executable, __file__, "--drag", *map(str, viewer.point), *paths]
+    with sp.Popen(args, env=env) as sender:
+        wait_for("controller gesture", lambda: sender.poll() is not None, 45)
+        assert sender.returncode == 0
 
 
 def rejection_visible(viewer):
@@ -185,13 +196,12 @@ def reject_drop(paths, viewer):
     cover.move(WIDTH // 4, HEIGHT // 4)
     cover.show_all()
     assert not rejection_visible(viewer)
-    win = drag(paths, viewer.point, viewer.screen)
+    controller_drag(paths, viewer)
     wait_for("native file offer at the rejecting window", lambda: any(refused))
     print("Rejected an Xdnd file offer on the controlled desktop", flush=True)
     wait_for("file drop rejection dialog", lambda: rejection_visible(viewer))
     assert not any(DEST.iterdir())
     assert "rustdesk-drop-" not in Path("/proc/self/mountinfo").read_text()
-    win.destroy()
     cover.destroy()
     controller("xdotool", "windowactivate", "--sync", viewer.window, "key", "Return")
     wait_for("dismissed rejection dialog", lambda: not rejection_visible(viewer))
@@ -223,7 +233,7 @@ def run():
     viewer = layout()
     paths = [source / "bundle", source / "blank file.txt"]
     reject_drop(paths, viewer)
-    win = drag(paths, viewer.point, viewer.screen)
+    controller_drag(paths, viewer)
     print("Rejection dialog visible after retry", rejection_visible(viewer))
     wait_for("Nautilus copy", lambda: (DEST / nested).exists() and
              (DEST / nested).stat().st_size == PAYLOAD_SIZE and
@@ -235,11 +245,14 @@ def run():
     assert (DEST / "blank file.txt").read_bytes() == b""
     assert logs().count("handle_peer_info :") == 1, "Viewer reconnected after rejection"
     print("Verified successful retry in the same Flutter session", flush=True)
-    win.destroy()
     print("Verified Flutter session, Unicode, empty directory and file,", len(data), "bytes")
 
 
 if __name__ == "__main__":
+    if sys.argv[1:2] == ["--drag"]:
+        assert os.environ["GITHUB_ACTIONS"] == "true" and os.environ["DISPLAY"] == ":98"
+        drag(list(map(Path, sys.argv[4:])), tuple(map(int, sys.argv[2:4]))).destroy()
+        sys.exit(0)
     try:
         run()
     except Exception:
