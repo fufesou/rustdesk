@@ -4,7 +4,9 @@ on:
     branches: [e2e/flutter-unix-file-drop]
     paths:
       - .github/workflows/file-drop-e2e.yml
-      - e2e/unix-drop/**
+      - e2e/unix-drop/transfer.rs
+      - e2e/unix-drop/finder.swift
+      - e2e/unix-drop/x11.py
       - libs/clipboard/tests/inbound_drop.rs
       - libs/clipboard/src/**
       - libs/clipboard/build.rs

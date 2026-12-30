@@ -17,7 +17,7 @@ from x11 import command, show
 APP = Path("flutter/build/linux/x64/debug/bundle/rustdesk").resolve()
 HOME = Path.home()
 CONFIG = HOME / ".config/rustdesk"
-LOGS = HOME / ".local/share/logs/RustDesk"
+LOG = HOME / "session.log"
 DEST = HOME / "rd-x11-live-drop"
 PORT = "127.0.0.1:21118"
 WIDTH = 1000
@@ -65,8 +65,15 @@ platform = 'Linux'
         (CONFIG / "peers" / (name + ".toml")).write_text(profile)
 
 
+def start(*args):
+    # Debug builds use env_logger on stderr. Keep application output inside the disposable desktop.
+    env = dict(os.environ, RUST_LOG="info,librustdesk::ui_session_interface=debug")
+    with LOG.open("ab") as output:
+        return sp.Popen([APP, *args], cwd=APP.parent, env=env, stdout=output, stderr=output)
+
+
 def logs():
-    return "\n".join(p.read_text(errors="replace") for p in LOGS.rglob("*.log"))
+    return LOG.read_text(errors="replace") if LOG.exists() else ""
 
 
 def position(window, left):
@@ -133,10 +140,10 @@ def run():
     data = bytes(i % 251 for i in range(PAYLOAD_SIZE))
     (source / nested).write_bytes(data)
     (source / "blank file.txt").write_bytes(b"")
-    server = sp.Popen([APP, "--server"], stdout=sp.DEVNULL, stderr=sp.DEVNULL)
+    server = start("--server")
     wait_for("direct service", lambda: ":21118" in command("ss", "-ltn"))
     assert server.poll() is None
-    sp.Popen([APP, "--connect", PORT, "--password", password], stdout=sp.DEVNULL, stderr=sp.DEVNULL)
+    start("--connect", PORT, "--password", password)
     wait_for("login", lambda: "handle_peer_info :" in logs(), 50)
     assert "has_file_drop" in logs()
     wait_for("remote video", lambda: "Received first video frame" in logs())
@@ -157,7 +164,10 @@ if __name__ == "__main__":
         run()
     except Exception:
         data = logs()
+        print("Application log lines", len(data.splitlines()))
         for marker in ("handle_peer_info :", "has_file_drop", "Received first video frame",
+                       "Connection refused", "Peer exits", "Timeout", "Failed to connect",
+                       "GLArea", "Unhandled Exception", "ERROR", "panicked at",
                        "Permission denied", "File manager refused", "File drop cancelled",
                        "Failed to mount", "File drop IPC failed"):
             print(marker, data.count(marker))
