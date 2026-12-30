@@ -37,7 +37,7 @@ def desktop():
     policy = launch("policy", "wireplumber", "--config-file=policy.conf")
     wait_for(policy, lambda: "WirePlumber" in sp.check_output(
         ["pw-cli", "ls", "Client"], text=True, timeout=5), "PipeWire policy")
-    debug = dict(WAYLAND, WAYLAND_DEBUG="client")
+    debug = dict(WAYLAND, WAYLAND_DEBUG="client", GTK_A11Y="atspi")
     backend = launch("gnome", "/usr/libexec/xdg-desktop-portal-gnome", env=debug)
     wait_for(backend, lambda: service("org.freedesktop.impl.portal.desktop.gnome"), "GNOME portal")
     portal = launch("portal", "/usr/libexec/xdg-desktop-portal")
@@ -47,20 +47,47 @@ def desktop():
     files = launch("files", "nautilus", "--new-window", str(dest), env=debug)
     wait_for(files, lambda: activity("files", "attach(wl_buffer"), "Wayland Nautilus")
     print("Verified the native Wayland desktop and portal")
+    launch("methods", "stdbuf", "-oL", "dbus-monitor", "--session", "--profile",
+           "type='method_call',interface='org.freedesktop.portal.RemoteDesktop'",
+           "type='method_call',interface='org.gnome.Mutter.RemoteDesktop.Session'")
     return dest
 
 
 def grant_control(wait):
-    def active():
-        trace = (ROOT / "gnome").read_text(errors="replace")
-        return 'set_title("Remote Desktop")' in trace and any(
-            "wl_keyboard" in line and ".enter(" in line for line in trace.splitlines())
+    import gi
+    gi.require_version("Atspi", "2.0")
+    from gi.repository import Atspi
 
-    wait("Remote Desktop prompt", active, 40)
-    # Enable remote control and activate Share in the private Mutter display.
-    sp.run(["xdotool", "key", "space", "sleep", "0.2", "key", "shift+Tab",
-            "sleep", "0.2", "key", "Return"], env=HOST, check=True, timeout=5)
-    print("Approved the GNOME Remote Desktop prompt")
+    def descendants(node):
+        yield node
+        for i in range(node.get_child_count()):
+            child = node.get_child_at_index(i)
+            if child:
+                yield from descendants(child)
+
+    def controls():
+        desk = Atspi.get_desktop(0)
+        for i in range(desk.get_child_count()):
+            app = desk.get_child_at_index(i)
+            if app and app.get_name() == "xdg-desktop-portal-gnome":
+                yield from descendants(app)
+
+    def find(role, name):
+        return next((c for c in controls() if c.get_role() == role and c.get_name() == name), None)
+
+    wait("Remote Desktop prompt", lambda: activity("gnome", 'set_title("Remote Desktop")'), 40)
+    toggle = wait("remote interaction control", lambda: find(
+        Atspi.Role.CHECK_BOX, "Allow Remote Interaction"))
+
+    def checked():
+        return toggle.get_state_set().contains(Atspi.StateType.CHECKED)
+
+    if not checked():
+        assert toggle.get_action_name(0) == "toggle" and toggle.do_action(0)
+    wait("remote interaction enabled", checked)
+    share = wait("Share button", lambda: find(Atspi.Role.PUSH_BUTTON, "Share"))
+    assert share.get_action_name(0) == "click" and share.do_action(0)
+    print("Approved the GNOME Remote Desktop prompt with remote interaction enabled")
 
 
 def drop_point(viewer, command):
@@ -135,6 +162,8 @@ if __name__ == "__main__":
                              ".set_maximized(", ".button(", ".start_drag(", ".target(",
                              ".dnd_finished(", ".cancelled(", "Unhandled Exception"]),
             ("files", ["wl_data_device", "wl_pointer", ".motion(", ".drop()", "text/uri-list"]),
+            ("methods", ["NotifyPointerMotionAbsolute", "NotifyPointerButton",
+                         "org.gnome.Mutter.RemoteDesktop.Session"]),
         ]:
             if (ROOT / name).exists():
                 log = (ROOT / name).read_text(errors="replace")
