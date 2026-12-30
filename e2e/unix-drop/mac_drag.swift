@@ -8,7 +8,7 @@ let dest = base.appendingPathComponent("rd-mac-live-drop", isDirectory: true)
 let finder = "com.apple.finder"
 let rustdesk = "com.carriez.rustdesk"
 
-enum Failure: Error { case access, window, placement, source, pointer }
+enum Failure: Error { case access, window, placement, source, pointer, capture, video }
 
 func attribute(_ element: AXUIElement, _ key: String) -> CFTypeRef? {
     var result: CFTypeRef?
@@ -61,6 +61,42 @@ func owner(_ point: CGPoint) -> String? {
     return NSRunningApplication(processIdentifier: pid)?.bundleIdentifier
 }
 
+func sample(_ point: CGPoint) throws -> NSColor {
+    let capture = Process()
+    let image = base.appendingPathComponent("point.png")
+    let region = "-R\(Int(point.x) - 4),\(Int(point.y) - 4),8,8"
+    capture.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+    capture.arguments = ["-x", region, image.path]
+    try capture.run()
+    capture.waitUntilExit()
+    guard capture.terminationStatus == 0,
+          let data = NSBitmapImageRep(data: try Data(contentsOf: image)),
+          let color = data.colorAt(x: data.pixelsWide / 2, y: data.pixelsHigh / 2)?.usingColorSpace(.sRGB)
+    else { throw Failure.capture }
+    return color
+}
+
+// Verify the target is really visible through the remote canvas after resizing the viewer.
+func verifyVideo(_ source: CGPoint, target: CGPoint, height: CGFloat) throws {
+    let frame = NSRect(x: target.x - 100, y: height - target.y - 100, width: 200, height: 200)
+    let marker = NSPanel(contentRect: frame, styleMask: .nonactivatingPanel, backing: .buffered, defer: false)
+    marker.backgroundColor = .magenta
+    marker.level = .floating
+    marker.ignoresMouseEvents = true
+    marker.orderFrontRegardless()
+    defer { marker.orderOut(nil) }
+    let deadline = Date().addingTimeInterval(12)
+    while Date() < deadline {
+        RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+        let color = try sample(source)
+        if color.redComponent > 0.75 && color.blueComponent > 0.75 && color.greenComponent < 0.3 {
+            print("Verified the live Finder position in the Flutter canvas")
+            return
+        }
+    }
+    throw Failure.video
+}
+
 func layout(_ size: CGSize) throws -> CGPoint {
     guard AXIsProcessTrusted(), NSWorkspace.shared.open(dest) else { throw Failure.access }
     let folder = try window(finder, title: dest.lastPathComponent)
@@ -77,6 +113,7 @@ func layout(_ size: CGSize) throws -> CGPoint {
         source = CGPoint(x: rect.minX + rect.width * 0.34, y: rect.minY + rect.height * 0.55)
         if owner(source) == rustdesk && owner(target) == finder {
             print("Display", size, "Finder", try bounds(folder), "Flutter", rect)
+            try verifyVideo(source, target: target, height: size.height)
             return source
         }
         RunLoop.current.run(until: Date().addingTimeInterval(0.1))

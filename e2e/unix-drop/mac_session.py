@@ -59,7 +59,7 @@ def wait_for(label, check, seconds=45):
 
 
 def start(*args):
-    env = dict(os.environ, RUST_LOG="info,librustdesk::ui_session_interface=debug")
+    env = dict(os.environ, RUST_LOG="info,librustdesk::ui_session_interface=debug,librustdesk::ui_cm_interface=debug")
     with LOG.open("ab") as output:
         return sp.Popen([APP, *args], cwd=APP.parent, env=env, stdout=output, stderr=output)
 
@@ -99,10 +99,13 @@ def run():
     configure(password)
     server = start("--server")
     wait_for("direct service", lambda: server_ready(server))
+    start()
+    wait_for("main window", lambda: "handled by uni links:" in logs())
     start("--connect", PORT, "--password", password)
     wait_for("login", lambda: "handle_peer_info :" in logs())
     assert "has_file_drop" in logs()
     wait_for("first frame", lambda: "Received first video frame" in logs())
+    wait_for("connection manager login", lambda: "conn_id: " in logs())
     verify()
 
 
@@ -114,7 +117,10 @@ if __name__ == "__main__":
     except Exception:
         data = logs()
         print("Application log lines", len(data.splitlines()))
+        print("Destination entries", len(list((LAB / "rd-mac-live-drop").rglob("*"))))
         for marker in ("handle_peer_info :", "has_file_drop", "Received first video frame",
+                       "handled by uni links:", "ipc to connection manager exit", "conn_id: ",
+                       "No main window app found", "Failed to connect to connection manager",
                        "Login error", "Permission denied", "File drop IPC failed", "panicked at",
                        "Failed to write Finder drop", "Finder drop requires", "File drop cancelled",
                        "Could not start Finder drop", "Unhandled Exception", "ERROR"):
