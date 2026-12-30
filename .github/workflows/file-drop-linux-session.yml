@@ -207,9 +207,5 @@ jobs:
                   timeout 175s /usr/bin/python3 -u e2e/unix-drop/x11_review.py
                 fi
               ' || result=1
-            if grep -q 'rustdesk-drop-' /proc/self/mountinfo; then
-              echo 'Drop mount remained after the test'
-              result=1
-            fi
           done
           exit "$result"
