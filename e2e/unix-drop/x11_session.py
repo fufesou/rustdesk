@@ -3,6 +3,7 @@
 import base64
 import os
 from pathlib import Path
+import re
 import secrets
 import subprocess as sp
 import time
@@ -165,10 +166,19 @@ if __name__ == "__main__":
     except Exception:
         data = logs()
         print("Application log lines", len(data.splitlines()))
+        print("Output entries", len(list(DEST.rglob("*"))))
+        for entry in re.findall(r"RDTRACE [A-Za-z0-9=(), ._-]+", data):
+            print(entry[:120])
+        for entry in re.findall(r"(?:Unhandled Exception: |#\d+\s+)([A-Za-z_.]+)", data):
+            print("Flutter error frame", entry[:72])
+        for line in command("wmctrl", "-lxG").splitlines():
+            print("Window geometry", " ".join(line.split()[2:6]))
         for marker in ("handle_peer_info :", "has_file_drop", "Received first video frame",
                        "Connection refused", "Peer exits", "Timeout", "Failed to connect",
                        "GLArea", "Unhandled Exception", "ERROR", "panicked at",
                        "Permission denied", "File manager refused", "File drop cancelled",
-                       "Failed to mount", "File drop IPC failed"):
+                       "_handleMethodChannel:", "Drop diagnosis", "Drop files onto",
+                       "Failed to mount", "File drop IPC failed", "did not finish copying",
+                       "drag selection", "Unexpected file", "File manager did not answer"):
             print(marker, data.count(marker))
         raise

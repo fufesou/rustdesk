@@ -68,6 +68,29 @@ jobs:
           git -C "$sdk" apply "$PWD/.github/patches/flutter_3.24.4_dropdown_menu_enableFilter.diff"
           (cd flutter && flutter pub get --enforce-lockfile)
           pkg-config --exists libyuv vpx aom opus libsodium
+          # Diagnostics in the disposable runner copy. Do not log file names or peer details.
+          python3 - <<'PY'
+          from pathlib import Path
+          def trace(path, marker, line):
+              file = Path(path)
+              data = file.read_text()
+              assert data.count(marker) == 1, marker
+              file.write_text(data.replace(marker, marker + "\n" + line))
+          page = 'flutter/lib/desktop/pages/remote_page.dart'
+          trace(page, 'void _dropFiles(BuildContext context, DropDoneDetails details) {',
+                "print('RDTRACE selected=$_isSelectedTab blocked=${_blockableOverlayState.middleBlocked.value} files=${details.files.length} allowed=$_allowsFileDrop');"
+                "print('RDTRACE keyboard=${_ffi.ffiModel.keyboard} viewOnly=${_ffi.ffiModel.viewOnly} relative=${_ffi.inputModel.relativeMouseMode.value} file=${_ffi.ffiModel.permissions[\"file\"]} toggle=${bind.sessionGetToggleOptionSync(sessionId: sessionId, arg: kOptionEnableFileCopyPaste)}');")
+          trace(page, 'final canvas = context.findRenderObject();',
+                "print('RDTRACE location=$location hit=${hit.path.any((entry) => entry.target == canvas)}');")
+          trace('src/client/io_loop/drop_files.rs',
+                'pub(super) fn start_drop(&mut self, paths: Vec<String>, x: i32, y: i32) {',
+                'eprintln!("RDTRACE controller x={x} y={y}");')
+          trace('src/client/io_loop/drop_files.rs', 'fn drop_error(&self, error: &str) {',
+                'eprintln!("Drop diagnosis {error}");')
+          trace('libs/clipboard/src/platform/unix/file_drop.rs',
+                'pub(super) fn perform(start: FileDropStart, reader: &mut Reader) -> ResultType<()> {',
+                'eprintln!("RDTRACE receiver x={} y={}", start.x, start.y);')
+          PY
           cargo build --locked -p rustdesk --lib --features "$FEATURES"
           (cd flutter && flutter build linux --debug --no-pub)
           # This assertion needs a live compositor. Compile it only in the runner's test binary.
