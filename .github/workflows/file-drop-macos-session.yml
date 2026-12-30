@@ -28,8 +28,8 @@ jobs:
         with:
           name: file-drop-macos
           github-token: ${{ github.token }}
-          # Original uninstrumented app on two independent desktops.
-          run-id: 52676929746
+          # App with stage markers for the two loopback desktops.
+          run-id: 52693146490
           path: ${{ runner.temp }}
       - name: Drag native file URLs into a live Flutter window and verify Finder output
         timeout-minutes: 5

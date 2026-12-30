@@ -3,6 +3,7 @@
 import base64
 import os
 from pathlib import Path
+import re
 import secrets
 import socket
 import subprocess as sp
@@ -77,7 +78,7 @@ def server_ready(server):
     return listening()
 
 
-def verify(manager):
+def verify():
     source = LAB / "rd-mac-source"
     dest = LAB / "rd-mac-live-drop"
     dest.mkdir()
@@ -87,19 +88,7 @@ def verify(manager):
     (source / nested).write_bytes(content)
     (source / "blank file.txt").write_bytes(b"")
     sp.run([LAB / "mac-drag"], timeout=60, check=True)
-    report = LAB / "manager.sample"
-    observer = sp.Popen(["sample", str(manager.pid), "10", "50", "-file", report],
-                        stdout=sp.DEVNULL, stderr=sp.DEVNULL)
-    try:
-        wait_for("Finder promises", lambda: (dest / nested).is_file() and (dest / "blank file.txt").is_file())
-    finally:
-        print("Manager probe", observer.wait(timeout=30), "state", manager.poll())
-        if report.is_file():
-            data = report.read_text(errors="replace")
-            for marker in ("RDFinderDrop", "rd_finder_drop", "waitForPromises", "waitUntilDate:",
-                           "filePromiseProvider:", "writeItem:", "file_drop::Reader", "recv_timeout",
-                           "NSDraggingSession", "file_drop::native", "send_raw", "NSDragManager"):
-                print("Stage", marker, data.count(marker))
+    wait_for("Finder promises", lambda: (dest / nested).is_file() and (dest / "blank file.txt").is_file())
     assert (source / nested).read_bytes() == content
     assert (dest / nested).read_bytes() == content
     assert (dest / "bundle/empty").is_dir()
@@ -115,7 +104,7 @@ def run():
     wait_for("direct service", lambda: server_ready(server))
     start()
     wait_for("main window", lambda: "handled by uni links:" in logs())
-    manager = start("--cm")
+    start("--cm")
     endpoint = Path(f"/tmp/RustDesk-{os.getuid()}/ipc_cm")
     wait_for("connection manager socket", endpoint.is_socket)
     # Hold the readiness connection until the slow debug viewer has signed in.
@@ -126,7 +115,7 @@ def run():
         wait_for("connection manager login", lambda: "conn_id: " in logs())
     assert "has_file_drop" in logs()
     wait_for("first frame", lambda: "Received first video frame" in logs())
-    verify(manager)
+    verify()
 
 
 if __name__ == "__main__":
@@ -149,3 +138,13 @@ if __name__ == "__main__":
                        "Could not start Finder drop", "Unhandled Exception", "ERROR"):
             print(marker, data.count(marker))
         raise
+    finally:
+        allowed = (r"registered|ffi|prepared|sent|failure|reply|server|ipc|manager|authorized (?:true|false)|"
+                   r"respond|cancel|returned|read|start|finder|panel|dragged|ended|completed|"
+                   r"controller -?\d+ -?\d+|canvas Offset\([-0-9., ]+\) hit=(?:true|false)|"
+                   r"event selected=(?:true|false) blocked=(?:true|false) count=\d+ allowed=(?:true|false)|"
+                   r"result (?:ok|[A-Za-z ]{1,70})")
+        for line in logs().splitlines():
+            stage = line.partition("RDTRACE ")[2]
+            if stage and re.fullmatch(allowed, stage):
+                print("RDTRACE", stage)
