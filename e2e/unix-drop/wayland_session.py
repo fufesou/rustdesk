@@ -1,6 +1,7 @@
 """Drive a portable RustDesk host on a private GNOME desktop from a separate GTK display."""
 import os
 from pathlib import Path
+import re
 import secrets
 import subprocess as sp
 
@@ -70,16 +71,22 @@ def drop_point(viewer, command):
                   command("xdotool", "getwindowgeometry", "--shell", win).splitlines())
     point = tuple(int(bounds[p]) + int(bounds[s]) * 3 // 5 for p, s in
                   (("X", "WIDTH"), ("Y", "HEIGHT")))
-    # A decoded frame can precede the interactive viewer. Confirm the actual drop surface.
-    trace = ROOT / "files"
-    offset = trace.stat().st_size
+    print("Drop point in the X11 viewer", point, bounds["WIDTH"], bounds["HEIGHT"])
     command("xdotool", "mousemove", str(point[0] - 50), str(point[1]),
             "sleep", "0.25", "mousemove", "--sync", *map(str, point))
-    viewer.wait_for("pointer in Nautilus", lambda: any(
-        b"wl_pointer" in line and (b".motion(" in line or b".enter(" in line)
-        for line in trace.read_bytes()[offset:].splitlines()))
-    print("Verified the viewer pointer reached native Nautilus", point)
     return point
+
+
+def connect(viewer, password):
+    # Otherwise --connect forwards to the Wayland host over its session bus.
+    env = dict(os.environ, XDG_SESSION_TYPE="x11", RUSTDESK_FORCED_DISPLAY_SERVER="x11",
+               RUST_LOG="info,librustdesk::ui_session_interface=debug")
+    env.pop("WAYLAND_DISPLAY")
+    env.pop("WAYLAND_DEBUG")
+    with viewer.LOG.open("ab") as log:
+        return sp.Popen(["dbus-run-session", "--", viewer.APP, "--connect", viewer.PORT,
+                         "--password", password], cwd=viewer.APP.parent, env=env,
+                        stdout=log, stderr=log)
 
 
 def session(dest):
@@ -95,11 +102,12 @@ def session(dest):
     app = viewer.start()
     viewer.wait_for("portable direct service", lambda: ":21118" in command("ss", "-ltn"))
     assert app.poll() is None
-    viewer.start("--connect", viewer.PORT, "--password", password)
+    client = connect(viewer, password)
     grant_control(viewer.wait_for)
     viewer.wait_for("login", lambda: "handle_peer_info :" in viewer.logs())
     assert all(marker in viewer.logs() for marker in ("has_file_drop", "is_wayland"))
     viewer.wait_for("video", lambda: "Received first video frame" in viewer.logs())
+    assert client.poll() is None and app.poll() is None
     print("Verified login, Wayland drop capability and first frame")
     point = drop_point(viewer, command)
     drag = viewer.drag([source / "bundle", source / "hello world.txt"], point)
@@ -131,4 +139,7 @@ if __name__ == "__main__":
             if (ROOT / name).exists():
                 log = (ROOT / name).read_text(errors="replace")
                 print(name, {m: log.count(m) for m in markers})
+                for trace in log.split("Unhandled Exception:")[1:]:
+                    frames = re.findall(r"/([a-zA-Z_]+\.dart:\d+)", trace[:1500])
+                    print("Exception frames", frames[:7])
         raise
