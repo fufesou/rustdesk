@@ -121,6 +121,7 @@ if __name__ == "__main__":
         for marker in ("handle_peer_info :", "has_file_drop", "Received first video frame",
                        "handled by uni links:", "ipc to connection manager exit", "conn_id: ",
                        "No main window app found", "Failed to connect to connection manager",
+                       "Missing Flutter window", "registerFileDrop", "_handleMethodChannel:", "PlatformException",
                        "Login error", "Permission denied", "File drop IPC failed", "panicked at",
                        "Failed to write Finder drop", "Finder drop requires", "File drop cancelled",
                        "Could not start Finder drop", "Unhandled Exception", "ERROR"):

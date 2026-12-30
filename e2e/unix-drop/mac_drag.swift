@@ -61,6 +61,19 @@ func owner(_ point: CGPoint) -> String? {
     return NSRunningApplication(processIdentifier: pid)?.bundleIdentifier
 }
 
+func reportWindow(_ label: String, _ point: CGPoint) {
+    var result: AXUIElement?
+    let system = AXUIElementCreateSystemWide()
+    let status = AXUIElementCopyElementAtPosition(system, Float(point.x), Float(point.y), &result)
+    guard status == .success, let element = result else {
+        print("Window at", label, "AX status", status.rawValue)
+        return
+    }
+    let top = attribute(element, kAXWindowAttribute) ?? element
+    let title = attribute(top as! AXUIElement, kAXTitleAttribute) as? String
+    print("Window at", label, point, owner(point) as Any, "viewer", title?.contains("127.0.0.1") == true)
+}
+
 func sample(_ point: CGPoint) throws -> NSColor {
     let capture = Process()
     let image = base.appendingPathComponent("point.png")
@@ -143,6 +156,7 @@ final class FileSource: NSView, NSDraggingSource {
 
     func draggingSession(_ session: NSDraggingSession, endedAt point: NSPoint, operation: NSDragOperation) {
         print("AppKit drag completed", point, "copy", operation.contains(.copy))
+        if let mouse = CGEvent(source: nil)?.location { reportWindow("end", mouse) }
         exit(operation.contains(.copy) ? 0 : 3)
     }
 }
@@ -163,6 +177,7 @@ func gesture(from origin: CGPoint, to drop: CGPoint) throws {
         try post(.leftMouseDragged, CGPoint(x: x, y: drop.y))
     }
     Thread.sleep(forTimeInterval: 0.25)
+    reportWindow("release", drop)
     try post(.leftMouseUp, drop)
 }
 
@@ -171,6 +186,7 @@ let panel = NSPanel(contentRect: .zero, styleMask: .nonactivatingPanel, backing:
 func start() throws {
     guard let screen = NSScreen.screens.first else { throw Failure.source }
     let drop = try layout(screen.frame.size)
+    reportWindow("start", drop)
     let origin = CGPoint(x: drop.x + 180, y: drop.y)
     let frame = CGRect(x: origin.x - 50, y: screen.frame.height - origin.y - 30, width: 100, height: 60)
     panel.setFrame(frame, display: true)
