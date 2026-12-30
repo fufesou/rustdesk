@@ -1,8 +1,10 @@
 """Run only on a disposable GitHub X11 desktop."""
 
 import base64
+from collections import Counter
 import os
 from pathlib import Path
+import re
 import secrets
 import subprocess as sp
 import time
@@ -92,6 +94,7 @@ def layout():
     geom = dict(kv.split("=") for kv in
                 command("xdotool", "getwindowgeometry", "--shell", viewer).splitlines())
     print("Remote window", geom["WIDTH"], geom["HEIGHT"], flush=True)
+    print("Nautilus window", target, flush=True)
     return (int(geom["X"]) + int(geom["WIDTH"]) // 4,
             int(geom["Y"]) + int(geom["HEIGHT"]) * 11 // 20)
 
@@ -170,10 +173,18 @@ if __name__ == "__main__":
     except Exception:
         data = logs()
         print("Application log lines", len(data.splitlines()))
+        print("Drop events", Counter(re.findall(r"RDTRACE [a-z]+(?: (?:[0-9]+|true|false))*", data)))
+        print("Error modules", Counter(re.findall(r"ERROR +([a-z_:]+)", data)))
+        print("Written entries", len(list(DEST.rglob("*"))))
+        for line in command("wmctrl", "-lxG").splitlines():
+            items = line.split()
+            print("Window", int(items[0], 16), *items[2:6])
         for marker in ("handle_peer_info :", "has_file_drop", "Received first video frame",
                        "Connection refused", "Peer exits", "Timeout", "Failed to connect",
                        "GLArea", "Unhandled Exception", "ERROR", "panicked at",
                        "Permission denied", "File manager refused", "File drop cancelled",
-                       "Failed to mount", "File drop IPC failed"):
+                       "Failed to mount", "File drop IPC failed", "Failed to connect to connection manager",
+                       "Drop files onto", "Invalid file", "Unexpected file", "File manager did not",
+                       "File transfer failed", "File drop stopped", "stream reset", "ipc connection closed"):
             print(marker, data.count(marker))
         raise

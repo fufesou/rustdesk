@@ -69,6 +69,49 @@ jobs:
           git -C "$sdk" apply "$PWD/.github/patches/flutter_3.24.4_dropdown_menu_enableFilter.diff"
           (cd flutter && flutter pub get --enforce-lockfile)
           pkg-config --exists libyuv vpx aom opus libsodium
+          # Mark the boundaries in the disposable copy without printing application data.
+          python3 - <<'PY'
+          from pathlib import Path
+          def trace(path, pairs):
+              file = Path(path)
+              data = file.read_text()
+              for needle, event in pairs:
+                  assert data.count(needle) == 1, needle
+                  data = data.replace(needle, needle + f'\neprintln!("RDTRACE {event}");')
+              data = data.replace('eprintln!("RDTRACE failure");', 'eprintln!("RDTRACE failure: {error}");')
+              file.write_text(data)
+          trace('src/client/io_loop/drop_files.rs', [
+              ('fn start_drop(&mut self, paths: Vec<String>, x: i32, y: i32) {', 'controller {x} {y}'),
+              ('let (mut offer, start) = Offer::prepare(paths, x, y)?;', 'offered'),
+              ('fn drop_error(&self, error: &str) {', 'failure'),
+              ('active.ready = true;', 'sent'),
+              ('fn receive_drop(&mut self, drop: FileDrop, peer: &mut Stream) {', 'reply')])
+          trace('src/server/connection.rs', [
+              ('let mut stream = stream.ok_or(anyhow!("none stream"))?;', 'connected'),
+              ('fn forward_file_drop(&mut self, mut request: FileDrop) -> ResultType<()> {', 'server'),
+              ('if let Data::FileDrop { payload } = data {', 'ipc'),
+              ('ipc::Data::RawMessage(bytes) => {', 'raw')])
+          trace('src/ui_cm_interface.rs', [
+              ('Data::FileDrop { .. } => {', 'manager'),
+              ('let request = FileDrop::parse_from_tokio_bytes(&bytes)?;', 'parsed {authorized}'),
+              ('let send = move |msg: Message| {', 'respond'),
+              ('let result = if authorized && self.keyboard_enabled && self.file_transfer_enabled {', 'allowed')])
+          trace('libs/clipboard/src/platform/file_drop.rs', [
+              ('pub fn cancel(&mut self) {', 'cancelled'),
+              ('let result = native::perform(start, &mut reader);', 'returned'),
+              ('fn read(&mut self, range: &Range) -> ResultType<()> {', 'requested')])
+          trace('libs/clipboard/src/platform/unix/file_drop.rs', [
+              ('fn perform(start: FileDropStart, reader: &mut Reader) -> ResultType<()> {', 'receiver'),
+              ('fn serve(count: usize, rx: mpsc::Receiver<Progress>, reader: &mut Reader) -> ResultType<()> {', 'mounted {count}'),
+              ('Progress::Closed(ino) => {', 'closed {ino}'),
+              ('Progress::Dropped(result) => {', 'finished'),
+              ('reply.data(&reader.buffer);', 'read')])
+          trace('libs/clipboard/src/platform/unix/xdnd.rs', [
+              ('let (target, version) = destination(&conn, &atoms, point)?;', 'target {target}'),
+              ('if msg.type_ == a.XdndStatus && !dropped {', 'status'),
+              ('if req.target == atoms.UriList {', 'served'),
+              ('dropped = true;', 'dropped')])
+          PY
           cargo build --locked -p rustdesk --lib --features "$FEATURES"
           (cd flutter && flutter build linux --debug --no-pub)
           # This assertion needs a live compositor. Compile it only in the runner's test binary.
@@ -100,6 +143,14 @@ jobs:
             jq -r 'select(.executable and .target.name == "librustdesk") | .executable')
           test -x "$binary"
           echo "DROP_TEST=$binary" >> "$GITHUB_ENV"
+      - name: Package the desktop before creating any test credentials
+        run: tar -C flutter/build/linux/x64/debug -cf "$RUNNER_TEMP/linux.tar" bundle
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: file-drop-linux
+          path: ${{ runner.temp }}/linux.tar
+          retention-days: 1
+          if-no-files-found: error
       - name: Record the server state before a desktop signs in
         timeout-minutes: 1
         run: timeout 58s "$DROP_TEST" server::connection::file_drop_login_state --exact --nocapture
