@@ -42,6 +42,7 @@ func requireAX(_ result: AXError, _ step: String) throws {
 }
 
 func place(_ win: AXUIElement, frame: CGRect) throws {
+    try requireAX(AXUIElementSetMessagingTimeout(win, 12), "window response timeout")
     var origin = frame.origin, size = frame.size
     guard let dimensions = AXValueCreate(.cgSize, &size), let point = AXValueCreate(.cgPoint, &origin)
     else { throw Failure.placement }
@@ -165,9 +166,10 @@ func layout(_ size: CGSize) throws -> CGPoint {
 
 final class FileSource: NSView, NSDraggingSource {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-    override func mouseDown(with event: NSEvent) {}
+    override func mouseDown(with event: NSEvent) { print("Source received mouse down") }
 
     override func mouseDragged(with event: NSEvent) {
+        print("Source started dragging")
         let items = ["bundle", "blank file.txt"].map { name -> NSDraggingItem in
             let url = base.appendingPathComponent("files").appendingPathComponent(name)
             let item = NSDraggingItem(pasteboardWriter: url as NSURL)
@@ -195,7 +197,7 @@ func post(_ type: CGEventType, _ point: CGPoint) throws {
 }
 
 func gesture(from origin: CGPoint, to drop: CGPoint) throws {
-    try post(.mouseMoved, origin)
+    guard CGWarpMouseCursorPosition(origin) == .success else { throw Failure.pointer }
     try post(.leftMouseDown, origin)
     let steps = 16
     for i in 1...steps {
@@ -208,25 +210,36 @@ func gesture(from origin: CGPoint, to drop: CGPoint) throws {
     try post(.leftMouseUp, drop)
 }
 
-let panel = NSPanel(contentRect: .zero, styleMask: .nonactivatingPanel, backing: .buffered, defer: false)
+let panel = NSWindow(contentRect: .zero, styleMask: .titled, backing: .buffered, defer: false)
 
 func start() throws {
     guard let screen = NSScreen.screens.first else { throw Failure.source }
     let drop = try layout(screen.frame.size)
     reportWindow("start", drop)
-    let origin = CGPoint(x: drop.x + 180, y: drop.y)
+    // Start outside the viewer so the loopback client cannot forward the initial pointer move.
+    let origin = CGPoint(x: screen.frame.width * 0.4, y: drop.y)
     let frame = CGRect(x: origin.x - 50, y: screen.frame.height - origin.y - 30, width: 100, height: 60)
-    panel.setFrame(frame, display: true)
+    panel.setFrame(panel.frameRect(forContentRect: frame), display: true)
     panel.contentView = FileSource(frame: NSRect(origin: .zero, size: frame.size))
     panel.level = .floating
-    panel.backgroundColor = .systemBlue
-    panel.orderFrontRegardless()
+    panel.backgroundColor = .blue
+    panel.makeKeyAndOrderFront(nil)
+    app.activate()
+    let deadline = Date().addingTimeInterval(6)
+    repeat {
+        RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+        let color = try sample(origin)
+        if panel.isKeyWindow && color.blueComponent > 0.9 && color.redComponent < 0.1 { break }
+        if Date() >= deadline { throw Failure.source }
+    } while true
+    print("Verified active drag source", origin)
     DispatchQueue.global().async {
         do { try gesture(from: origin, to: drop) }
         catch { print("Pointer gesture failed", error); exit(1) }
     }
 }
 
+app.setActivationPolicy(.accessory)
 DispatchQueue.main.async {
     do { try start() }
     catch { print("Mac drop failed", error); exit(1) }
