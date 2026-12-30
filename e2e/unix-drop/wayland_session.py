@@ -162,18 +162,80 @@ def permissions(viewer):
     print("Verified file and keyboard permissions in a live Wayland session")
 
 
+def motion_drop(client, start, end):
+    trace = ROOT / "files"
+    before = trace.stat().st_size
+    client.stdin.write(" ".join(map(str, (*start, *end))) + "\n")
+    client.stdin.flush()
+    result = next((line.partition("Motion reply ")[2].strip()
+                   for line in client.stdout if "Motion reply " in line), None)
+    assert result, "No result from the authenticated motion probe"
+    name, status = result.split(" ", 1)
+    assert re.fullmatch(r"z-motion-\d+\.txt", name)
+    events = trace.read_bytes()[before:]
+    moves = re.findall(rb"wl_data_device[@#]\d+\.motion\(\d+, ([\d.]+), ([\d.]+)\)", events)
+    coords = [tuple(round(float(c)) for c in point) for point in moves]
+    dest = ROOT / "destination"
+    files = list(dest.rglob(name))
+    print("Pointer trial", start, end, "reply", status, "targets",
+          [str(f.relative_to(dest)) for f in files], "drag motion", coords[-5:])
+    if status != "done":
+        assert status.startswith("error ") and not files
+        return None, coords
+    assert len(files) == 1 and files[0].read_bytes() == name.encode()
+    return files[0].parent, coords
+
+
+def folder_center():
+    for c in controls("nautilus"):
+        if c.get_name() != "Alternate" or not c.get_state_set().contains(Atspi.StateType.SHOWING):
+            continue
+        box = c.get_extents(Atspi.CoordType.WINDOW)
+        if box and box.width > 0 and box.height > 0:
+            return box.x + box.width // 2, box.y + box.height // 2
+
+
+def motion_trial(viewer, dest):
+    case = "server::connection::wayland_permissions::pointer_motion"
+    alternate = dest / "Alternate"
+    alternate.mkdir()
+    background = (530, 405)
+    with sp.Popen(["timeout", "58s", os.environ["DROP_TEST"], case, "--exact", "--nocapture"],
+                  stdin=sp.PIPE, stdout=sp.PIPE, text=True) as client:
+        grant_control(viewer.wait_for)
+        actual, coords = motion_drop(client, background, background)
+        assert actual == dest and coords, "Background control failed"
+        center = viewer.wait_for("alternate folder icon", folder_center, 8)
+        icon = tuple(c + p - q for c, p, q in zip(center, background, coords[-1]))
+        print("Calibrated Nautilus folder", center, icon)
+        actual, _ = motion_drop(client, icon, icon)
+        assert actual == alternate, "Folder icon control failed"
+        results = {"correct": 0, "cancelled": 0, "misdirected": 0}
+        for _ in range(5):
+            for start, end, expected in [(icon, background, alternate), (background, icon, dest)]:
+                actual, _ = motion_drop(client, start, end)
+                key = "cancelled" if actual is None else "correct" if actual == expected else "misdirected"
+                results[key] += 1
+        output, _ = client.communicate()
+        assert client.returncode == 0 and "1 passed" in output
+    print("Wayland motion outcomes", results)
+    assert results["misdirected"] == 0, "File delivered to a different folder"
+
+
 def session(dest):
     import x11_session as viewer
     from x11 import command
 
     launch("wm", "openbox", env=os.environ)
-    password = None if os.environ["SCENARIO"] == "permissions" else secrets.token_hex(12)
+    password = secrets.token_hex(12) if os.environ["SCENARIO"] == "viewer" else None
     viewer.configure(password)
     os.environ["WAYLAND_DEBUG"] = "client"
     app = viewer.start()
     viewer.wait_for("portable direct service", lambda: ":21118" in command("ss", "-ltn"))
     assert app.poll() is None
-    if password is None:
+    if os.environ["SCENARIO"] == "motion":
+        return motion_trial(viewer, dest)
+    if os.environ["SCENARIO"] == "permissions":
         return permissions(viewer)
     assert os.environ["SCENARIO"] == "viewer"
     source = ROOT / "source"

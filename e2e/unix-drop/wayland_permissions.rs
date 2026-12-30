@@ -97,9 +97,9 @@ mod wayland_permissions {
             }
         }
 
-        async fn start(&mut self, path: &Path) -> ResultType<Offer> {
+        async fn start(&mut self, path: &Path, point: (i32, i32)) -> ResultType<Offer> {
             let paths = vec![path.display().to_string()];
-            let (offer, start) = Offer::prepare(paths, POINT.0, POINT.1)?;
+            let (offer, start) = Offer::prepare(paths, point.0, point.1)?;
             self.id += 1;
             self.peer
                 .send(&packet(self.id, Union::Start(start)))
@@ -135,7 +135,7 @@ mod wayland_permissions {
         }
 
         async fn revoke(&mut self, permission: Permission, path: &Path) -> ResultType<()> {
-            let mut offer = self.start(path).await?;
+            let mut offer = self.start(path, POINT).await?;
             let first = self.reply().await?;
             ensure!(first.has_read() && mounted()?, "No read on a live mount");
             let bytes = offer.read(first.read())?;
@@ -151,8 +151,7 @@ mod wayland_permissions {
             Ok(())
         }
 
-        async fn copy(&mut self, path: &Path) -> ResultType<()> {
-            let mut offer = self.start(path).await?;
+        async fn transfer(&mut self, mut offer: Offer) -> ResultType<Option<String>> {
             let mut reads = 0;
             loop {
                 match self.reply().await?.union {
@@ -162,20 +161,20 @@ mod wayland_permissions {
                         reads += 1;
                     }
                     Some(Union::Done(true)) if reads > 0 => break,
-                    Some(Union::Error(error)) => bail!("Restored transfer failed: {error}"),
+                    Some(Union::Error(error)) => return Ok(Some(error)),
                     _ => bail!("Unexpected transfer response"),
                 }
             }
             ensure!(!mounted()?, "Completed mount still active");
-            Ok(())
+            Ok(None)
         }
 
-        async fn hover(&mut self) -> ResultType<()> {
+        async fn hover(&mut self, point: (i32, i32)) -> ResultType<()> {
             let mut msg = Message::new();
             msg.set_mouse_event(MouseEvent {
                 mask: crate::input::MOUSE_TYPE_MOVE,
-                x: HOVER.0,
-                y: HOVER.1,
+                x: point.0,
+                y: point.1,
                 ..Default::default()
             });
             self.peer.send(&msg).await?;
@@ -203,13 +202,16 @@ mod wayland_permissions {
                 dialogs.next_line().await?.as_deref() == Some("dismissed"),
                 "Copy dialog still open"
             );
-            session.hover().await?;
+            session.hover(HOVER).await?;
             ensure!(
                 dialogs.next_line().await?.as_deref() == Some("ready"),
                 "Nautilus did not receive the pointer"
             );
             fs::write(root.join(&restored), restored.as_bytes())?;
-            session.copy(&root.join(&restored)).await?;
+            let offer = session.start(&root.join(&restored), POINT).await?;
+            if let Some(error) = session.transfer(offer).await? {
+                bail!("Restored transfer failed: {error}");
+            }
             assert_eq!(fs::read(dest.join(&restored))?, restored.as_bytes());
             // Nautilus may retain an empty placeholder after a failed read.
             if dest.join(&rejected).try_exists()? {
@@ -217,6 +219,66 @@ mod wayland_permissions {
             }
             eprintln!("Verified {permission:?} recovery with the same authenticated peer");
         }
+        Ok(())
+    }
+
+    // Send ordinary moves from this authenticated peer while the stock Wayland host
+    // is negotiating the drop. No sleeps or hooks are added to the host.
+    async fn move_pointer(
+        session: &mut Session,
+        from: (i32, i32),
+        to: (i32, i32),
+    ) -> ResultType<()> {
+        const STEPS: i32 = 6;
+        const MOVES: i32 = 24;
+        const PERIOD_MS: u64 = 8;
+        let mut interval = tokio::time::interval(std::time::Duration::from_millis(PERIOD_MS));
+        for i in 1..=MOVES {
+            interval.tick().await;
+            let point = if i <= STEPS {
+                (
+                    from.0 + (to.0 - from.0) * i / STEPS,
+                    from.1 + (to.1 - from.1) * i / STEPS,
+                )
+            } else {
+                (to.0 + i % 2, to.1)
+            };
+            session.hover(point).await?;
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn pointer_motion() -> ResultType<()> {
+        ensure!(env::var("GITHUB_ACTIONS")? == "true");
+        let home = env::var("HOME")?;
+        let root = Path::new(&home);
+        ensure!(root.starts_with(env::var("RUNNER_TEMP")?));
+        let mut session = login().await?;
+        let mut commands = tokio::io::BufReader::new(tokio::io::stdin()).lines();
+        while let Some(line) = commands.next_line().await? {
+            let coords = line
+                .split_whitespace()
+                .map(str::parse::<i32>)
+                .collect::<Result<Vec<_>, _>>()?;
+            let [x, y, end_x, end_y] = coords[..] else {
+                bail!("Expected start and end points")
+            };
+            let name = format!("z-motion-{}.txt", session.id);
+            let path = root.join(&name);
+            fs::write(&path, name.as_bytes())?;
+            let offer = session.start(&path, (x, y)).await?;
+            if (x, y) != (end_x, end_y) {
+                move_pointer(&mut session, (x, y), (end_x, end_y)).await?;
+            }
+            let result = session.transfer(offer).await?;
+            ensure!(!mounted()? && fs::read(&path)? == name.as_bytes());
+            match result {
+                Some(error) => println!("Motion reply {name} error {error}"),
+                None => println!("Motion reply {name} done"),
+            }
+        }
+        ensure!(session.id >= 3);
         Ok(())
     }
 }

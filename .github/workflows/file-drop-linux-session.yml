@@ -136,9 +136,15 @@ jobs:
             timeout 100s /usr/bin/python3 -u e2e/unix-drop/wayland.py
       - name: Verify live Flutter drops and permission changes in separate Wayland sessions
         if: "!cancelled() && steps.compile.outcome == 'success'"
-        timeout-minutes: 6
+        timeout-minutes: 8
+        env:
+          MOTION: ${{ contains(github.event.head_commit.message, '[review-wayland]') }}
         run: |
-          for scenario in viewer permissions; do
+          scenarios=(viewer permissions)
+          if [[ "$MOTION" == true ]]; then
+            scenarios+=(motion)
+          fi
+          for scenario in "${scenarios[@]}"; do
             lab=$(mktemp -d "$RUNNER_TEMP/wayland-XXXXXXXX")
             sudo -n systemd-run --collect --wait --pipe --uid="$(id -un)" --property=PAMName=login \
               --property=PrivateNetwork=yes --property=PrivateTmp=yes --working-directory="$PWD" \
