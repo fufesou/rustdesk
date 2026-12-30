@@ -1,4 +1,4 @@
-name: Flutter X11 file drop session
+name: Flutter Linux file drop sessions
 on:
   push:
     branches: [e2e/flutter-unix-file-drop]
@@ -6,6 +6,8 @@ on:
       - .github/workflows/file-drop-linux-session.yml
       - e2e/unix-drop/x11_session.py
       - e2e/unix-drop/x11.py
+      - e2e/unix-drop/wayland.py
+      - e2e/unix-drop/wayland.rs
       - flutter/**
       - src/**
       - libs/**
@@ -17,7 +19,7 @@ permissions:
 jobs:
   bridge:
     uses: ./.github/workflows/bridge.yml
-  x11:
+  linux:
     needs: bridge
     runs-on: ubuntu-24.04
     timeout-minutes: 45
@@ -71,18 +73,19 @@ jobs:
           pkg-config --exists libyuv vpx aom opus libsodium
           cargo build --locked -p rustdesk --lib --features "$FEATURES"
           (cd flutter && flutter build linux --debug --no-pub)
-          # This assertion needs a live compositor. Compile it only in the runner's test binary.
+          # Only the test binary drives the isolated outer display.
+          cat e2e/unix-drop/wayland.rs >>src/server/input_service.rs
           cat >>src/server/connection.rs <<'RS'
           #[cfg(test)]
           #[test]
-          fn wayland_does_not_offer_x11_drops() {
+          fn wayland_offers_native_drops() {
               assert!(std::env::var_os("RUSTDESK_FORCED_DISPLAY_SERVER").is_none());
               assert!(std::env::var_os("XDG_SESSION_TYPE").is_none());
               let compositor = wayland_client::Connection::connect_to_env().unwrap();
               compositor.roundtrip().unwrap();
               assert!(std::path::Path::new("/dev/fuse").exists());
               assert_eq!(base::platform::linux::get_display_server(), "wayland");
-              assert!(!Connection::supports_file_drop());
+              assert!(Connection::supports_file_drop());
           }
 
           #[cfg(test)]
@@ -107,7 +110,7 @@ jobs:
         timeout-minutes: 1
         run: |
           lab=$(mktemp -d "$RUNNER_TEMP/wayland-XXXXXXXX")
-          case_name=server::connection::wayland_does_not_offer_x11_drops
+          case_name=server::connection::wayland_offers_native_drops
           sudo -n systemd-run --collect --wait --pipe --uid="$(id -un)" --property=PAMName=login \
             --setenv=XDG_SESSION_TYPE=wayland --working-directory="$PWD" \
             /usr/bin/env HOME="$lab" XDG_RUNTIME_DIR="$lab" GSETTINGS_BACKEND=memory LIBGL_ALWAYS_SOFTWARE=1 \
@@ -115,6 +118,17 @@ jobs:
             /usr/bin/env -u XDG_SESSION_TYPE "$DROP_TEST" "$case_name" --exact \
             | tee "$lab/check.log"
           grep -F "test $case_name ... ok" "$lab/check.log"
+      - name: Copy a folder and file into native Wayland Nautilus
+        if: "!cancelled() && steps.compile.outcome == 'success'"
+        timeout-minutes: 2
+        run: |
+          lab=$(mktemp -d "$RUNNER_TEMP/wayland-XXXXXXXX")
+          sudo -n systemd-run --collect --wait --pipe --uid="$(id -un)" --property=PAMName=login \
+            --setenv=XDG_SESSION_TYPE=wayland --working-directory="$PWD" \
+            /usr/bin/env HOME="$lab" XDG_RUNTIME_DIR="$lab" TMPDIR="$lab" DROP_TEST="$DROP_TEST" \
+            XDG_CURRENT_DESKTOP=GNOME GSETTINGS_BACKEND=memory LC_ALL=C.UTF-8 LIBGL_ALWAYS_SOFTWARE=1 \
+            xvfb-run -a -s "-screen 0 1280x960x24 -nolisten tcp" dbus-run-session -- \
+            timeout 100s /usr/bin/python3 -u e2e/unix-drop/wayland.py
       - name: Test in-flight IPC drops with file and keyboard permissions disabled
         if: "!cancelled() && steps.compile.outcome == 'success'"
         timeout-minutes: 1
