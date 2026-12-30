@@ -2093,6 +2093,55 @@ mod tests {
         Ok(())
     }
 
+    #[cfg(any(windows, feature = "unix-file-copy-paste"))]
+    async fn check_drop_permissions(
+        session: &mut ipc::ConnectionTmpl<parity_tokio_ipc::ConnectionClient>,
+        id: i32,
+    ) -> ResultType<()> {
+        const TIMEOUT_MS: u64 = 5000;
+        // Invalid Unix names stop before AppKit or FUSE. Windows checks the off-screen point.
+        #[cfg(windows)]
+        let (item, rejected) = ("empty", "Drop files onto an Explorer folder or the desktop");
+        #[cfg(unix)]
+        let (item, rejected) = ("..", "Invalid file name");
+        let start = FileDropStart {
+            x: i32::MIN,
+            y: i32::MIN,
+            files: vec![FileEntry {
+                name: item.into(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let request = base::file_drop::packet(1, file_drop::Union::Start(start))
+            .take_file_drop()
+            .write_to_bytes()?;
+        let tx = CLIENTS.read().unwrap()[&id].tx.clone();
+        for name in ["file", "keyboard"] {
+            for (enabled, expected) in [(false, "Permission denied"), (true, rejected)] {
+                tx.send(Data::SwitchPermission {
+                    name: name.into(),
+                    enabled,
+                })?;
+                // Deliver the in-flight Start only after CM sent the permission change.
+                assert!(matches!(session.next_timeout(TIMEOUT_MS).await?,
+                    Some(Data::SwitchPermission { enabled: value, .. }) if value == enabled));
+                session
+                    .send(&Data::FileDrop {
+                        payload: Default::default(),
+                    })
+                    .await?;
+                session.send_raw(request.clone().into()).await?;
+                let Some(Data::RawMessage(bytes)) = session.next_timeout(TIMEOUT_MS).await? else {
+                    bail!("Missing file drop response");
+                };
+                let reply = Message::parse_from_bytes(&bytes)?.take_file_drop();
+                assert_eq!(reply.error(), expected, "{name} enabled={enabled}");
+            }
+        }
+        Ok(())
+    }
+
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     #[tokio::test(flavor = "multi_thread")]
     async fn manager_closes_only_without_a_session() -> ResultType<()> {
@@ -2130,17 +2179,17 @@ mod tests {
                 id: 7,
                 is_file_transfer: false,
                 is_view_camera: false,
-                is_terminal: true,
+                is_terminal: false,
                 peer_id: "".to_owned(),
                 name: "".to_owned(),
                 avatar: "".to_owned(),
                 authorized: true,
                 port_forward: "".to_owned(),
-                keyboard: false,
+                keyboard: true,
                 clipboard: false,
                 audio: false,
-                file: false,
-                file_transfer_enabled: false,
+                file: true,
+                file_transfer_enabled: true,
                 restart: false,
                 recording: false,
                 block_input: false,
@@ -2155,6 +2204,8 @@ mod tests {
         })
         .await?;
         assert!(!window_closes().await, "logged in");
+        #[cfg(any(windows, feature = "unix-file-copy-paste"))]
+        check_drop_permissions(&mut session, 7).await?;
         drop(session);
         time::timeout(time::Duration::from_secs(10), async {
             while !window_closes().await {

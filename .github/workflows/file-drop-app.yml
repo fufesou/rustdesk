@@ -1,0 +1,54 @@
+name: File drop Flutter session
+on:
+  workflow_call:
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  session:
+    runs-on: windows-2022
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [current, desktop, directory, edge, conflict, file-manager, no-file-permission, no-keyboard, view-only, disabled, '1.2.3', '1.4.6']
+    env:
+      DROP_TARGET: ${{ matrix.target }}
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          persist-credentials: false
+          sparse-checkout: e2e/inbound-drop
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: file-drop-windows
+          path: ${{ runner.temp }}/drop-app
+      - name: Compile shell drag driver
+        shell: cmd
+        run: |
+          call "%ProgramFiles%\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat"
+          cl /nologo /EHsc /std:c++17 /W4 /Fe:drag.exe e2e\inbound-drop\drag.cpp /link ole32.lib user32.lib shell32.lib uuid.lib
+      - name: Verify the official older controlled build
+        if: matrix.target == '1.2.3' || matrix.target == '1.4.6'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $version = $env:DROP_TARGET
+          $hashes = @{
+            '1.2.3' = '23b661d7bc171cd500d5096456905283ffe06479582b62d3bd5066633935d43e'
+            '1.4.6' = '422ce31131e6537ea4f611ebf4a4d1804f28a6f58c83aa05065071c5958f1551'
+          }
+          gh release download $version --repo rustdesk/rustdesk --pattern "rustdesk-$version-x86_64.exe" --output "$env:RUNNER_TEMP/legacy.exe"
+          if ((Get-FileHash "$env:RUNNER_TEMP/legacy.exe").Hash -ne $hashes[$version]) { throw 'Build checksum mismatch' }
+      - name: Perform the controller drop and verify the controlled Explorer folder
+        run: python -u e2e/inbound-drop/session.py
+      - name: Collect encrypted runner screen for failed UI assertions
+        if: failure()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: disposable-view-${{ matrix.target }}
+          path: ${{ runner.temp }}/view.cms
+          retention-days: 1
+          if-no-files-found: warn
