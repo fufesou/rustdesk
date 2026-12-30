@@ -134,7 +134,18 @@ def dismiss_copy_error(client, wait):
     assert button.do_action(0), "Could not dismiss Nautilus copy error"
     wait("Nautilus copy error dismissed", lambda: not cancel() and closed() > before, 5)
     print("Dismissed Nautilus copy error before the next drag")
+    trace = ROOT / "files"
+    after = trace.stat().st_size
     client.stdin.write("dismissed\n")
+    client.stdin.flush()
+
+    def pointer_returned():
+        events = trace.read_bytes()[after:]
+        return re.search(rb"wl_pointer[@#]\d+\.motion\(", events)
+
+    wait("Nautilus pointer motion after the error", pointer_returned, 5)
+    print("Nautilus received pointer motion from the restored peer")
+    client.stdin.write("ready\n")
     client.stdin.flush()
 
 
@@ -157,8 +168,6 @@ def report_drag(name, log):
                r"[@#]\d+\.(enter|leave|start_drag|target|motion|drop|accept|set_actions|action|"
                r"dnd_finished|cancelled|destroy|set_window_geometry|set_parent|set_modal)\(([^)]*)\)")
     for kind, event, args in re.findall(pattern, log):
-        if kind == "wl_pointer" and event == "motion":
-            continue
         detail = "uri-list" if "text/uri-list" in args else re.sub(r"[^0-9., ]", "", args)
         print("Wayland", name, kind, event, detail[:80])
 

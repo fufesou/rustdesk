@@ -3,6 +3,7 @@
 import base64
 import os
 from pathlib import Path
+import re
 import secrets
 import subprocess as sp
 import time
@@ -201,6 +202,7 @@ def run():
     paths = [source / "bundle", source / "blank file.txt"]
     reject_drop(paths, viewer, point)
     win = drag(paths, point)
+    print("Rejection dialog visible after retry", rejection_visible(point))
     wait_for("Nautilus copy", lambda: (DEST / nested).exists() and
              (DEST / nested).stat().st_size == PAYLOAD_SIZE and
              (DEST / "bundle" / "empty").is_dir() and
@@ -221,6 +223,9 @@ if __name__ == "__main__":
     except Exception:
         data = logs()
         print("Application log lines", len(data.splitlines()))
+        print("Nautilus item count", len(list(DEST.rglob("*"))))
+        for trace in data.split("Unhandled Exception:")[1:]:
+            print("Exception frames", re.findall(r"/([a-zA-Z_]+\.dart:\d+)", trace[:1500])[:7])
         for marker in ("handle_peer_info :", "has_file_drop", "Received first video frame",
                        "Connection refused", "Peer exits", "Timeout", "Failed to connect",
                        "GLArea", "Unhandled Exception", "ERROR", "panicked at",

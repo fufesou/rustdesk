@@ -6,7 +6,7 @@ mod wayland_permissions {
         file_drop::{packet, Offer},
         message_proto::{
             file_drop::Union, option_message::BoolOption, permission_info::Permission, FileDrop,
-            LoginRequest, Message, OptionMessage,
+            LoginRequest, Message, MouseEvent, OptionMessage,
         },
     };
     use hbb_common::{
@@ -20,6 +20,7 @@ mod wayland_permissions {
     use std::{env, fs, path::Path};
 
     const POINT: (i32, i32) = (530, 405);
+    const HOVER: (i32, i32) = (600, 480);
     const TIMEOUT_MS: u64 = 15_000;
 
     struct Session {
@@ -168,6 +169,18 @@ mod wayland_permissions {
             ensure!(!mounted()?, "Completed mount still active");
             Ok(())
         }
+
+        async fn hover(&mut self) -> ResultType<()> {
+            let mut msg = Message::new();
+            msg.set_mouse_event(MouseEvent {
+                mask: crate::input::MOUSE_TYPE_MOVE,
+                x: HOVER.0,
+                y: HOVER.1,
+                ..Default::default()
+            });
+            self.peer.send(&msg).await?;
+            Ok(())
+        }
     }
 
     #[tokio::test]
@@ -189,6 +202,11 @@ mod wayland_permissions {
             ensure!(
                 dialogs.next_line().await?.as_deref() == Some("dismissed"),
                 "Copy dialog still open"
+            );
+            session.hover().await?;
+            ensure!(
+                dialogs.next_line().await?.as_deref() == Some("ready"),
+                "Nautilus did not receive the pointer"
             );
             fs::write(root.join(&restored), restored.as_bytes())?;
             session.copy(&root.join(&restored)).await?;
