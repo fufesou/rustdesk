@@ -8,7 +8,7 @@ import subprocess as sp
 import gi
 
 gi.require_version("Atspi", "2.0")
-from gi.repository import Atspi
+from gi.repository import Atspi, GLib
 from wayland import ROOT, SOCKET, offer, verify, wait_for
 
 HOST = dict(os.environ, DISPLAY=os.environ["HOST_DISPLAY"], XAUTHORITY=os.environ["HOST_AUTH"])
@@ -121,9 +121,15 @@ def connect(viewer, password):
 def dismiss_copy_error(client, wait):
     def cancel():
         assert client.poll() is None, "Permission test stopped before Nautilus recovery"
-        return next((c for c in controls("nautilus")
-                     if c.get_role() == Atspi.Role.PUSH_BUTTON and c.get_name() == "Cancel"
-                     and c.get_state_set().contains(Atspi.StateType.SHOWING)), None)
+        try:
+            return next((c for c in controls("nautilus")
+                         if c.get_role() == Atspi.Role.PUSH_BUTTON and c.get_name() == "Cancel"
+                         and c.get_state_set().contains(Atspi.StateType.SHOWING)), None)
+        except GLib.Error as error:
+            if error.domain != "atspi_error" or not error.message.startswith("Object does not exist at path"):
+                raise
+            print("Nautilus removed an accessible object during the search, checking the live tree again")
+            return None
 
     def closed():
         log = (ROOT / "files").read_text(errors="replace")
