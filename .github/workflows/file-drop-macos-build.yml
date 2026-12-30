@@ -4,6 +4,9 @@ on:
     branches: [e2e/flutter-unix-file-drop]
     paths:
       - .github/workflows/file-drop-macos-build.yml
+      - .github/workflows/file-drop-macos-session.yml
+      - e2e/unix-drop/mac_drag.swift
+      - e2e/unix-drop/mac_session.py
       - src/**
       - flutter/**
       - libs/clipboard/src/**
@@ -90,3 +93,6 @@ jobs:
         timeout-minutes: 1
         run: |
           cargo test --locked --lib -p rustdesk --features "$FEATURES" -- server::connection::test::retina ui_cm_interface::tests::manager_closes_only_without_a_session --exact
+  verify:
+    needs: build
+    uses: ./.github/workflows/file-drop-macos-session.yml
