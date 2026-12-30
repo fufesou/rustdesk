@@ -1,4 +1,4 @@
-name: Compare desktop positions on the same Windows binary
+name: File drop Windows Flutter build
 on:
   push:
     branches: [e2e/flutter-unix-file-drop]
@@ -23,7 +23,6 @@ env:
 
 jobs:
   bridge:
-    if: false
     uses: ./.github/workflows/bridge.yml
   windows:
     needs: bridge
@@ -156,4 +155,5 @@ jobs:
           retention-days: 1
           if-no-files-found: error
   verify:
+    needs: windows
     uses: ./.github/workflows/file-drop-app.yml
