@@ -93,8 +93,9 @@ def layout():
     geom = dict(kv.split("=") for kv in
                 command("xdotool", "getwindowgeometry", "--shell", viewer).splitlines())
     print("Remote window", geom["WIDTH"], geom["HEIGHT"], flush=True)
-    return (int(geom["X"]) + int(geom["WIDTH"]) // 4,
-            int(geom["Y"]) + int(geom["HEIGHT"]) * 11 // 20)
+    point = (int(geom["X"]) + int(geom["WIDTH"]) // 4,
+             int(geom["Y"]) + int(geom["HEIGHT"]) * 11 // 20)
+    return viewer, point
 
 
 def drag(paths, point):
@@ -132,6 +133,40 @@ def drag(paths, point):
     return win
 
 
+def rejection_visible():
+    gi.require_version("Atspi", "2.0")
+    from gi.repository import Atspi
+
+    def contains_error(node):
+        if not node:
+            return False
+        name = node.get_name() or ""
+        if "Drop files onto a file manager window" in name or "File manager refused the drop" in name:
+            return True
+        return any(contains_error(node.get_child_at_index(i)) for i in range(node.get_child_count()))
+
+    return contains_error(Atspi.get_desktop(0))
+
+
+def reject_drop(paths, viewer, point):
+    # Cover the remote folder with a window that does not accept file drops.
+    cover = Gtk.Window()
+    cover.set_accept_focus(False)
+    cover.set_keep_above(True)
+    cover.set_default_size(WIDTH // 2, HEIGHT * 3 // 4)
+    cover.move(WIDTH // 4, HEIGHT // 4)
+    cover.show_all()
+    win = drag(paths, point)
+    wait_for("file drop rejection dialog", rejection_visible)
+    assert not any(DEST.iterdir())
+    assert "rustdesk-drop-" not in Path("/proc/self/mountinfo").read_text()
+    win.destroy()
+    cover.destroy()
+    command("xdotool", "windowactivate", "--sync", viewer, "key", "Return")
+    wait_for("dismissed rejection dialog", lambda: not rejection_visible())
+    print("Verified a refused drop and mount cleanup before retrying", flush=True)
+
+
 def run():
     assert os.environ["GITHUB_ACTIONS"] == "true"
     assert HOME.is_relative_to(os.environ["RUNNER_TEMP"])
@@ -154,7 +189,10 @@ def run():
     wait_for("connection manager", lambda: sp.run(
         ["pgrep", "-f", r"/rustdesk --cm$"], stdout=sp.DEVNULL).returncode == 0)
     print("Login, connection manager, drop capability and first video frame verified", flush=True)
-    win = drag([source / "bundle", source / "blank file.txt"], layout())
+    viewer, point = layout()
+    paths = [source / "bundle", source / "blank file.txt"]
+    reject_drop(paths, viewer, point)
+    win = drag(paths, point)
     wait_for("Nautilus copy", lambda: (DEST / nested).exists() and
              (DEST / nested).stat().st_size == PAYLOAD_SIZE and
              (DEST / "bundle" / "empty").is_dir() and
@@ -163,6 +201,8 @@ def run():
     assert (source / nested).read_bytes() == data
     assert not any((DEST / "bundle" / "empty").iterdir())
     assert (DEST / "blank file.txt").read_bytes() == b""
+    assert logs().count("handle_peer_info :") == 1, "Viewer reconnected after rejection"
+    print("Verified successful retry in the same Flutter session", flush=True)
     win.destroy()
     print("Verified Flutter session, Unicode, empty directory and file,", len(data), "bytes")
 
