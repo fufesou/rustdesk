@@ -10,7 +10,8 @@ setbuf(stdout, nil)
 let app = NSApplication.shared
 let base = URL(fileURLWithPath: FileManager.default.currentDirectoryPath, isDirectory: true)
 let dest = base.appendingPathComponent("rd-mac-live-drop", isDirectory: true)
-let selection = CommandLine.arguments.contains("--second") ? ["second"] : ["bundle", "blank file.txt"]
+let second = CommandLine.arguments.contains("--second")
+let selection = second ? ["second"] : ["bundle", "blank file.txt"]
 let finder = "com.apple.finder"
 let rustdesk = "com.carriez.rustdesk"
 
@@ -138,39 +139,37 @@ func placeHome(_ viewer: AXUIElement) throws {
     }
 }
 
-func layout(_ size: CGSize) throws -> (drop: CGPoint, target: CGPoint) {
-    guard AXIsProcessTrusted(), NSWorkspace.shared.open(dest) else { throw Failure.access }
+func layout(_ size: CGSize) throws -> CGPoint {
+    guard AXIsProcessTrusted(), second || NSWorkspace.shared.open(dest) else { throw Failure.access }
     let folder = try window(finder, title: dest.lastPathComponent)
     let viewer = try window(rustdesk, title: "127.0.0.1")
-    let half = floor(size.width / 2)
-    let frame = CGRect(x: 0, y: 50, width: half, height: size.height - 130)
-    try placeHome(viewer)
-    try place(folder, frame: frame)
-    try place(viewer, frame: frame.offsetBy(dx: half, dy: 0))
-    let second = CommandLine.arguments.contains("--second")
+    if !second {
+        let frame = CGRect(x: 0, y: 50, width: floor(size.width / 2), height: size.height - 130)
+        try placeHome(viewer)
+        try place(folder, frame: frame)
+        try place(viewer, frame: frame.offsetBy(dx: frame.width, dy: 0))
+    }
     let target = CGPoint(x: floor(size.width * (second ? 0.21 : 0.34)), y: floor(size.height * 0.695))
     let deadline = Date().addingTimeInterval(8)
-    var source = CGPoint.zero
     repeat {
         let rect = try bounds(viewer)
         let scale = rect.width / size.width
         let tabHeight: CGFloat = 28
-        source = CGPoint(x: rect.minX + target.x * scale, y: rect.midY + tabHeight / 2 + (target.y - size.height / 2) * scale)
+        let source = CGPoint(x: rect.minX + target.x * scale, y: rect.midY + tabHeight / 2 + (target.y - size.height / 2) * scale)
         if owner(source) == rustdesk && owner(target) == finder {
             print("Display", size, "Finder", try bounds(folder), "Flutter", rect)
             try verifyVideo(source, target: target, height: size.height)
-            return (source, target)
+            return source
         }
         RunLoop.current.run(until: Date().addingTimeInterval(0.1))
     } while Date() < deadline
     throw Failure.placement
 }
 
+let started = DispatchSemaphore(value: 0)
 final class FileSource: NSView, NSDraggingSource {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-    override func mouseDown(with event: NSEvent) {}
-
-    override func mouseDragged(with event: NSEvent) {
+    override func mouseDown(with event: NSEvent) {
         let items = selection.map { name -> NSDraggingItem in
             let url = base.appendingPathComponent("rd-mac-source").appendingPathComponent(name)
             let item = NSDraggingItem(pasteboardWriter: url as NSURL)
@@ -181,8 +180,11 @@ final class FileSource: NSView, NSDraggingSource {
         session.animatesToStartingPositionsOnCancelOrFail = false
     }
 
-    func draggingSession(_ session: NSDraggingSession,
-                         sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation { .copy }
+    func draggingSession(_ session: NSDraggingSession, willBeginAt point: NSPoint) {
+        started.signal()
+    }
+
+    func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation { .copy }
 
     func draggingSession(_ session: NSDraggingSession, endedAt point: NSPoint, operation: NSDragOperation) {
         print("AppKit drag completed", point, "copy", operation.contains(.copy))
@@ -198,9 +200,9 @@ func post(_ type: CGEventType, _ point: CGPoint) throws {
 }
 
 func gesture(from origin: CGPoint, to drop: CGPoint) throws {
-    let board = NSPasteboard(name: .drag)
     try post(.mouseMoved, origin)
     try post(.leftMouseDown, origin)
+    guard started.wait(timeout: .now() + 10) == .success else { throw Failure.source }
     let steps = 24
     for i in 1...steps {
         Thread.sleep(forTimeInterval: 0.05)
@@ -210,7 +212,7 @@ func gesture(from origin: CGPoint, to drop: CGPoint) throws {
         try post(.leftMouseDragged, point)
     }
     Thread.sleep(forTimeInterval: 0.25)
-    let count = board.pasteboardItems?.filter { $0.types.contains(.fileURL) }.count
+    let count = NSPasteboard(name: .drag).pasteboardItems?.filter { $0.types.contains(.fileURL) }.count
     reportWindow("release", drop)
     let placed = owner(drop) == rustdesk
     try post(.leftMouseUp, drop)
@@ -267,8 +269,7 @@ let panel = NSPanel(contentRect: .zero, styleMask: .nonactivatingPanel, backing:
 func start() throws {
     if CommandLine.arguments.contains("--close") { try clickClose(); exit(0) }
     guard let screen = NSScreen.screens.first else { throw Failure.source }
-    let (drop, target) = try layout(screen.frame.size)
-    reportWindow("target", target)
+    let drop = try layout(screen.frame.size)
     // Start outside the viewer so the loopback client cannot forward the initial pointer move.
     let origin = CGPoint(x: screen.frame.width * 0.28, y: screen.frame.height * 0.25)
     let frame = CGRect(x: origin.x - 50, y: screen.frame.height - origin.y - 30, width: 100, height: 60)
@@ -284,7 +285,6 @@ func start() throws {
         if color.blueComponent > 0.9 && color.redComponent < 0.1 { break }
         if Date() >= deadline { throw Failure.source }
     } while true
-    print("Verified independent AppKit drag source", origin)
     DispatchQueue.global().async {
         do { try gesture(from: origin, to: drop) }
         catch { print("Pointer gesture failed", error); exit(1) }
