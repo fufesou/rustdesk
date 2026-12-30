@@ -46,6 +46,7 @@ jobs:
       - name: Checkout source code
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
         with:
+          ref: ${{ github.workflow == 'File drop macOS Flutter build' && 'c3ba6f9b8e82266c839e86d104966ec568eb5f5f' || github.sha }}
           persist-credentials: false
           submodules: recursive
 
