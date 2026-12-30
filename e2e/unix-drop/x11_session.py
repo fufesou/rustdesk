@@ -3,7 +3,6 @@
 import base64
 import os
 from pathlib import Path
-import re
 import secrets
 import subprocess as sp
 import sys
@@ -116,7 +115,6 @@ def layout():
     geom = dict(kv.split("=") for kv in
                 controller("xdotool", "getwindowgeometry", "--shell", viewer).splitlines())
     print("Remote window", geom["WIDTH"], geom["HEIGHT"], flush=True)
-    print("Remote origin", geom["X"], geom["Y"])
     point = (int(geom["X"]) + int(geom["WIDTH"]) // 4,
              int(geom["Y"]) + int(geom["HEIGHT"]) * 11 // 20)
     return Viewer(viewer, point, display.get_default_screen())
@@ -137,7 +135,6 @@ def drag(paths, point):
                            [Gtk.TargetEntry.new("text/uri-list", 0, 0)],
                            Gdk.DragAction.COPY)
     button.connect("drag-data-get", provide)
-    button.connect("drag-begin", lambda *_: print("GTK drag began", flush=True))
     ended = []
     button.connect("drag-end", lambda *_: ended.append(True))
     win.move(16, 10)
@@ -151,7 +148,6 @@ def drag(paths, point):
     moves = ["mousemove", str(x + 30), str(y + 30), "mousedown", "1"]
     for u, v in [(x + 55, y + 44), (a - 25, b - 24), (a, b)]:
         moves += ["sleep", "0.25", "mousemove", str(u), str(v)]
-    print("GTK gesture", (x, y), point, flush=True)
     proc = sp.Popen(["xdotool", *moves, "sleep", "0.3", "mouseup", "1"])
     wait_for("pointer release", lambda: proc.poll() is not None)
     assert proc.returncode == 0
@@ -234,7 +230,6 @@ def run():
     paths = [source / "bundle", source / "blank file.txt"]
     reject_drop(paths, viewer)
     controller_drag(paths, viewer)
-    print("Rejection dialog visible after retry", rejection_visible(viewer))
     wait_for("Nautilus copy", lambda: (DEST / nested).exists() and
              (DEST / nested).stat().st_size == PAYLOAD_SIZE and
              (DEST / "bundle" / "empty").is_dir() and
@@ -258,9 +253,6 @@ if __name__ == "__main__":
     except Exception:
         data = logs()
         print("Application log lines", len(data.splitlines()))
-        print("Nautilus item count", len(list(DEST.rglob("*"))))
-        for trace in data.split("Unhandled Exception:")[1:]:
-            print("Exception frames", re.findall(r"/([a-zA-Z_]+\.dart:\d+)", trace[:1500])[:7])
         for marker in ("handle_peer_info :", "has_file_drop", "Received first video frame",
                        "Connection refused", "Peer exits", "Timeout", "Failed to connect",
                        "GLArea", "Unhandled Exception", "ERROR", "panicked at",
@@ -268,9 +260,3 @@ if __name__ == "__main__":
                        "Failed to mount", "File drop IPC failed"):
             print(marker, data.count(marker))
         raise
-    finally:
-        for line in logs().splitlines():
-            stage = line.partition("RDTRACE ")[2]
-            if re.fullmatch(r"(source|controller|destination) -?\d+ -?\d+|event [a-zA-Z0-9= ]+|"
-                            r"canvas Offset\([-0-9., ]+\) hit=\w+|error [A-Za-z ]{1,60}", stage):
-                print("RDTRACE", stage)
