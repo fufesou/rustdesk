@@ -245,25 +245,16 @@ func clickClose() throws {
     let viewer = try window(rustdesk, title: "127.0.0.1")
     let frame = try bounds(viewer)
     let point = try closeButton(frame)
-    guard owner(point) == rustdesk else { throw Failure.placement }
     func visible() throws -> Bool {
         guard let windows = CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID) as? [[String: Any]]
         else { throw Failure.window }
         return windows.contains { ($0[kCGWindowName as String] as? String)?.contains("127.0.0.1") == true }
     }
     guard try visible() else { throw Failure.window }
-    let title = CGPoint(x: frame.maxX - 100, y: frame.minY + 14)
-    guard owner(title) == rustdesk else { throw Failure.placement }
-    try post(.mouseMoved, title)
-    try post(.leftMouseDown, title)
-    Thread.sleep(forTimeInterval: 0.12)
-    try post(.leftMouseUp, title)
-    RunLoop.current.run(until: Date().addingTimeInterval(0.5))
-    print("Viewer main after title click", attribute(viewer, kAXMainAttribute) as? Bool == true)
     try post(.mouseMoved, point)
     RunLoop.current.run(until: Date().addingTimeInterval(0.5))
     reportWindow("toolbar", point)
-    print("Button after hover", try sample(CGPoint(x: point.x + 10, y: point.y)))
+    guard owner(point) == rustdesk else { throw Failure.placement }
     try post(.leftMouseDown, point)
     Thread.sleep(forTimeInterval: 0.12)
     try post(.leftMouseUp, point)
@@ -274,7 +265,6 @@ func clickClose() throws {
         RunLoop.current.run(until: Date().addingTimeInterval(0.2))
     }
     reportWindow("after click", point)
-    print("Viewer still visible after close", attribute(viewer, kAXMainAttribute) as? Bool == true)
     throw Failure.window
 }
 
@@ -287,7 +277,6 @@ func start() throws {
     reportWindow("start", drop)
     reportWindow("target", target)
     guard owner(drop) == rustdesk else { throw Failure.placement }
-    if CommandLine.arguments.contains("--before") { return }
     try gesture(from: origin, to: drop)
 }
 
