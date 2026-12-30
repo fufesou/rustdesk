@@ -157,3 +157,6 @@ if __name__ == "__main__":
                        "Could not start Finder drop", "Unhandled Exception", "ERROR"):
             print(marker, data.count(marker))
         raise
+    finally:
+        for line in [s for s in logs().splitlines() if "RDTRACE " in s][-35:]:
+            print(line[line.index("RDTRACE "):])
