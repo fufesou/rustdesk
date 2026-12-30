@@ -1,0 +1,131 @@
+import AppKit
+import ApplicationServices
+
+guard ProcessInfo.processInfo.environment["GITHUB_ACTIONS"] == "true" else { exit(2) }
+let app = NSApplication.shared
+let base = URL(fileURLWithPath: FileManager.default.currentDirectoryPath, isDirectory: true)
+let dest = base.appendingPathComponent("rd-mac-live-drop", isDirectory: true)
+let finder = "com.apple.finder"
+let rustdesk = "com.carriez.rustdesk"
+
+enum Failure: Error { case access, window, placement, source, pointer }
+
+func attribute(_ element: AXUIElement, _ key: String) -> CFTypeRef? {
+    var result: CFTypeRef?
+    guard AXUIElementCopyAttributeValue(element, key as CFString, &result) == .success else { return nil }
+    return result
+}
+
+func window(_ id: String, title: String) throws -> AXUIElement {
+    let deadline = Date().addingTimeInterval(10)
+    while Date() < deadline {
+        for process in NSRunningApplication.runningApplications(withBundleIdentifier: id) {
+            let app = AXUIElementCreateApplication(process.processIdentifier)
+            guard let windows = attribute(app, kAXWindowsAttribute) as? [AXUIElement] else { continue }
+            for win in windows {
+                if let name = attribute(win, kAXTitleAttribute) as? String, name.contains(title) {
+                    return win
+                }
+            }
+        }
+        RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+    }
+    print("Window not found", id)
+    throw Failure.window
+}
+
+func place(_ win: AXUIElement, frame: CGRect) throws {
+    var origin = frame.origin, size = frame.size
+    guard let dimensions = AXValueCreate(.cgSize, &size), let point = AXValueCreate(.cgPoint, &origin),
+          AXUIElementSetAttributeValue(win, kAXSizeAttribute as CFString, dimensions) == .success,
+          AXUIElementSetAttributeValue(win, kAXPositionAttribute as CFString, point) == .success,
+          AXUIElementPerformAction(win, kAXRaiseAction as CFString) == .success
+    else { throw Failure.placement }
+}
+
+func bounds(_ win: AXUIElement) throws -> CGRect {
+    var origin = CGPoint.zero, size = CGSize.zero
+    guard let pos = attribute(win, kAXPositionAttribute), let dimensions = attribute(win, kAXSizeAttribute),
+          AXValueGetValue(pos as! AXValue, .cgPoint, &origin),
+          AXValueGetValue(dimensions as! AXValue, .cgSize, &size)
+    else { throw Failure.placement }
+    return CGRect(origin: origin, size: size)
+}
+
+func hit(_ point: CGPoint, _ id: String) -> Bool {
+    var result: AXUIElement?
+    var pid: pid_t = 0
+    let system = AXUIElementCreateSystemWide()
+    guard AXUIElementCopyElementAtPosition(system, Float(point.x), Float(point.y), &result) == .success,
+          let element = result, AXUIElementGetPid(element, &pid) == .success else { return false }
+    return NSRunningApplication(processIdentifier: pid)?.bundleIdentifier == id
+}
+
+func layout(_ size: CGSize) throws -> CGPoint {
+    guard AXIsProcessTrusted(), NSWorkspace.shared.open(dest) else { throw Failure.access }
+    let folder = try window(finder, title: dest.lastPathComponent)
+    let viewer = try window(rustdesk, title: "127.0.0.1")
+    let half = floor(size.width / 2)
+    let frame = CGRect(x: 0, y: 50, width: half, height: size.height - 130)
+    try place(folder, frame: frame)
+    try place(viewer, frame: frame.offsetBy(dx: half, dy: 0))
+    let rect = try bounds(viewer)
+    print("Display", size, "Finder", try bounds(folder), "Flutter", rect)
+    let source = CGPoint(x: rect.minX + rect.width * 0.34, y: rect.minY + rect.height * 0.55)
+    let target = CGPoint(x: size.width * 0.34, y: size.height * 0.55)
+    guard hit(source, rustdesk), hit(target, finder) else { throw Failure.placement }
+    return source
+}
+
+final class FileSource: NSObject, NSDraggingSource {
+    let panel = NSPanel(contentRect: .zero, styleMask: .nonactivatingPanel, backing: .buffered, defer: false)
+
+    func event(_ type: NSEvent.EventType) -> NSEvent {
+        NSEvent.mouseEvent(with: type, location: CGPoint(x: 5, y: 5), modifierFlags: [],
+                           timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: panel.windowNumber,
+                           context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
+    }
+
+    func start() throws {
+        guard let screen = NSScreen.screens.first, let view = panel.contentView else { throw Failure.source }
+        let point = try layout(screen.frame.size)
+        let frame = CGRect(x: point.x - 5, y: screen.frame.height - point.y - 5, width: 10, height: 10)
+        panel.setFrame(frame, display: true)
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hasShadow = false
+        panel.ignoresMouseEvents = true
+        panel.orderFrontRegardless()
+        let items = ["bundle", "blank file.txt"].map { name -> NSDraggingItem in
+            let url = base.appendingPathComponent("files").appendingPathComponent(name)
+            let item = NSDraggingItem(pasteboardWriter: url as NSURL)
+            item.setDraggingFrame(view.bounds, contents: NSImage(size: view.bounds.size))
+            return item
+        }
+        guard CGWarpMouseCursorPosition(point) == .success else { throw Failure.pointer }
+        let session = view.beginDraggingSession(with: items, event: event(.leftMouseDown), source: self)
+        session.animatesToStartingPositionsOnCancelOrFail = false
+    }
+
+    func draggingSession(_ session: NSDraggingSession,
+                         sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation { .copy }
+
+    func draggingSession(_ session: NSDraggingSession, willBeginAt point: NSPoint) {
+        DispatchQueue.main.async {
+            app.postEvent(self.event(.leftMouseDragged), atStart: false)
+            app.postEvent(self.event(.leftMouseUp), atStart: false)
+        }
+    }
+
+    func draggingSession(_ session: NSDraggingSession, endedAt point: NSPoint, operation: NSDragOperation) {
+        print("AppKit drag completed", point, "copy", operation.contains(.copy))
+        exit(operation.contains(.copy) ? 0 : 3)
+    }
+}
+
+let source = FileSource()
+DispatchQueue.main.async {
+    do { try source.start() }
+    catch { print("Mac drop failed", error); exit(1) }
+}
+app.run()
