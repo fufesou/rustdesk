@@ -13,7 +13,7 @@ jobs:
       fail-fast: false
       matrix:
         target: [desktop]
-        position: [original, upper, parked]
+        position: [original, upper, manager]
         trial: [1, 2]
     env:
       DROP_TARGET: ${{ matrix.target }}

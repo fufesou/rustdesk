@@ -5,6 +5,14 @@
 #include <cstdio>
 #include <cstdlib>
 
+static void report_desktop(const wchar_t* stage) {
+    WCHAR upper[120] = {}, original[120] = {}, front[120] = {};
+    GetClassNameW(WindowFromPoint({353, 289}), upper, ARRAYSIZE(upper));
+    GetClassNameW(WindowFromPoint({353, 435}), original, ARRAYSIZE(original));
+    GetClassNameW(GetForegroundWindow(), front, ARRAYSIZE(front));
+    wprintf(L"Desktop %ls upper=%ls original=%ls foreground=%ls\n", stage, upper, original, front);
+}
+
 class Source final : public IDropSource {
  public:
     Source(POINT destination, HWND viewer) : destination_(destination), viewer_(viewer) {}
@@ -41,6 +49,7 @@ class Source final : public IDropSource {
             Sleep(5);
         }
         wprintf(L"Last pre-drop pointer %ld, %ld\n", observed.x, observed.y);
+        report_desktop(L"before-drop");
         return DRAGDROP_S_DROP;
     }
     HRESULT STDMETHODCALLTYPE GiveFeedback(DWORD effect) override {
@@ -110,12 +119,14 @@ int wmain(int argc, wchar_t** argv) {
     // Capture the pointer as an actual drag source does. The viewer and the
     // controlled desktop share a pointer on this single-machine fixture.
     HWND origin = capture_source();
+    report_desktop(L"before-drag");
     if (!origin || GetCapture() != origin) return 7;
     if (!SetCursorPos(10, 10) || !PostThreadMessageW(GetCurrentThreadId(),
             WM_MOUSEMOVE, MK_LBUTTON, MAKELPARAM(10,10))) return 5;
     Source source(pt, viewer);
     DWORD effect = 0;
     hr = DoDragDrop(object, &source, DROPEFFECT_COPY, &effect);
+    report_desktop(L"after-drop");
     DestroyWindow(origin);
     object->Release();
     OleUninitialize();
