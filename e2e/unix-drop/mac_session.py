@@ -3,6 +3,7 @@
 import base64
 import os
 from pathlib import Path
+import re
 import secrets
 import socket
 import subprocess as sp
@@ -102,13 +103,30 @@ def verify():
     wait_for("Finder promises", lambda: (dest / nested).is_file() and (dest / "blank file.txt").is_file())
     assert connected() and clipboard_count() == before
 
+    match = re.search(r"RD_FILE_LIMIT soft=(\d+) hard=(\d+)", logs())
+    assert match, "The viewer did not report RLIMIT_NOFILE"
+    soft, hard = map(int, match.groups())
+    maximum_files = 16_384 - 1
+    count = min(soft, maximum_files)
+    print("Live Mac viewer RLIMIT_NOFILE", soft, hard, "folder files", count)
     second = Path("second/another.txt")
     data = b"Second drop on the same connection"
     (source / second).parent.mkdir()
     (source / second).write_bytes(data)
+    for i in range(count - 1):
+        (source / "second" / str(i)).touch()
     assert not (dest / second).exists()
     sp.run([LAB / "mac-drag", "--second"], timeout=60, check=True)
-    wait_for("second Finder promise", lambda: (dest / second).is_file())
+    error = "RD_FILE_LIMIT EMFILE"
+    wait_for("macOS folder result", lambda: (dest / second).is_file() or error in logs(), 90)
+    assert connected() and clipboard_count() == before
+    if error in logs():
+        assert not (dest / "second").exists()
+        assert (source / second).read_bytes() == data
+        print("Observed EMFILE before delivery, intact source and live session", count)
+        raise AssertionError("Viewer ran out of descriptors within the advertised entry limit")
+    assert len(list((dest / "second").iterdir())) == count
+    print("Verified Mac viewer delivered a directory of", count, "files")
     assert (source / second).read_bytes() == (dest / second).read_bytes() == data
     assert clipboard_count() == before
     assert logs().count("handle_peer_info :") == 1, "Viewer reconnected between drops"
