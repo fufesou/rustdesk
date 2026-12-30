@@ -41,9 +41,15 @@ jobs:
           lab=$(mktemp -d "$RUNNER_TEMP/mac-drop-XXXXXXXX")
           ditto -x -k "$RUNNER_TEMP/RustDesk.zip" "$lab"
           app="$lab/RustDesk.app"
-          file "$app/Contents/MacOS/RustDesk"
-          codesign --verify --strict --deep "$app" || echo "App signature validation failed"
-          otool -L "$app/Contents/Frameworks/liblibrustdesk.dylib" | awk '/@rpath|\/usr\/local|\/opt\//'
+          codesign --verify --strict --deep "$app"
+          # The debug runner links Cargo's absolute output path, even with the library embedded.
+          core="$app/Contents/Frameworks/liblibrustdesk.dylib"
+          linked=$(otool -L "$app/Contents/MacOS/"RustDesk* | awk '/\/liblibrustdesk\.dylib / {print $1}')
+          echo "Debug core reference $linked"
+          test "$linked" = "$GITHUB_WORKSPACE/target/debug/deps/liblibrustdesk.dylib"
+          test "$(otool -D "$core" | tail -n1)" = "$linked"
+          mkdir -p "$(dirname "$linked")"
+          ln -s "$core" "$linked"
           swiftc -swift-version 5 e2e/unix-drop/mac_drag.swift -o "$lab/mac-drag"
           cd "$lab"
           python3 -u "$GITHUB_WORKSPACE/e2e/unix-drop/mac_session.py"
