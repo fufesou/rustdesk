@@ -1,0 +1,73 @@
+name: Older Flutter controllers with the new drop capability
+on:
+  push:
+    branches: [e2e/flutter-unix-file-drop]
+    paths: [.github/workflows/file-drop-legacy-controller.yml]
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  legacy:
+    runs-on: windows-2022
+    timeout-minutes: 6
+    strategy:
+      fail-fast: false
+      matrix:
+        version: ['1.2.3', '1.4.6']
+    env:
+      DROP_TARGET: ${{ matrix.version }}
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          sparse-checkout: e2e/inbound-drop
+          persist-credentials: false
+      - name: Select the tested Windows build on this branch
+        shell: bash
+        id: build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          endpoint="repos/$GITHUB_REPOSITORY/actions/workflows/file-drop-build.yml/runs"
+          run=$(gh api "$endpoint?event=push&branch=$GITHUB_REF_NAME&status=success&per_page=1" --jq '.workflow_runs[0]')
+          echo "Windows build $(jq -r .head_sha <<<"$run")"
+          echo "id=$(jq -er '.id' <<<"$run")" >> "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: file-drop-windows
+          github-token: ${{ github.token }}
+          run-id: ${{ steps.build.outputs.id }}
+          path: ${{ runner.temp }}/drop-app
+      - name: Verify official controller checksum
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $version = $env:DROP_TARGET
+          $hashes = @{
+            '1.2.3' = '23b661d7bc171cd500d5096456905283ffe06479582b62d3bd5066633935d43e'
+            '1.4.6' = '422ce31131e6537ea4f611ebf4a4d1804f28a6f58c83aa05065071c5958f1551'
+          }
+          gh release download $version --repo rustdesk/rustdesk --pattern "rustdesk-$version-x86_64.exe" --output "$env:RUNNER_TEMP/legacy.exe"
+          if ((Get-FileHash "$env:RUNNER_TEMP/legacy.exe").Hash -ne $hashes[$version]) { throw 'Build checksum mismatch' }
+      - name: Verify the older client receives the new peer information and keeps its viewer
+        working-directory: e2e/inbound-drop
+        shell: python
+        run: |
+          import os, secrets, sys, time
+          sys.path.insert(0, os.getcwd())
+          import session
+          password = secrets.token_hex(12)
+          session.configure(password)
+          server = session.start(session.APP, "--server")
+          time.sleep(4)
+          assert server.poll() is None
+          client = session.start(session.HOST, "--connect", "127.0.0.1:21118", "--password", password)
+          session.wait_for("new capability", lambda: any(
+              "has_file_drop" in line and "handle_peer_info :" in line
+              for line in session.logs().splitlines()), timeout=50)
+          viewer = session.wait_for("legacy viewer", session.remote)
+          time.sleep(5)
+          assert server.poll() is None and session.USER.IsWindowVisible(viewer)
+          assert "Peer exits" not in session.logs()
+          print("Accepted the capability and retained the window in", session.MODE)
