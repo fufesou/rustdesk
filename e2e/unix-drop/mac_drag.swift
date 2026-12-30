@@ -218,15 +218,7 @@ func gesture(from origin: CGPoint, to drop: CGPoint) throws {
     print("Finder drag pasteboard changed", initial != board.changeCount)
     print("Finder file URL count", board.pasteboardItems?.filter { $0.types.contains(.fileURL) }.count ?? 0)
     reportWindow("release", drop)
-    let sent = board.changeCount
     try post(.leftMouseUp, drop)
-    let deadline = Date().addingTimeInterval(6)
-    while Date() < deadline && board.changeCount == sent {
-        RunLoop.current.run(until: Date().addingTimeInterval(0.1))
-    }
-    print("Drag board after release", board.changeCount - sent,
-          "promises", board.availableType(from: NSFilePromiseReceiver.readableDraggedTypes.map { .init($0) }) != nil)
-    if let point = CGEvent(source: nil)?.location { reportWindow("cursor", point) }
 }
 
 func start() throws {
@@ -238,7 +230,6 @@ func start() throws {
     reportWindow("target", target)
     guard owner(drop) == rustdesk else { throw Failure.placement }
     try gesture(from: origin, to: drop)
-    reportWindow("target after drag", target)
 }
 
 DispatchQueue.main.async {

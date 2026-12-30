@@ -3,7 +3,6 @@
 import base64
 import os
 from pathlib import Path
-import re
 import secrets
 import socket
 import subprocess as sp
@@ -127,8 +126,6 @@ if __name__ == "__main__":
         data = logs()
         print("Application log lines", len(data.splitlines()))
         print("Destination entries", len(list((LAB / "rd-mac-live-drop").rglob("*"))))
-        for name in ["bundle", "blank file.txt"]:
-            print("Item on desktop", name, (Path.home() / "Desktop" / name).exists())
         for marker in ("handle_peer_info :", "has_file_drop", "Received first video frame",
                        "handled by uni links:", "ipc to connection manager exit", "conn_id: ",
                        "No main window app found", "Failed to connect to connection manager",
@@ -138,13 +135,3 @@ if __name__ == "__main__":
                        "Could not start Finder drop", "Unhandled Exception", "ERROR"):
             print(marker, data.count(marker))
         raise
-    finally:
-        allowed = (r"registered|ffi|prepared|sent|failure|reply|server|ipc|manager|authorized (?:true|false)|"
-                   r"respond|cancel|returned|read|start|finder|panel|dragged|ended|completed|"
-                   r"controller -?\d+ -?\d+|canvas Offset\([-0-9., ]+\) hit=(?:true|false)|"
-                   r"event selected=(?:true|false) blocked=(?:true|false) count=\d+ allowed=(?:true|false)|"
-                   r"result (?:ok|[A-Za-z ]{1,70})")
-        for line in logs().splitlines():
-            stage = line.partition("RDTRACE ")[2]
-            if stage and re.fullmatch(allowed, stage):
-                print("RDTRACE", stage)
