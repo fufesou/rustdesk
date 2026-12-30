@@ -4,6 +4,7 @@ import base64
 import os
 from pathlib import Path
 import secrets
+import socket
 import subprocess as sp
 import sys
 import time
@@ -76,7 +77,7 @@ def server_ready(server):
     return listening()
 
 
-def verify():
+def verify(manager):
     source = LAB / "rd-mac-source"
     dest = LAB / "rd-mac-live-drop"
     dest.mkdir()
@@ -86,7 +87,19 @@ def verify():
     (source / nested).write_bytes(content)
     (source / "blank file.txt").write_bytes(b"")
     sp.run([LAB / "mac-drag"], timeout=60, check=True)
-    wait_for("Finder promises", lambda: (dest / nested).is_file() and (dest / "blank file.txt").is_file())
+    report = LAB / "manager.sample"
+    observer = sp.Popen(["sample", str(manager.pid), "10", "50", "-file", report],
+                        stdout=sp.DEVNULL, stderr=sp.DEVNULL)
+    try:
+        wait_for("Finder promises", lambda: (dest / nested).is_file() and (dest / "blank file.txt").is_file())
+    finally:
+        print("Manager probe", observer.wait(timeout=30), "state", manager.poll())
+        if report.is_file():
+            data = report.read_text(errors="replace")
+            for marker in ("RDFinderDrop", "rd_finder_drop", "waitForPromises", "waitUntilDate:",
+                           "filePromiseProvider:", "writeItem:", "file_drop::Reader", "recv_timeout",
+                           "NSDraggingSession", "file_drop::native", "send_raw", "NSDragManager"):
+                print("Stage", marker, data.count(marker))
     assert (source / nested).read_bytes() == content
     assert (dest / nested).read_bytes() == content
     assert (dest / "bundle/empty").is_dir()
@@ -102,17 +115,18 @@ def run():
     wait_for("direct service", lambda: server_ready(server))
     start()
     wait_for("main window", lambda: "handled by uni links:" in logs())
-    # Start the debug manager just before login. An idle manager exits after six seconds.
     manager = start("--cm")
-    socket = Path(f"/tmp/RustDesk-{os.getuid()}/ipc_cm")
-    wait_for("connection manager socket", socket.is_socket)
-    start("--connect", PORT, "--password", password)
-    wait_for("login", lambda: "handle_peer_info :" in logs())
-    print("Connection manager at login", manager.poll(), "socket", socket.is_socket())
+    endpoint = Path(f"/tmp/RustDesk-{os.getuid()}/ipc_cm")
+    wait_for("connection manager socket", endpoint.is_socket)
+    # Hold the readiness connection until the slow debug viewer has signed in.
+    with socket.socket(socket.AF_UNIX) as ready:
+        ready.connect(str(endpoint))
+        start("--connect", PORT, "--password", password)
+        wait_for("login", lambda: "handle_peer_info :" in logs())
+        wait_for("connection manager login", lambda: "conn_id: " in logs())
     assert "has_file_drop" in logs()
     wait_for("first frame", lambda: "Received first video frame" in logs())
-    wait_for("connection manager login", lambda: "conn_id: " in logs())
-    verify()
+    verify(manager)
 
 
 if __name__ == "__main__":
