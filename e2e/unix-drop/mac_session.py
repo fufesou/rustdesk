@@ -124,6 +124,8 @@ if __name__ == "__main__":
         data = logs()
         print("Application log lines", len(data.splitlines()))
         print("Destination entries", len(list((LAB / "rd-mac-live-drop").rglob("*"))))
+        for name in ["bundle", "blank file.txt"]:
+            print("Item on desktop", name, (Path.home() / "Desktop" / name).exists())
         for marker in ("handle_peer_info :", "has_file_drop", "Received first video frame",
                        "handled by uni links:", "ipc to connection manager exit", "conn_id: ",
                        "No main window app found", "Failed to connect to connection manager",

@@ -80,6 +80,7 @@ func reportWindow(_ label: String, _ point: CGPoint) {
     let top = attribute(element, kAXWindowAttribute) ?? element
     let title = attribute(top as! AXUIElement, kAXTitleAttribute) as? String
     print("Window at", label, point, owner(point) as Any, "viewer", title?.contains("127.0.0.1") == true)
+    print("Destination folder", title == dest.lastPathComponent)
     print("Main window", title == "RustDesk")
     if let rect = try? bounds(top as! AXUIElement) { print("Hit bounds", rect) }
 }
@@ -132,7 +133,7 @@ func placeHome(_ viewer: AXUIElement) throws {
     }
 }
 
-func layout(_ size: CGSize) throws -> CGPoint {
+func layout(_ size: CGSize) throws -> (drop: CGPoint, target: CGPoint) {
     guard AXIsProcessTrusted(), NSWorkspace.shared.open(dest) else { throw Failure.access }
     let folder = try window(finder, title: dest.lastPathComponent)
     let viewer = try window(rustdesk, title: "127.0.0.1")
@@ -151,7 +152,7 @@ func layout(_ size: CGSize) throws -> CGPoint {
         if owner(source) == rustdesk && owner(target) == finder {
             print("Display", size, "Finder", try bounds(folder), "Flutter", rect)
             try verifyVideo(source, target: target, height: size.height)
-            return source
+            return (source, target)
         }
         RunLoop.current.run(until: Date().addingTimeInterval(0.1))
     } while Date() < deadline
@@ -215,18 +216,29 @@ func gesture(from origin: CGPoint, to drop: CGPoint) throws {
     }
     Thread.sleep(forTimeInterval: 0.25)
     print("Finder drag pasteboard changed", initial != board.changeCount)
+    print("Finder file URL count", board.pasteboardItems?.filter { $0.types.contains(.fileURL) }.count ?? 0)
     reportWindow("release", drop)
+    let sent = board.changeCount
     try post(.leftMouseUp, drop)
+    let deadline = Date().addingTimeInterval(6)
+    while Date() < deadline && board.changeCount == sent {
+        RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+    }
+    print("Drag board after release", board.changeCount - sent,
+          "promises", board.availableType(from: NSFilePromiseReceiver.readableDraggedTypes.map { .init($0) }) != nil)
+    if let point = CGEvent(source: nil)?.location { reportWindow("cursor", point) }
 }
 
 func start() throws {
     guard let screen = NSScreen.screens.first else { throw Failure.source }
-    let drop = try layout(screen.frame.size)
+    let (drop, target) = try layout(screen.frame.size)
     let origin = try selectFiles()
     reportWindow("origin", origin)
     reportWindow("start", drop)
+    reportWindow("target", target)
     guard owner(drop) == rustdesk else { throw Failure.placement }
     try gesture(from: origin, to: drop)
+    reportWindow("target after drag", target)
 }
 
 DispatchQueue.main.async {
