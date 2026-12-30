@@ -15,6 +15,7 @@ CONFIG = Path.home() / "Library/Preferences/com.carriez.RustDesk"
 LOG = LAB / "session.log"
 PORT = "127.0.0.1:21118"
 SIZE = 2_097_201
+CASE = os.environ["TOOLBAR_TEST"]
 
 
 def configure(password):
@@ -32,7 +33,8 @@ enable-keyboard = 'Y'
 """)
     (CONFIG / "RustDesk_local.toml").write_text(
         "[options]\nshow-scam-warning = 'N'\ndisable-floating-window = 'Y'\n"
-        "enable-open-new-connections-in-tabs = 'N'\n")
+        "enable-open-new-connections-in-tabs = 'N'\n"
+        "[ui_flutter]\nremoteMenubarState = '{\"pin\":true}'\n")
     (CONFIG / "RustDesk_default.toml").write_text(
         "[options]\nenable-file-copy-paste = 'Y'\nview_style = 'adaptive'\n")
     profile = """enable-file-copy-paste = true
@@ -77,6 +79,18 @@ def server_ready(server):
     return listening()
 
 
+def connected():
+    state = sp.run(["lsof", "-nP", "-iTCP:21118", "-sTCP:ESTABLISHED"], stdout=sp.DEVNULL, timeout=5)
+    assert state.returncode in (0, 1)
+    return state.returncode == 0
+
+
+def disconnect():
+    assert connected(), "Session closed before the toolbar click"
+    sp.run([LAB / "mac-drag", "--close"], timeout=30, check=True)
+    wait_for("disconnected via toolbar", lambda: not connected(), seconds=15)
+
+
 def verify():
     source = LAB / "rd-mac-source"
     dest = LAB / "rd-mac-live-drop"
@@ -86,7 +100,11 @@ def verify():
     content = bytes(i % 251 for i in range(SIZE))
     (source / nested).write_bytes(content)
     (source / "blank file.txt").write_bytes(b"")
-    sp.run([LAB / "mac-drag"], timeout=60, check=True)
+    print("Testing toolbar", CASE)
+    sp.run([LAB / "mac-drag", "--" + CASE], timeout=60, check=True)
+    if CASE in ("before", "master"):
+        assert not list(dest.iterdir())
+        return
     wait_for("Finder promises", lambda: (dest / nested).is_file() and (dest / "blank file.txt").is_file())
     assert (source / nested).read_bytes() == content
     assert (dest / nested).read_bytes() == content
@@ -112,9 +130,11 @@ def run():
         start("--connect", PORT, "--password", password)
         wait_for("login", lambda: "handle_peer_info :" in logs())
         wait_for("connection manager login", lambda: "conn_id: " in logs())
-    assert "has_file_drop" in logs()
+    assert ("has_file_drop" in logs()) == (CASE != "master")
     wait_for("first frame", lambda: "Received first video frame" in logs())
     verify()
+    disconnect()
+    assert server.poll() is None, "Server exited during disconnect"
 
 
 if __name__ == "__main__":

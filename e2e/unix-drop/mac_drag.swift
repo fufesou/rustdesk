@@ -85,17 +85,21 @@ func reportWindow(_ label: String, _ point: CGPoint) {
     if let rect = try? bounds(top as! AXUIElement) { print("Hit bounds", rect) }
 }
 
-func sample(_ point: CGPoint) throws -> NSColor {
+func capture(_ region: String) throws -> NSBitmapImageRep {
     let capture = Process()
     let image = base.appendingPathComponent("point.png")
-    let region = "-R\(Int(point.x) - 4),\(Int(point.y) - 4),8,8"
     capture.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
     capture.arguments = ["-x", region, image.path]
     try capture.run()
     capture.waitUntilExit()
-    guard capture.terminationStatus == 0,
-          let data = NSBitmapImageRep(data: try Data(contentsOf: image)),
-          let color = data.colorAt(x: data.pixelsWide / 2, y: data.pixelsHigh / 2)?.usingColorSpace(.sRGB)
+    guard capture.terminationStatus == 0, let data = NSBitmapImageRep(data: try Data(contentsOf: image))
+    else { throw Failure.capture }
+    return data
+}
+
+func sample(_ point: CGPoint) throws -> NSColor {
+    let data = try capture("-R\(Int(point.x) - 4),\(Int(point.y) - 4),8,8")
+    guard let color = data.colorAt(x: data.pixelsWide / 2, y: data.pixelsHigh / 2)?.usingColorSpace(.sRGB)
     else { throw Failure.capture }
     return color
 }
@@ -221,7 +225,54 @@ func gesture(from origin: CGPoint, to drop: CGPoint) throws {
     try post(.leftMouseUp, drop)
 }
 
+func closeButton(_ viewer: CGRect) throws -> CGPoint {
+    // The toolbar's red close button is 32 points wide and to the right of the center.
+    let x = Int(viewer.midX), y = Int(viewer.minY) + 20
+    let image = try capture("-R\(x),\(y),360,130")
+    let scale = CGFloat(image.pixelsWide) / 360
+    var rect = CGRect.null
+    for row in 0..<image.pixelsHigh {
+        for col in 0..<image.pixelsWide {
+            guard let pixel = image.colorAt(x: col, y: row)?.usingColorSpace(.sRGB),
+                  pixel.redComponent > 0.82 && pixel.greenComponent < 0.49 && pixel.blueComponent < 0.5 else { continue }
+            rect = rect.union(CGRect(x: CGFloat(col) / scale, y: CGFloat(row) / scale, width: 1, height: 1))
+        }
+    }
+    print("Toolbar red bounds", rect)
+    guard (27...36).contains(rect.width), (27...36).contains(rect.height) else { throw Failure.capture }
+    return CGPoint(x: CGFloat(x) + rect.midX, y: CGFloat(y) + rect.midY)
+}
+
+func clickClose() throws {
+    let viewer = try window(rustdesk, title: "127.0.0.1")
+    let point = try closeButton(bounds(viewer))
+    guard owner(point) == rustdesk else { throw Failure.placement }
+    func visible() throws -> Bool {
+        guard let windows = CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID) as? [[String: Any]]
+        else { throw Failure.window }
+        return windows.contains { ($0[kCGWindowName as String] as? String)?.contains("127.0.0.1") == true }
+    }
+    guard try visible() else { throw Failure.window }
+    print("Viewer active", attribute(viewer, kAXFocusedAttribute) as? Bool == true)
+    try post(.mouseMoved, point)
+    Thread.sleep(forTimeInterval: 0.3)
+    reportWindow("toolbar", point)
+    try post(.leftMouseDown, point)
+    Thread.sleep(forTimeInterval: 0.12)
+    try post(.leftMouseUp, point)
+    print("Clicked toolbar close", point)
+    let deadline = Date().addingTimeInterval(15)
+    while Date() < deadline {
+        if try !visible() { print("Verified viewer closed"); return }
+        RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+    }
+    reportWindow("after click", point)
+    print("Viewer still visible", attribute(viewer, kAXFocusedAttribute) as? Bool == true)
+    throw Failure.window
+}
+
 func start() throws {
+    if CommandLine.arguments.contains("--close") { return try clickClose() }
     guard let screen = NSScreen.screens.first else { throw Failure.source }
     let (drop, target) = try layout(screen.frame.size)
     let origin = try selectFiles()
@@ -229,6 +280,7 @@ func start() throws {
     reportWindow("start", drop)
     reportWindow("target", target)
     guard owner(drop) == rustdesk else { throw Failure.placement }
+    if CommandLine.arguments.contains("--before") { return }
     try gesture(from: origin, to: drop)
 }
 

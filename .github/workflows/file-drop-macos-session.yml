@@ -14,26 +14,23 @@ permissions:
 jobs:
   finder:
     runs-on: macos-26-intel
+    strategy:
+      fail-fast: false
+      matrix:
+        scenario: [before, after, after-second]
+    env:
+      TOOLBAR_TEST: ${{ matrix.scenario }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
         with:
           sparse-checkout: e2e/unix-drop
           persist-credentials: false
-      - name: Identify this branch's latest macOS build
-        id: build
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          endpoint="repos/$GITHUB_REPOSITORY/actions/workflows/file-drop-macos-build.yml/runs"
-          run=$(gh api "$endpoint?event=push&branch=$GITHUB_REF_NAME&per_page=1" --jq '.workflow_runs[0]')
-          echo "macOS build $(jq -r .head_sha <<<"$run")"
-          echo "id=$(jq -er '.id' <<<"$run")" >> "$GITHUB_OUTPUT"
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
           name: file-drop-macos
           github-token: ${{ github.token }}
-          run-id: ${{ steps.build.outputs.id }}
+          run-id: 52700629102
           path: ${{ runner.temp }}
       - name: Drag native file URLs into a live Flutter window and verify Finder output
         timeout-minutes: 5
