@@ -14,29 +14,46 @@ permissions:
 jobs:
   finder:
     runs-on: macos-26-intel
-    strategy:
-      fail-fast: false
-      matrix:
-        scenario: [master, master-second]
-    env:
-      TOOLBAR_TEST: ${{ matrix.scenario }}
-    timeout-minutes: 10
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
         with:
-          sparse-checkout: e2e/unix-drop
           persist-credentials: false
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
           name: file-drop-macos
           github-token: ${{ github.token }}
-          run-id: 52710412708
+          run-id: 52700629102
           path: ${{ runner.temp }}
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: bridge-artifact
+          github-token: ${{ github.token }}
+          run-id: 52700629102
+          path: ./
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2
+        with:
+          flutter-version: '3.24.5'
+          channel: stable
+      - name: Build the unmodified Flutter viewer with the existing Rust core
+        run: |
+          sdk=$(dirname "$(dirname "$(command -v flutter)")")
+          git -C "$sdk" apply "$PWD/.github/patches/flutter_3.24.4_dropdown_menu_enableFilter.diff"
+          sed -i '' -e 's/_setFramesEnabledState(false);/\/\/_setFramesEnabledState(false);/g' "$sdk/packages/flutter/lib/src/scheduler/binding.dart"
+          ditto -x -k "$RUNNER_TEMP/RustDesk.zip" "$RUNNER_TEMP/original"
+          mkdir -p target/release target/debug
+          cp "$RUNNER_TEMP/original/RustDesk.app/Contents/Frameworks/liblibrustdesk.dylib" target/release/
+          ln -s ../release/liblibrustdesk.dylib target/debug/liblibrustdesk.dylib
+          cd flutter
+          flutter pub get --enforce-lockfile
+          FLUTTER_XCODE_ARCHS=x86_64 FLUTTER_XCODE_ONLY_ACTIVE_ARCH=YES flutter build macos --debug --no-pub
+          cd build/macos/Build/Products/Debug
+          ditto -c -k --keepParent RustDesk.app "$RUNNER_TEMP/Viewer.zip"
       - name: Drag native file URLs into a live Flutter window and verify Finder output
         timeout-minutes: 5
         run: |
           lab=$(mktemp -d "$RUNNER_TEMP/mac-drop-XXXXXXXX")
-          ditto -x -k "$RUNNER_TEMP/RustDesk.zip" "$lab"
+          ditto -x -k "$RUNNER_TEMP/Viewer.zip" "$lab"
           app="$lab/RustDesk.app"
           codesign --verify --strict --deep "$app"
           # The debug runner links Cargo's absolute output path, even with the library embedded.
