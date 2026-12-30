@@ -1,0 +1,92 @@
+name: File drop native desktops
+on:
+  push:
+    branches: [e2e/flutter-unix-file-drop]
+    paths:
+      - .github/workflows/file-drop-e2e.yml
+      - e2e/unix-drop/**
+      - libs/clipboard/tests/inbound_drop.rs
+      - libs/clipboard/src/**
+      - libs/clipboard/build.rs
+      - libs/base/src/file_drop.rs
+      - libs/base/protos/message.proto
+
+permissions:
+  contents: read
+
+jobs:
+  transport:
+    name: File offer and drop on ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, ubuntu-24.04, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          persist-credentials: false
+          submodules: recursive
+      - uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9
+        with:
+          toolchain: '1.85.1'
+      - name: Install Linux build requirements
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libxkbcommon-dev libwayland-dev libsodium-dev \
+            dbus-x11 fuse3 xauth xdotool xvfb x11-utils nautilus python3-gi \
+            gir1.2-atspi-2.0 at-spi2-core
+          test -r /dev/fuse && test -w /dev/fuse
+      - name: Build the controller tests
+        run: cargo test --locked -p base --lib file_drop --no-run
+      - name: Validate the controller file offer
+        timeout-minutes: 1
+        run: cargo test --locked -p base --lib file_drop -- --nocapture
+      - name: Build the Windows drop target
+        if: runner.os == 'Windows'
+        run: cargo test --locked -p clipboard --lib --test inbound_drop --no-run
+      - name: Check Windows file names and clipboard formats
+        if: runner.os == 'Windows'
+        timeout-minutes: 1
+        run: cargo test --locked -p clipboard --lib
+      - name: Drop virtual files onto foreground and background Explorer windows
+        if: runner.os == 'Windows'
+        timeout-minutes: 1
+        run: cargo test --locked -p clipboard --test inbound_drop -- --nocapture
+      - name: Compile the Unix native drop target and shared path tests
+        if: runner.os != 'Windows'
+        run: |
+          mkdir -p libs/clipboard/examples
+          cp e2e/unix-drop/transfer.rs libs/clipboard/examples/unix_drop.rs
+          cargo test --locked -p clipboard --features unix-file-copy-paste --lib --no-run
+          cargo build --locked -p clipboard --features unix-file-copy-paste --example unix_drop
+      - name: Check the drop manifest
+        if: runner.os != 'Windows'
+        timeout-minutes: 1
+        run: cargo test --locked -p clipboard --features unix-file-copy-paste --lib drop_tree
+      - name: Drop real files onto Nautilus in isolated X11 sessions
+        if: runner.os == 'Linux'
+        timeout-minutes: 4
+        run: |
+          for mode in copy single empty directory reject revoke; do
+            echo "Nautilus test $mode"
+            lab=$(mktemp -d "$RUNNER_TEMP/desktop-XXXXXXXX")
+            env HOME="$lab" XDG_RUNTIME_DIR="$lab" XDG_SESSION_TYPE=x11 GDK_BACKEND=x11 \
+              LC_ALL=C.UTF-8 xvfb-run -a dbus-run-session -- /usr/bin/python3 \
+              e2e/unix-drop/x11.py ./target/debug/examples/unix_drop "$mode" nautilus
+            if grep -q 'rustdesk-drop-' /proc/self/mountinfo; then
+              echo 'Drop mount remained after the test'
+              exit 1
+            fi
+          done
+      - name: Drop real file promises onto Finder
+        if: runner.os == 'macOS'
+        timeout-minutes: 4
+        run: |
+          swiftc -swift-version 5 e2e/unix-drop/finder.swift -o finder
+          for mode in copy single empty directory reject revoke; do
+            echo "Finder test $mode"
+            ./finder ./target/debug/examples/unix_drop "$mode"
+          done
