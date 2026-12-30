@@ -62,11 +62,21 @@ jobs:
           server = session.start(session.APP, "--server")
           time.sleep(4)
           assert server.poll() is None
+          if session.MODE == "1.2.3":
+              # In 1.2.3 a cold --connect returns before init_log. A running viewer logs the peer info.
+              session.start(session.HOST)
+              session.wait_for("legacy main window", lambda: any(
+                  session.text(w) == "FLUTTER_RUNNER_WIN32_WINDOW" and session.text(w, True) == "RustDesk"
+                  for w in session.windows()))
           client = session.start(session.HOST, "--connect", "127.0.0.1:21118", "--password", password)
-          session.wait_for("new capability", lambda: any(
-              "has_file_drop" in line and "handle_peer_info :" in line
-              for line in session.logs().splitlines()), timeout=50)
-          viewer = session.wait_for("legacy viewer", session.remote)
+          try:
+              session.wait_for("new capability", lambda: any(
+                  "has_file_drop" in line and "handle_peer_info :" in line
+                  for line in session.logs().splitlines()), timeout=50)
+              viewer = session.wait_for("legacy viewer", session.remote)
+          except Exception:
+              session.diagnostics()
+              raise
           time.sleep(5)
           assert server.poll() is None and session.USER.IsWindowVisible(viewer)
           assert "Peer exits" not in session.logs()
