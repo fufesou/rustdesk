@@ -1,0 +1,74 @@
+name: Compare Explorer window placement
+on:
+  push:
+    branches: [e2e/flutter-unix-file-drop]
+    paths: [.github/workflows/file-drop-explorer-layout.yml]
+permissions:
+  contents: read
+
+jobs:
+  placement:
+    runs-on: windows-2022
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { build: master, sha: c3ba6f9b8e82266c839e86d104966ec568eb5f5f }
+          - { build: windows, sha: c469828c702575bd3b788e8db0ae99af10c3869e }
+          - { build: unix, sha: 50294fad913257847e5a9cfc3ed7324a2da4869a }
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          sparse-checkout: libs/clipboard/tests
+          persist-credentials: false
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          ref: ${{ matrix.sha }}
+          path: work
+          persist-credentials: false
+          submodules: recursive
+      - uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9
+        with:
+          toolchain: '1.85.1'
+      - name: Log the view and foreground geometry before calling RustDesk
+        shell: python
+        env:
+          BUILD: ${{ matrix.build }}
+        run: |
+          import os
+          from pathlib import Path
+          path = Path("libs/clipboard/tests/inbound_drop.rs")
+          src = path.read_text(encoding="utf-8")
+          src = src.replace("struct Rect {", "#[derive(Debug)]\nstruct Rect {")
+          src = src.replace("for _ in 0..60 {", "for tick in 0..60 {")
+          src = src.replace("if view == 0 ||", """
+                      if tick % 10 == 0 {
+                          let fg = GetForegroundWindow();
+                          let mut bounds = Rect::default();
+                          let mut front = Rect::default();
+                          GetWindowRect(window, &mut bounds);
+                          GetWindowRect(fg, &mut front);
+                          println!("tick={tick} target={bounds:?} front={front:?} view={view}");
+                      }
+                      if view == 0 ||""")
+          src = src.replace("if child == view ||", """
+                      if tick % 10 == 0 {
+                          println!("view={r:?} child={} on_target={} on_foreground={}",
+                              window_text(child, true), IsChild(window, child), IsChild(GetForegroundWindow(), child));
+                      }
+                      if child == view ||""")
+          if os.environ["BUILD"] == "master":
+              # The original master has no file drop protocol. Exercise only Explorer placement.
+              src = "use hbb_common::tokio::{self,time::{sleep,Duration}};\n" + src[src.index("use std::{fs"):]
+              src = src[:src.index("async fn loopback")] + src[src.index("#[tokio::test]"):]
+              src = src[:src.index("        let before = unsafe")] + "        println!(\"Layout verified background={background}\");\n    }\n}\n"
+          dest = Path("work") / path
+          dest.parent.mkdir(exist_ok=True)
+          assert not dest.exists()
+          dest.write_text(src, encoding="utf-8")
+      - working-directory: work
+        run: cargo test --locked -p clipboard --test inbound_drop --no-run
+      - working-directory: work
+        timeout-minutes: 1
+        run: cargo test --locked -p clipboard --test inbound_drop -- --nocapture
