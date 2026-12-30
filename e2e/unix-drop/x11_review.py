@@ -1,5 +1,6 @@
 """Measure viewer and Nautilus behavior in isolated RustDesk X11 sessions."""
 
+import errno
 import os
 from pathlib import Path
 import signal
@@ -50,9 +51,9 @@ def capacity(viewer):
     print("Verified Linux viewer prepared and delivered the offer for", count, "files")
 
 
-def replace_button():
+def prompt_button(name="Replace"):
     def find(node):
-        if node.get_role() == Atspi.Role.PUSH_BUTTON and node.get_name() == "Replace":
+        if node.get_role() == Atspi.Role.PUSH_BUTTON and node.get_name() == name:
             if node.get_state_set().contains(Atspi.StateType.SHOWING):
                 return node
         for i in range(node.get_child_count()):
@@ -76,7 +77,7 @@ def conflict(viewer):
     source.write_bytes(NEW)
     target.write_bytes(OLD)
     controller_drag([source], viewer)
-    wait_for("Nautilus Replace prompt", replace_button, 12)
+    wait_for("Nautilus Replace prompt", prompt_button, 12)
     assert len(mounts()) == 1 and target.read_bytes() == OLD
     print("Verified Replace prompt on a live mount")
     return source, target
@@ -92,7 +93,7 @@ def overwrite(viewer, seconds):
     remaining = seconds - (time.monotonic() - start)
     if remaining > 0:
         time.sleep(remaining)
-    button = replace_button()
+    button = prompt_button()
     assert button and target.read_bytes() == OLD and button.do_action(0)
     print("Clicked Replace after", seconds, "seconds")
 
@@ -100,6 +101,10 @@ def overwrite(viewer, seconds):
         return target.is_file() and target.read_bytes() == NEW and not mounts()
 
     wait_for("new bytes or viewer rejection", lambda: delivered() or rejection_visible(viewer))
+    if not delivered():
+        # Let Nautilus process the confirmation before inspecting the final target.
+        wait_for("Nautilus closed Replace", lambda: not prompt_button(), 10)
+        wait_for("Nautilus handled the conflict", lambda: delivered() or prompt_button("Cancel"), 10)
     assert source.read_bytes() == NEW
     print("Overwrite result: copied", delivered(), "old bytes preserved",
           target.is_file() and target.read_bytes() == OLD, "viewer error", rejection_visible(viewer))
@@ -117,7 +122,7 @@ def idle_retry():
                   stdin=sp.PIPE, stdout=sp.PIPE, text=True) as client:
         client.stdin.write(f"{x} {y}\n")
         client.stdin.flush()
-        wait_for("Nautilus Replace prompt", replace_button, 12)
+        wait_for("Nautilus Replace prompt", prompt_button, 12)
         assert len(mounts()) == 1 and (DEST / "conflict.txt").read_bytes() == OLD
         print("Cancelling while the real Replace prompt is open")
         output, _ = client.communicate("cancel\n")
@@ -142,17 +147,30 @@ def disconnect(viewer):
           cm.exists(), "mounted", bool(mounts()))
     assert target.read_bytes() == OLD and source.read_bytes() == NEW
     if mounts():
-        try:
-            (mounts()[0] / source.name).stat()
-        except OSError as error:
-            print("Remaining mount stat errno", error.errno)
+        mount, = mounts()
+        for sample in (0, 8):
+            if sample:
+                time.sleep(sample)
+            print("Mount recheck after CM exit", sample, "seconds, mounted", mount in mounts())
+            assert mount in mounts(), "Mount went away after the CM process exited"
+            try:
+                (mount / source.name).stat()
+            except OSError as error:
+                print("Remaining mount stat errno", error.errno)
+                assert error.errno == errno.ENOTCONN
+            else:
+                raise AssertionError("Detached mount still serving data")
         raise AssertionError("Drop mount outlived its connection manager")
     assert time.monotonic() - start < 6, "Cancelled drop lasted past the CM idle grace period"
 
 
 def empty_folders(viewer):
     root = HOME / "only-folders"
-    names = [Path(f"folder-{i}") / "child" / "empty" for i in range(8)]
+    case = os.environ["SCENARIO"]
+    count = 8 if case == "empty" else 1
+    names = [Path(f"folder-{i}") for i in range(count)]
+    if case != "single":
+        names = [p / "child" / "empty" for p in names]
     for name in names:
         (root / name).mkdir(parents=True)
     expected = {p.relative_to(root) for p in root.rglob("*")}
@@ -165,7 +183,9 @@ def empty_folders(viewer):
         wait_for("all empty subdirectories", lambda: directories() == expected and not mounts(), 15)
     finally:
         print("Empty tree directories", len(directories()), "expected", len(expected),
-              "viewer error", rejection_visible(viewer), "mounted", bool(mounts()))
+              "viewer error", rejection_visible(viewer), "mounted", bool(mounts()),
+              "Nautilus cancel prompt", bool(prompt_button("Cancel")))
+        assert {p.relative_to(root) for p in root.rglob("*")} == expected
     assert not any(p.is_file() for p in DEST.rglob("*"))
 
 
@@ -173,6 +193,7 @@ if __name__ == "__main__":
     assert os.environ["GITHUB_ACTIONS"] == "true" and HOME.is_relative_to(os.environ["RUNNER_TEMP"])
     assert os.environ["DISPLAY"] == ":99" and not mounts()
     tests = {"limits": capacity, "empty": empty_folders, "disconnect": disconnect,
+             "single": empty_folders, "nested": empty_folders,
              "replace": lambda v: overwrite(v, 0), "delayed": lambda v: overwrite(v, PROMPT_SECONDS)}
     if os.environ["SCENARIO"] == "idle":
         idle_retry()

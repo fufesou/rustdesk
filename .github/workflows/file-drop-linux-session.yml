@@ -174,7 +174,7 @@ jobs:
         run: |
           cases=(session)
           if [[ "$REVIEW" == true ]]; then
-            cases+=(limits replace delayed empty disconnect)
+            cases+=(limits replace delayed single nested empty disconnect)
           fi
           if [[ "$IDLE" == true ]]; then
             cases+=(idle)
