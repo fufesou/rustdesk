@@ -84,6 +84,10 @@ def connected():
     return state.returncode == 0
 
 
+def clipboard_count():
+    return int(sp.check_output([LAB / "mac-drag", "--clipboard-count"], timeout=5))
+
+
 def verify():
     source = LAB / "rd-mac-source"
     dest = LAB / "rd-mac-live-drop"
@@ -93,12 +97,26 @@ def verify():
     content = bytes(i % 251 for i in range(SIZE))
     (source / nested).write_bytes(content)
     (source / "blank file.txt").write_bytes(b"")
+    before = clipboard_count()
     sp.run([LAB / "mac-drag"], timeout=60, check=True)
     wait_for("Finder promises", lambda: (dest / nested).is_file() and (dest / "blank file.txt").is_file())
+    assert connected() and clipboard_count() == before
+
+    second = Path("second/another.txt")
+    data = b"Second drop on the same connection"
+    (source / second).parent.mkdir()
+    (source / second).write_bytes(data)
+    assert not (dest / second).exists()
+    sp.run([LAB / "mac-drag", "--second"], timeout=60, check=True)
+    wait_for("second Finder promise", lambda: (dest / second).is_file())
+    assert (source / second).read_bytes() == (dest / second).read_bytes() == data
+    assert clipboard_count() == before
+    assert logs().count("handle_peer_info :") == 1, "Viewer reconnected between drops"
     assert (source / nested).read_bytes() == content
     assert (dest / nested).read_bytes() == content
     assert (dest / "bundle/empty").is_dir()
     assert (dest / "blank file.txt").read_bytes() == b""
+    print("Verified two Finder drops in one session with unchanged clipboard")
     print("Verified macOS Flutter, Finder, Unicode, empty directory and file,", SIZE, "bytes")
 
 

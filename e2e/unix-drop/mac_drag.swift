@@ -2,10 +2,15 @@ import AppKit
 import ApplicationServices
 
 guard ProcessInfo.processInfo.environment["GITHUB_ACTIONS"] == "true" else { exit(2) }
+if CommandLine.arguments.contains("--clipboard-count") {
+    print(NSPasteboard.general.changeCount)
+    exit(0)
+}
 setbuf(stdout, nil)
 let app = NSApplication.shared
 let base = URL(fileURLWithPath: FileManager.default.currentDirectoryPath, isDirectory: true)
 let dest = base.appendingPathComponent("rd-mac-live-drop", isDirectory: true)
+let selection = CommandLine.arguments.contains("--second") ? ["second"] : ["bundle", "blank file.txt"]
 let finder = "com.apple.finder"
 let rustdesk = "com.carriez.rustdesk"
 
@@ -166,7 +171,8 @@ func layout(_ size: CGSize) throws -> (drop: CGPoint, target: CGPoint) {
 
 func findItem(_ element: AXUIElement) -> CGRect? {
     for key in [kAXFilenameAttribute, kAXTitleAttribute, kAXValueAttribute, kAXDescriptionAttribute] {
-        if let name = attribute(element, key) as? String, name == "bundle" || name.hasPrefix("bundle,") {
+        if let name = attribute(element, key) as? String,
+           name == selection[0] || name.hasPrefix(selection[0] + ",") {
             return try? bounds(element)
         }
     }
@@ -178,7 +184,7 @@ func findItem(_ element: AXUIElement) -> CGRect? {
 
 func selectFiles() throws -> CGPoint {
     let dir = base.appendingPathComponent("rd-mac-source", isDirectory: true)
-    let files = ["bundle", "blank file.txt"].map { dir.appendingPathComponent($0) }
+    let files = selection.map { dir.appendingPathComponent($0) }
     NSWorkspace.shared.activateFileViewerSelecting(files)
     let win = try window(finder, title: dir.lastPathComponent)
     try place(win, frame: CGRect(x: 0, y: 40, width: 840, height: 500))
