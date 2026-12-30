@@ -11,6 +11,7 @@ let app = NSApplication.shared
 let base = URL(fileURLWithPath: FileManager.default.currentDirectoryPath, isDirectory: true)
 let dest = base.appendingPathComponent("rd-mac-live-drop", isDirectory: true)
 let selection = CommandLine.arguments.contains("--second") ? ["second"] : ["bundle", "blank file.txt"]
+let variant = CommandLine.arguments.contains("--second") ? ProcessInfo.processInfo.environment["FINDER_LAYOUT"] : nil
 let finder = "com.apple.finder"
 let rustdesk = "com.carriez.rustdesk"
 
@@ -86,6 +87,7 @@ func reportWindow(_ label: String, _ point: CGPoint) {
     let title = attribute(top as! AXUIElement, kAXTitleAttribute) as? String
     print("Window at", label, point, owner(point) as Any, "viewer", title?.contains("127.0.0.1") == true)
     print("Destination folder", title == dest.lastPathComponent)
+    print("Hit role", attribute(element, kAXRoleAttribute) as? String ?? "unknown")
 }
 
 func capture(_ region: String) throws -> NSBitmapImageRep {
@@ -136,20 +138,21 @@ func placeHome(_ viewer: AXUIElement) throws {
     // Activating the viewer raises all of its application's windows above Finder.
     for win in windows where attribute(win, kAXTitleAttribute) as? String == "RustDesk" {
         try place(win, frame: CGRect(x: 0, y: 40, width: 780, height: 500))
-        print("Home bounds", try bounds(win))
     }
 }
 
 func layout(_ size: CGSize) throws -> (drop: CGPoint, target: CGPoint) {
-    guard AXIsProcessTrusted(), NSWorkspace.shared.open(dest) else { throw Failure.access }
+    guard AXIsProcessTrusted(), variant == "stationary" || NSWorkspace.shared.open(dest) else { throw Failure.access }
     let folder = try window(finder, title: dest.lastPathComponent)
     let viewer = try window(rustdesk, title: "127.0.0.1")
     let half = floor(size.width / 2)
     let frame = CGRect(x: 0, y: 50, width: half, height: size.height - 130)
-    try placeHome(viewer)
-    try place(folder, frame: frame)
-    try place(viewer, frame: frame.offsetBy(dx: half, dy: 0))
-    let target = CGPoint(x: size.width * 0.34, y: size.height * 0.72)
+    if variant != "stationary" {
+        try placeHome(viewer)
+        try place(folder, frame: frame)
+        try place(viewer, frame: frame.offsetBy(dx: half, dy: 0))
+    }
+    let target = CGPoint(x: size.width * (variant == "shifted" ? 0.24 : 0.34), y: size.height * 0.72)
     let deadline = Date().addingTimeInterval(8)
     var source = CGPoint.zero
     repeat {
@@ -163,9 +166,6 @@ func layout(_ size: CGSize) throws -> (drop: CGPoint, target: CGPoint) {
         }
         RunLoop.current.run(until: Date().addingTimeInterval(0.1))
     } while Date() < deadline
-    print("Owners", source, owner(source) as Any, target, owner(target) as Any)
-    reportWindow("missed target", target)
-    print("Final bounds", try bounds(viewer), try bounds(folder))
     throw Failure.placement
 }
 
@@ -194,7 +194,6 @@ func selectFiles() throws -> CGPoint {
         if let rect = findItem(win), !rect.isEmpty {
             let point = CGPoint(x: rect.midX, y: rect.midY)
             if owner(point) == finder, try bounds(win).contains(point) {
-                print("Finder selection bounds", rect)
                 return point
             }
         }
@@ -211,7 +210,6 @@ func post(_ type: CGEventType, _ point: CGPoint) throws {
 
 func gesture(from origin: CGPoint, to drop: CGPoint) throws {
     let board = NSPasteboard(name: .drag)
-    let initial = board.changeCount
     try post(.mouseMoved, origin)
     try post(.leftMouseDown, origin)
     let steps = 24
@@ -223,10 +221,18 @@ func gesture(from origin: CGPoint, to drop: CGPoint) throws {
         try post(.leftMouseDragged, point)
     }
     Thread.sleep(forTimeInterval: 0.25)
-    print("Finder drag pasteboard changed", initial != board.changeCount)
-    print("Finder file URL count", board.pasteboardItems?.filter { $0.types.contains(.fileURL) }.count ?? 0)
+    let urls = board.pasteboardItems?.compactMap { $0.string(forType: .fileURL) } ?? []
+    let names = urls.compactMap { URL(string: $0)?.lastPathComponent }
+    print("Finder file URL count", names.count, "expected names", names.sorted() == selection.sorted())
     reportWindow("release", drop)
+    let sent = board.changeCount
     try post(.leftMouseUp, drop)
+    let deadline = Date().addingTimeInterval(6)
+    while Date() < deadline && board.changeCount == sent {
+        RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+    }
+    print("Finder drag count after release", board.changeCount - sent)
+    if let point = CGEvent(source: nil)?.location { reportWindow("cursor", point) }
 }
 
 func closeButton(_ viewer: CGRect) throws -> CGPoint {

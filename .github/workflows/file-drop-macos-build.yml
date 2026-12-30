@@ -1,4 +1,4 @@
-name: File drop macOS Flutter build
+name: Compare Finder drops on the same macOS binary
 on:
   push:
     branches: [e2e/flutter-unix-file-drop]
@@ -19,6 +19,7 @@ permissions:
 
 jobs:
   bridge:
+    if: false
     uses: ./.github/workflows/bridge.yml
   build:
     needs: bridge
@@ -94,5 +95,4 @@ jobs:
         run: |
           cargo test --locked --lib -p rustdesk --features "$FEATURES" -- server::connection::test::retina ui_cm_interface::tests::manager_closes_only_without_a_session --exact
   verify:
-    needs: build
     uses: ./.github/workflows/file-drop-macos-session.yml

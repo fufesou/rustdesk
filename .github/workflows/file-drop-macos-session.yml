@@ -9,6 +9,12 @@ permissions:
 jobs:
   finder:
     runs-on: macos-26-intel
+    strategy:
+      fail-fast: false
+      matrix:
+        layout: [original, shifted, stationary]
+    env:
+      FINDER_LAYOUT: ${{ matrix.layout }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
@@ -18,6 +24,8 @@ jobs:
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
           name: file-drop-macos
+          github-token: ${{ github.token }}
+          run-id: 52762836882
           path: ${{ runner.temp }}
       - name: Drag native file URLs into a live Flutter window and verify Finder output
         timeout-minutes: 5
