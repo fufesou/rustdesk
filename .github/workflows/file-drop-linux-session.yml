@@ -63,34 +63,12 @@ jobs:
           EOF
           echo "PKG_CONFIG_PATH=$RUNNER_TEMP" >> "$GITHUB_ENV"
       - name: Compile the Flutter desktop and permission test
+        id: compile
         run: |
           sdk=$(dirname "$(dirname "$(realpath "$(command -v flutter)")")")
           git -C "$sdk" apply "$PWD/.github/patches/flutter_3.24.4_dropdown_menu_enableFilter.diff"
           (cd flutter && flutter pub get --enforce-lockfile)
           pkg-config --exists libyuv vpx aom opus libsodium
-          # Diagnostics in the disposable runner copy. Do not log file names or peer details.
-          python3 - <<'PY'
-          from pathlib import Path
-          def trace(path, marker, line):
-              file = Path(path)
-              data = file.read_text()
-              assert data.count(marker) == 1, marker
-              file.write_text(data.replace(marker, marker + "\n" + line))
-          page = 'flutter/lib/desktop/pages/remote_page.dart'
-          trace(page, 'void _dropFiles(BuildContext context, DropDoneDetails details) {',
-                "print('RDTRACE selected=$_isSelectedTab blocked=${_blockableOverlayState.middleBlocked.value} files=${details.files.length} allowed=$_allowsFileDrop');"
-                "print('RDTRACE keyboard=${_ffi.ffiModel.keyboard} viewOnly=${_ffi.ffiModel.viewOnly} relative=${_ffi.inputModel.relativeMouseMode.value} file=${_ffi.ffiModel.permissions[\"file\"]} toggle=${bind.sessionGetToggleOptionSync(sessionId: sessionId, arg: kOptionEnableFileCopyPaste)}');")
-          trace(page, 'final canvas = context.findRenderObject();',
-                "print('RDTRACE location=$location hit=${hit.path.any((entry) => entry.target == canvas)}');")
-          trace('src/client/io_loop/drop_files.rs',
-                'pub(super) fn start_drop(&mut self, paths: Vec<String>, x: i32, y: i32) {',
-                'eprintln!("RDTRACE controller x={x} y={y}");')
-          trace('src/client/io_loop/drop_files.rs', 'fn drop_error(&self, error: &str) {',
-                'eprintln!("Drop diagnosis {error}");')
-          trace('libs/clipboard/src/platform/unix/file_drop.rs',
-                'pub(super) fn perform(start: FileDropStart, reader: &mut Reader) -> ResultType<()> {',
-                'eprintln!("RDTRACE receiver x={} y={}", start.x, start.y);')
-          PY
           cargo build --locked -p rustdesk --lib --features "$FEATURES"
           (cd flutter && flutter build linux --debug --no-pub)
           # This assertion needs a live compositor. Compile it only in the runner's test binary.
@@ -99,35 +77,61 @@ jobs:
           #[test]
           fn wayland_does_not_offer_x11_drops() {
               assert!(std::env::var_os("RUSTDESK_FORCED_DISPLAY_SERVER").is_none());
+              assert!(std::env::var_os("XDG_SESSION_TYPE").is_none());
               let compositor = wayland_client::Connection::connect_to_env().unwrap();
               compositor.roundtrip().unwrap();
               assert!(std::path::Path::new("/dev/fuse").exists());
               assert_eq!(base::platform::linux::get_display_server(), "wayland");
               assert!(!Connection::supports_file_drop());
           }
+
+          #[cfg(test)]
+          #[test]
+          fn file_drop_login_state() {
+              let waiting = crate::platform::is_prelogin();
+              println!("Waiting for graphical login: {waiting}");
+              if std::env::var_os("DISPLAY").is_some() {
+                  assert!(!waiting);
+                  assert!(Connection::supports_file_drop());
+              }
+          }
           RS
-          cargo test --locked -p rustdesk --lib --features "$FEATURES" --no-run
-      - name: Check automatic display detection in a Wayland session with FUSE
+          binary=$(cargo test --locked -p rustdesk --lib --features "$FEATURES" --no-run --message-format=json |
+            jq -r 'select(.executable and .target.name == "librustdesk") | .executable')
+          test -x "$binary"
+          echo "DROP_TEST=$binary" >> "$GITHUB_ENV"
+      - name: Record the server state before a desktop signs in
+        timeout-minutes: 1
+        run: timeout 58s "$DROP_TEST" server::connection::file_drop_login_state --exact --nocapture
+      - name: Check automatic display detection in a Wayland login with FUSE
         timeout-minutes: 1
         run: |
           lab=$(mktemp -d "$RUNNER_TEMP/wayland-XXXXXXXX")
           case_name=server::connection::wayland_does_not_offer_x11_drops
-          timeout 58s env -u DISPLAY XDG_SESSION_TYPE=wayland XDG_RUNTIME_DIR="$lab" \
-            GSETTINGS_BACKEND=memory LIBGL_ALWAYS_SOFTWARE=1 dbus-run-session -- \
-            mutter --headless --wayland --no-x11 --sm-disable --virtual-monitor 1280x720 -- \
-            cargo test --locked -p rustdesk --lib --features "$FEATURES" "$case_name" -- --exact \
+          sudo -n systemd-run --collect --wait --pipe --uid="$(id -un)" --property=PAMName=login \
+            --setenv=XDG_SESSION_TYPE=wayland --working-directory="$PWD" \
+            /usr/bin/env HOME="$lab" XDG_RUNTIME_DIR="$lab" GSETTINGS_BACKEND=memory LIBGL_ALWAYS_SOFTWARE=1 \
+            timeout 55s dbus-run-session -- mutter --headless --wayland --no-x11 --sm-disable --virtual-monitor 1280x720 -- \
+            /usr/bin/env -u XDG_SESSION_TYPE "$DROP_TEST" "$case_name" --exact \
             | tee "$lab/check.log"
           grep -F "test $case_name ... ok" "$lab/check.log"
       - name: Test in-flight IPC drops with file and keyboard permissions disabled
+        if: "!cancelled() && steps.compile.outcome == 'success'"
         timeout-minutes: 1
-        run: timeout 58s cargo test --locked -p rustdesk --lib --features "$FEATURES" ui_cm_interface::tests::manager_closes_only_without_a_session -- --exact
+        run: timeout 58s "$DROP_TEST" ui_cm_interface::tests::manager_closes_only_without_a_session --exact
       - name: Drag from GTK into a Flutter remote session and verify Nautilus files
+        if: "!cancelled() && steps.compile.outcome == 'success'"
         timeout-minutes: 4
         run: |
           lab=$(mktemp -d "$RUNNER_TEMP/desktop-XXXXXXXX")
-          env HOME="$lab" XDG_RUNTIME_DIR="$lab" XDG_CONFIG_HOME="$lab/.config" \
+          # RustDesk waits for an active login before starting the connection manager.
+          sudo -n systemd-run --collect --wait --pipe --uid="$(id -un)" --property=PAMName=login \
+            --setenv=DISPLAY=:99 --setenv=XDG_SESSION_TYPE=x11 --working-directory="$PWD" \
+            /usr/bin/env HOME="$lab" XDG_RUNTIME_DIR="$lab" XDG_CONFIG_HOME="$lab/.config" \
+            GITHUB_ACTIONS="$GITHUB_ACTIONS" RUNNER_TEMP="$RUNNER_TEMP" DROP_TEST="$DROP_TEST" \
             XDG_SESSION_TYPE=x11 GDK_BACKEND=x11 LC_ALL=C.UTF-8 LIBGL_ALWAYS_SOFTWARE=1 \
-            xvfb-run -a -s '-screen 0 2048x1080x24' dbus-run-session -- bash -ec '
+            xvfb-run -n 99 -s '-screen 0 2048x1080x24' dbus-run-session -- bash -ec '
+              timeout 12s "$DROP_TEST" server::connection::file_drop_login_state --exact --nocapture
               openbox >"$HOME/wm.log" 2>&1 &
               timeout 175s /usr/bin/python3 -u e2e/unix-drop/x11_session.py
             '

@@ -3,7 +3,6 @@
 import base64
 import os
 from pathlib import Path
-import re
 import secrets
 import subprocess as sp
 import time
@@ -114,7 +113,10 @@ def drag(paths, point):
     button.connect("drag-data-get", provide)
     win.move(16, 10)
     win.show_all()
-    wait_for("GTK drag source", win.get_mapped)
+    drawn = []
+    win.get_frame_clock().connect_after("after-paint", lambda *args: drawn.append(True))
+    wait_for("first GTK paint", lambda: drawn)
+    win.get_display().sync()
     x, y = win.get_position()
     a, b = point
     moves = ["mousemove", str(x + 30), str(y + 30), "mousedown", "1"]
@@ -148,7 +150,9 @@ def run():
     wait_for("login", lambda: "handle_peer_info :" in logs(), 50)
     assert "has_file_drop" in logs()
     wait_for("remote video", lambda: "Received first video frame" in logs())
-    print("Login, drop capability and first video frame verified", flush=True)
+    wait_for("connection manager", lambda: sp.run(
+        ["pgrep", "-f", r"/rustdesk --cm$"], stdout=sp.DEVNULL).returncode == 0)
+    print("Login, connection manager, drop capability and first video frame verified", flush=True)
     win = drag([source / "bundle", source / "blank file.txt"], layout())
     wait_for("Nautilus copy", lambda: (DEST / nested).exists() and
              (DEST / nested).stat().st_size == PAYLOAD_SIZE, 45)
@@ -166,19 +170,10 @@ if __name__ == "__main__":
     except Exception:
         data = logs()
         print("Application log lines", len(data.splitlines()))
-        print("Output entries", len(list(DEST.rglob("*"))))
-        for entry in re.findall(r"RDTRACE [A-Za-z0-9=(), ._-]+", data):
-            print(entry[:120])
-        for entry in re.findall(r"(?:Unhandled Exception: |#\d+\s+)([A-Za-z_.]+)", data):
-            print("Flutter error frame", entry[:72])
-        for line in command("wmctrl", "-lxG").splitlines():
-            print("Window geometry", " ".join(line.split()[2:6]))
         for marker in ("handle_peer_info :", "has_file_drop", "Received first video frame",
                        "Connection refused", "Peer exits", "Timeout", "Failed to connect",
                        "GLArea", "Unhandled Exception", "ERROR", "panicked at",
                        "Permission denied", "File manager refused", "File drop cancelled",
-                       "_handleMethodChannel:", "Drop diagnosis", "Drop files onto",
-                       "Failed to mount", "File drop IPC failed", "did not finish copying",
-                       "drag selection", "Unexpected file", "File manager did not answer"):
+                       "Failed to mount", "File drop IPC failed"):
             print(marker, data.count(marker))
         raise
