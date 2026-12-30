@@ -128,9 +128,6 @@ def report_pointer(label):
 def diagnostics():
     data = logs()
     report_pointer("Last pointer position")
-    for cfg in (CONFIG / "peers").glob("*.toml"):
-        enabled = "enable-file-copy-paste = true" in cfg.read_text(encoding="utf8")
-        print("Peer settings include file copy permission", enabled)
     for marker in ("handle_peer_info :", "Received first video frame", "has_file_drop", "Permission denied",
                    "Clipboard is enabled from client peer: type 1", "Clipboard is enabled",
                    "Change permission File", "Change permission Keyboard",
@@ -146,6 +143,7 @@ def layout(view):
     width, height = USER.GetSystemMetrics(0), USER.GetSystemMetrics(1)
     layout = [(view, width // 2)]
     if MODE == "desktop":
+        report_pointer("Pointer before positioning")
         for window in windows():
             if text(window) == "ConsoleWindowClass":
                 USER.ShowWindow(window, 6)
@@ -167,7 +165,8 @@ def layout(view):
         top = y + (h + 20 - (w - 16) * height // width) // 2
         assert USER.SetWindowPos(explorer, 0, -220, -220, width // 2, height, 0x14)
         return x + 8, top - 1
-    return x + w * 35 // 100, y + h * 55 // 100
+    report_pointer("Pointer before drag")
+    return x + w * 35 // 100, y + h * (45 if os.environ["DROP_POSITION"] == "upper" else 55) // 100
 
 
 def replace_after_wait():
@@ -272,6 +271,7 @@ def main():
     time.sleep(10 if LEGACY else 4)
     assert LEGACY or server.poll() is None, "Server quit before login"
     action = "--file-transfer" if MODE == "file-manager" else "--connect"
+    if os.environ["DROP_POSITION"] == "parked": assert USER.SetCursorPos(10, 10)
     client = start(APP, action, "127.0.0.1:21118", "--password", password)
     try:
         wait_for("Login did not finish", lambda: "handle_peer_info :" in logs(), timeout=50)

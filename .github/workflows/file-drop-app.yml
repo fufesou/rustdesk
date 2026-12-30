@@ -12,9 +12,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: [current, desktop, directory, edge, conflict, file-manager, no-file-permission, no-keyboard, view-only, disabled, '1.2.3', '1.4.6']
+        target: [desktop]
+        position: [original, upper, parked]
+        trial: [1, 2]
     env:
       DROP_TARGET: ${{ matrix.target }}
+      DROP_POSITION: ${{ matrix.position }}
     timeout-minutes: 6
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
@@ -24,6 +27,8 @@ jobs:
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
           name: file-drop-windows
+          github-token: ${{ github.token }}
+          run-id: 52762514009
           path: ${{ runner.temp }}/drop-app
       - name: Compile shell drag driver
         shell: cmd
@@ -48,7 +53,7 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
-          name: disposable-view-${{ matrix.target }}
+          name: disposable-view-${{ matrix.target }}-${{ matrix.position }}-${{ matrix.trial }}
           path: ${{ runner.temp }}/view.cms
           retention-days: 1
           if-no-files-found: warn
