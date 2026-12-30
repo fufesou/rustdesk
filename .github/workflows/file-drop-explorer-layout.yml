@@ -2,7 +2,7 @@ name: Compare Explorer window placement
 on:
   push:
     branches: [e2e/flutter-unix-file-drop]
-    paths: [.github/workflows/file-drop-explorer-layout.yml]
+    paths: [.github/workflows/file-drop-explorer-layout.yml, libs/clipboard/tests/inbound_drop.rs]
 permissions:
   contents: read
 

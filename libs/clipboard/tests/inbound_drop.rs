@@ -22,6 +22,7 @@ const WAIT: Duration = Duration::from_millis(100);
 const MB: usize = 1024 * 1024;
 const NESTED: &str = "bundle/résumé 测试.txt";
 const PAYLOAD: &str = "payload.bin";
+const RIGHT: i32 = 525;
 
 #[repr(C)]
 #[derive(Default, Copy, Clone)]
@@ -221,9 +222,10 @@ async fn explorer_uses_drop_location_without_replacing_the_clipboard() {
     fs::write(source.join(NESTED), "文件内容").unwrap();
     for background in [false, true] {
         let destination = root.join(format!("rd-drop-background-{background}"));
-        let window = explorer(&destination, 0).await;
+        // Explorer can raise the first folder again after its copy completes.
+        let window = explorer(&destination, if background { 0 } else { RIGHT }).await;
         if background {
-            let other = explorer(&root.join("rd-other-window"), 525).await;
+            let other = explorer(&root.join("rd-other-window"), RIGHT).await;
             sleep(WAIT * 5).await;
             assert_eq!(unsafe { GetForegroundWindow() }, other);
         }
