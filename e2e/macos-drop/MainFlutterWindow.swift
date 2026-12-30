@@ -26,6 +26,7 @@ class MainFlutterWindow: NSWindow {
                 // REGISTER_DROP
                 case "probeReady":
                     ready += 1
+                    NSLog("Subwindows ready=%d", ready)
                     result(nil)
                     guard ready == 3 else { return }
                     let counts = children.map(fileTargets)

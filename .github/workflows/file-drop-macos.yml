@@ -18,7 +18,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { runner: macos-15, flutter: '3.44.9' }
+          - { runner: macos-26, flutter: '3.44.9' }
           - { runner: macos-26-intel, flutter: '3.44.9' }
           - { runner: macos-26-intel, flutter: '3.24.5' }
     runs-on: ${{ matrix.runner }}
@@ -76,13 +76,18 @@ jobs:
           Future<void> main(List<String> args) async {
             WidgetsFlutterBinding.ensureInitialized();
             if (args.isNotEmpty && args.first == 'multi_window') {
+              debugPrint('Starting ${args[2]} subwindow');
               setup(args[2]);
+              runApp(const SizedBox.shrink());
               await const MethodChannel('org.rustdesk.rustdesk/host').invokeMethod<void>('probeReady');
               return;
             }
-            await DesktopMultiWindow.createWindow(kAppTypeDesktopRemote);
-            await DesktopMultiWindow.createWindow(kAppTypeDesktopFileTransfer);
-            await DesktopMultiWindow.createWindow(kAppTypeDesktopRemote);
+            runApp(const SizedBox.shrink());
+            for (final type in [kAppTypeDesktopRemote, kAppTypeDesktopFileTransfer, kAppTypeDesktopRemote]) {
+              final window = await DesktopMultiWindow.createWindow(type);
+              await window.show();
+              debugPrint('Shown $type subwindow');
+            }
           }
           DART
           flutter build macos --debug
