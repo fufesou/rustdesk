@@ -104,7 +104,7 @@ def verify():
     (source / "blank file.txt").write_bytes(b"")
     print("Testing toolbar", CASE)
     sp.run([LAB / "mac-drag", "--" + CASE], timeout=60, check=True)
-    if CASE in ("before", "master"):
+    if CASE.startswith("master"):
         assert not list(dest.iterdir())
         return
     wait_for("Finder promises", lambda: (dest / nested).is_file() and (dest / "blank file.txt").is_file())
@@ -132,7 +132,7 @@ def run():
         start("--connect", PORT, "--password", password)
         wait_for("login", lambda: "handle_peer_info :" in logs())
         wait_for("connection manager login", lambda: "conn_id: " in logs())
-    assert ("has_file_drop" in logs()) == (CASE != "master")
+    assert ("has_file_drop" in logs()) == (not CASE.startswith("master"))
     wait_for("first frame", lambda: "Received first video frame" in logs())
     verify()
     disconnect()
@@ -157,6 +157,3 @@ if __name__ == "__main__":
                        "Could not start Finder drop", "Unhandled Exception", "ERROR"):
             print(marker, data.count(marker))
         raise
-    finally:
-        for line in [s for s in logs().splitlines() if "RDTRACE " in s][-35:]:
-            print(line[line.index("RDTRACE "):])
