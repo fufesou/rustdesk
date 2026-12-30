@@ -173,6 +173,11 @@ def rejection_visible(viewer):
     return image.get_pixels().count(ERROR_ICON_RGB) >= MIN_ICON_PIXELS
 
 
+def mounts():
+    return [Path(line.split()[4]) for line in Path("/proc/self/mountinfo").read_text().splitlines()
+            if "/rustdesk-drop-" in line]
+
+
 def reject_drop(paths, viewer):
     refused = []
 
@@ -197,7 +202,7 @@ def reject_drop(paths, viewer):
     print("Rejected an Xdnd file offer on the controlled desktop", flush=True)
     wait_for("file drop rejection dialog", lambda: rejection_visible(viewer))
     assert not any(DEST.iterdir())
-    assert "rustdesk-drop-" not in Path("/proc/self/mountinfo").read_text()
+    assert not mounts()
     cover.destroy()
     controller("xdotool", "windowactivate", "--sync", viewer.window, "key", "Return")
     wait_for("dismissed rejection dialog", lambda: not rejection_visible(viewer))
@@ -237,7 +242,7 @@ def run():
     wait_for("Nautilus copy", lambda: (DEST / nested).exists() and
              (DEST / nested).stat().st_size == PAYLOAD_SIZE and
              (DEST / "bundle" / "empty").is_dir() and
-             (DEST / "blank file.txt").is_file(), 45)
+             (DEST / "blank file.txt").is_file() and not mounts(), 45)
     assert (DEST / nested).read_bytes() == data
     assert (source / nested).read_bytes() == data
     assert not any((DEST / "bundle" / "empty").iterdir())

@@ -13,18 +13,13 @@ gi.require_version("Atspi", "2.0")
 from gi.repository import Atspi
 from x11 import command, show
 from x11_session import (
-    APP, DEST, HOME, controller, controller_drag, login, reject_drop, rejection_visible, wait_for,
+    APP, DEST, HOME, controller, controller_drag, login, mounts, reject_drop, rejection_visible, wait_for,
 )
 
 MAX_FILES = 16_384 - 1  # One entry is taken by the directory.
 PROMPT_SECONDS = 33
 OLD = b"original target"
 NEW = b"different source bytes"
-
-
-def mounts():
-    return [Path(line.split()[4]) for line in Path("/proc/self/mountinfo").read_text().splitlines()
-            if "/rustdesk-drop-" in line]
 
 
 def process(viewer):
@@ -109,6 +104,26 @@ def overwrite(viewer, seconds):
     print("Overwrite result: copied", delivered(), "old bytes preserved",
           target.is_file() and target.read_bytes() == OLD, "viewer error", rejection_visible(viewer))
     assert delivered(), "Confirmed overwrite failed"
+
+
+def dismiss(viewer):
+    source, target = conflict(viewer)
+    button = prompt_button("Cancel")
+    assert button and button.do_action(0)
+    start = time.monotonic()
+    wait_for("cancelled Nautilus prompt", lambda: not prompt_button(), 5)
+    print("Nautilus cancelled the copy, mounted", bool(mounts()), "viewer error", rejection_visible(viewer))
+    retry = HOME / "after-cancel.txt"
+    retry.write_bytes(NEW)
+    received = DEST / retry.name
+    controller_drag([retry], viewer)
+    wait_for("post-cancel retry", lambda: received.is_file() or rejection_visible(viewer), 10)
+    print("Post-cancel retry", round(time.monotonic() - start, 1), "seconds, copied",
+          received.is_file(), "mounted", bool(mounts()), "viewer error", rejection_visible(viewer))
+    wait_for("unmount after user cancellation", lambda: not mounts(), 35)
+    print("Unmount after user cancellation", round(time.monotonic() - start, 1), "seconds")
+    assert source.read_bytes() == NEW and target.read_bytes() == OLD
+    assert received.is_file() and received.read_bytes() == NEW, "User cancellation blocked the retry"
 
 
 def stalled_receiver(x, y):
@@ -224,7 +239,7 @@ if __name__ == "__main__":
     assert os.environ["GITHUB_ACTIONS"] == "true" and HOME.is_relative_to(os.environ["RUNNER_TEMP"])
     assert os.environ["DISPLAY"] == ":99" and not mounts()
     tests = {"limits": capacity, "empty": empty_folders, "disconnect": disconnect,
-             "single": empty_folders, "nested": empty_folders,
+             "single": empty_folders, "nested": empty_folders, "dismiss": dismiss,
              "replace": lambda v: overwrite(v, 0), "delayed": lambda v: overwrite(v, PROMPT_SECONDS)}
     if os.environ["SCENARIO"] in ("idle", "stalled"):
         idle_retry()
