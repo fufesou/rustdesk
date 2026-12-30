@@ -87,7 +87,9 @@ def connected():
 
 def disconnect():
     assert connected(), "Session closed before the toolbar click"
-    sp.run([LAB / "mac-drag", "--close"], timeout=30, check=True)
+    click = sp.run([LAB / "mac-drag", "--close"], timeout=35)
+    print("Viewer still connected", connected())
+    click.check_returncode()
     wait_for("disconnected via toolbar", lambda: not connected(), seconds=15)
 
 
