@@ -37,13 +37,13 @@ def wait_for(label, check, seconds=30):
     raise RuntimeError("Timed out waiting for " + label)
 
 
-def configure(password):
+def configure(password=None):
     (CONFIG / "peers").mkdir(parents=True)
-    options = """[options]
+    options = f"""[options]
 direct-server = 'Y'
 custom-rendezvous-server = '127.0.0.1'
 enable-lan-discovery = 'N'
-approve-mode = 'password'
+approve-mode = '{"password" if password else "click"}'
 verification-method = 'use-permanent-password'
 enable-file-transfer = 'Y'
 enable-keyboard = 'Y'
@@ -54,7 +54,8 @@ disable_audio = true
 [info]
 platform = 'Linux'
 """
-    (CONFIG / "RustDesk.toml").write_text(f"password = '{password}'\n")
+    if password:
+        (CONFIG / "RustDesk.toml").write_text(f"password = '{password}'\n")
     (CONFIG / "RustDesk2.toml").write_text(options)
     (CONFIG / "RustDesk_local.toml").write_text(
         "[options]\nshow-scam-warning = 'N'\ndisable-floating-window = 'Y'\n"
