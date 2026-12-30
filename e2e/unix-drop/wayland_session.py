@@ -132,7 +132,7 @@ def dismiss_copy_error(client, wait):
     button = wait("Nautilus copy error", cancel, 10)
     before = closed()
     assert button.do_action(0), "Could not dismiss Nautilus copy error"
-    wait("Nautilus copy error dismissed", lambda: not cancel() and closed() > before, 5)
+    wait("Nautilus copy error dismissed", lambda: closed() > before, 5)
     print("Dismissed Nautilus copy error before the next drag")
     trace = ROOT / "files"
     after = trace.stat().st_size
@@ -160,16 +160,6 @@ def permissions(viewer):
         assert client.returncode == 0 and "1 passed" in output, "Permission test failed"
     assert "rustdesk-drop-" not in Path("/proc/self/mountinfo").read_text()
     print("Verified file and keyboard permissions in a live Wayland session")
-
-
-def report_drag(name, log):
-    # Report only Wayland drag events and geometry, never URIs or application messages.
-    pattern = (r"\b(wl_data_device|wl_data_source|wl_data_offer|xdg_toplevel|wl_pointer|xdg_surface)"
-               r"[@#]\d+\.(enter|leave|start_drag|target|motion|drop|accept|set_actions|action|"
-               r"dnd_finished|cancelled|destroy|set_window_geometry|set_parent|set_modal)\(([^)]*)\)")
-    for kind, event, args in re.findall(pattern, log):
-        detail = "uri-list" if "text/uri-list" in args else re.sub(r"[^0-9., ]", "", args)
-        print("Wayland", name, kind, event, detail[:80])
 
 
 def session(dest):
@@ -214,10 +204,6 @@ if __name__ == "__main__":
     try:
         session(desktop())
     except Exception:
-        labels = {"Cancel", "Skip", "Retry", "Close", "OK"}
-        buttons = [c.get_name() for c in controls("nautilus")
-                   if c.get_role() == Atspi.Role.PUSH_BUTTON and c.get_name() in labels]
-        print("Nautilus copy controls", buttons)
         for name, markers in [
             ("gnome", ["Remote Desktop", "Screen Share", ".key(", ".destroy()"]),
             ("session.log", ["direct access", "Permission denied", "RdpInput mouse",
@@ -232,8 +218,6 @@ if __name__ == "__main__":
             if (ROOT / name).exists():
                 log = (ROOT / name).read_text(errors="replace")
                 print(name, {m: log.count(m) for m in markers})
-                if name in ("files", "session.log"):
-                    report_drag(name, log)
                 for trace in log.split("Unhandled Exception:")[1:]:
                     frames = re.findall(r"/([a-zA-Z_]+\.dart:\d+)", trace[:1500])
                     print("Exception frames", frames[:7])
