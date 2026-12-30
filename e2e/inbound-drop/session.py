@@ -231,10 +231,17 @@ def run_drag(view):
     driver.check_returncode()
     if MODE == "conflict":
         replace_after_wait()
-    wait_for("No matching file in the Explorer target",
-             lambda: destination.exists() and destination.stat().st_size == source.stat().st_size)
     data = source.read_bytes()
-    assert destination.read_bytes() == data
+
+    def copied():
+        if not destination.exists() or destination.stat().st_size != len(data):
+            return False
+        if destination.read_bytes() == data:
+            return True
+        print("Explorer destination has full length but the bytes still differ")
+        return False
+
+    wait_for("Explorer did not write the expected file contents", copied)
     if MODE == "directory":
         wait_for("Directory incomplete", lambda: len(list(folder.iterdir())) == 257)
         assert sorted(p.name for p in offered.iterdir()) == sorted(p.name for p in folder.iterdir())
