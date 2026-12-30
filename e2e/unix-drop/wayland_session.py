@@ -5,6 +5,10 @@ import re
 import secrets
 import subprocess as sp
 
+import gi
+
+gi.require_version("Atspi", "2.0")
+from gi.repository import Atspi
 from wayland import ROOT, SOCKET, offer, verify, wait_for
 
 HOST = dict(os.environ, DISPLAY=os.environ["HOST_DISPLAY"], XAUTHORITY=os.environ["HOST_AUTH"])
@@ -53,11 +57,7 @@ def desktop():
     return dest
 
 
-def grant_control(wait):
-    import gi
-    gi.require_version("Atspi", "2.0")
-    from gi.repository import Atspi
-
+def controls(application):
     def descendants(node):
         yield node
         for i in range(node.get_child_count()):
@@ -65,15 +65,17 @@ def grant_control(wait):
             if child:
                 yield from descendants(child)
 
-    def controls():
-        desk = Atspi.get_desktop(0)
-        for i in range(desk.get_child_count()):
-            app = desk.get_child_at_index(i)
-            if app and app.get_name() == "xdg-desktop-portal-gnome":
-                yield from descendants(app)
+    desk = Atspi.get_desktop(0)
+    for i in range(desk.get_child_count()):
+        app = desk.get_child_at_index(i)
+        if app and application in (app.get_name() or "").lower():
+            yield from descendants(app)
 
+
+def grant_control(wait):
     def find(role, name):
-        return next((c for c in controls() if c.get_role() == role and c.get_name() == name), None)
+        return next((c for c in controls("xdg-desktop-portal-gnome")
+                     if c.get_role() == role and c.get_name() == name), None)
 
     wait("Remote Desktop prompt", lambda: activity("gnome", 'set_title("Remote Desktop")'), 40)
     toggle = wait("remote interaction control", lambda: find(
@@ -116,11 +118,28 @@ def connect(viewer, password):
                         stdout=log, stderr=log)
 
 
+def dismiss_copy_error(client, wait):
+    def cancel():
+        assert client.poll() is None, "Permission test stopped before Nautilus recovery"
+        return next((c for c in controls("nautilus")
+                     if c.get_role() == Atspi.Role.PUSH_BUTTON and c.get_name() == "Cancel"
+                     and c.get_state_set().contains(Atspi.StateType.SHOWING)), None)
+
+    button = wait("Nautilus copy error", cancel, 10)
+    assert button.do_action(0), "Could not dismiss Nautilus copy error"
+    wait("Nautilus copy error dismissed", lambda: not cancel(), 5)
+    print("Dismissed Nautilus copy error before the next drag")
+    client.stdin.write("dismissed\n")
+    client.stdin.flush()
+
+
 def permissions(viewer):
     case = "server::connection::wayland_permissions::revoke_and_restore"
     with sp.Popen(["timeout", "58s", os.environ["DROP_TEST"], case, "--exact", "--nocapture"],
-                  stdout=sp.PIPE, text=True) as client:
+                  stdin=sp.PIPE, stdout=sp.PIPE, text=True) as client:
         grant_control(viewer.wait_for)
+        for _ in ("file", "keyboard"):
+            dismiss_copy_error(client, viewer.wait_for)
         output, _ = client.communicate()
         assert client.returncode == 0 and "1 passed" in output, "Permission test failed"
     assert "rustdesk-drop-" not in Path("/proc/self/mountinfo").read_text()
@@ -169,13 +188,18 @@ if __name__ == "__main__":
     try:
         session(desktop())
     except Exception:
+        labels = {"Cancel", "Skip", "Retry", "Close", "OK"}
+        buttons = [c.get_name() for c in controls("nautilus")
+                   if c.get_role() == Atspi.Role.PUSH_BUTTON and c.get_name() in labels]
+        print("Nautilus copy controls", buttons)
         for name, markers in [
             ("gnome", ["Remote Desktop", "Screen Share", ".key(", ".destroy()"]),
             ("session.log", ["direct access", "Permission denied", "RdpInput mouse",
                              "Received first video frame", "File drop", "timed out",
                              ".set_maximized(", ".button(", ".start_drag(", ".target(",
                              ".dnd_finished(", ".cancelled(", "Unhandled Exception"]),
-            ("files", ["wl_data_device", "wl_pointer", ".motion(", ".drop()", "text/uri-list"]),
+            ("files", ["wl_data_device", "wl_pointer", ".motion(", ".drop()", "text/uri-list",
+                       ".get_toplevel(", ".set_parent(", ".set_modal(", ".set_title("]),
             ("methods", ["NotifyPointerMotionAbsolute", "NotifyPointerButton",
                          "org.gnome.Mutter.RemoteDesktop.Session"]),
         ]:

@@ -14,7 +14,8 @@ mod wayland_permissions {
         futures::StreamExt,
         protobuf::Message as _,
         tcp::FramedStream,
-        tokio, ResultType,
+        tokio::{self, io::AsyncBufReadExt},
+        ResultType,
     };
     use std::{env, fs, path::Path};
 
@@ -178,11 +179,17 @@ mod wayland_permissions {
         let dest = root.join("destination");
         ensure!(dest.is_dir() && !mounted()?);
         let mut session = login().await?;
+        let mut dialogs = tokio::io::BufReader::new(tokio::io::stdin()).lines();
         for permission in [Permission::File, Permission::Keyboard] {
             let rejected = format!("{permission:?}-revoked.bin");
             let restored = format!("{permission:?}-restored.bin");
             fs::write(root.join(&rejected), b"block requested before revocation")?;
             session.revoke(permission, &root.join(&rejected)).await?;
+            // A failed FUSE read opens a modal error over the drop point in Nautilus.
+            ensure!(
+                dialogs.next_line().await?.as_deref() == Some("dismissed"),
+                "Copy dialog still open"
+            );
             fs::write(root.join(&restored), restored.as_bytes())?;
             session.copy(&root.join(&restored)).await?;
             assert_eq!(fs::read(dest.join(&restored))?, restored.as_bytes());
