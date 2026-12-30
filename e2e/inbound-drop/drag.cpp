@@ -7,7 +7,7 @@
 
 class Source final : public IDropSource {
  public:
-    explicit Source(POINT destination) : destination_(destination) {}
+    Source(POINT destination, HWND viewer) : destination_(destination), viewer_(viewer) {}
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID iid, void** out) override {
         if (!out) return E_POINTER;
         *out = nullptr;
@@ -21,6 +21,13 @@ class Source final : public IDropSource {
     HRESULT STDMETHODCALLTYPE QueryContinueDrag(BOOL esc, DWORD) override {
         if (esc) return DRAGDROP_S_CANCEL;
         if (!release) return S_OK;
+        HWND hit = WindowFromPoint(destination_);
+        WCHAR name[120] = {};
+        GetClassNameW(hit, name, ARRAYSIZE(name));
+        bool viewer = GetAncestor(hit, GA_ROOT) == viewer_;
+        wprintf(L"Controller drop at %ld, %ld over %ls, expected viewer %d\n",
+                destination_.x, destination_.y, name, viewer);
+        if (!viewer || wcscmp(name, L"FLUTTERVIEW")) return DRAGDROP_S_CANCEL;
         // The capture ends when this callback returns. Move back to the source
         // before the shared desktop starts feeding viewer hover events to itself.
         if (!SetCursorPos(10, 10)) return E_FAIL;
@@ -59,6 +66,7 @@ class Source final : public IDropSource {
     }
  private:
     POINT destination_;
+    HWND viewer_;
     bool entered = false;
     bool release = false;
     ULONG refs = 1;
@@ -91,31 +99,28 @@ static HWND capture_source() {
 }
 
 int wmain(int argc, wchar_t** argv) {
-    if (argc != 5 || !GetEnvironmentVariableW(L"GITHUB_ACTIONS", nullptr, 0)) return 2;
+    if (argc != 6 || !GetEnvironmentVariableW(L"GITHUB_ACTIONS", nullptr, 0)) return 2;
     SetProcessDPIAware();
     if (FAILED(OleInitialize(nullptr))) return 3;
     IDataObject* object = nullptr;
     HRESULT hr = file_object(argv[1], &object);
     if (FAILED(hr)) return 4;
     POINT pt{_wtol(argv[2]), _wtol(argv[3])};
-    HWND hit = WindowFromPoint(pt);
-    WCHAR name[120] = {};
-    GetClassNameW(hit, name, ARRAYSIZE(name));
-    wprintf(L"Controller drop at %ld, %ld over %ls\n", pt.x, pt.y, name);
+    HWND viewer = reinterpret_cast<HWND>(_wcstoui64(argv[5], nullptr, 10));
     // Capture the pointer as an actual drag source does. The viewer and the
     // controlled desktop share a pointer on this single-machine fixture.
     HWND origin = capture_source();
     if (!origin || GetCapture() != origin) return 7;
     if (!SetCursorPos(10, 10) || !PostThreadMessageW(GetCurrentThreadId(),
             WM_MOUSEMOVE, MK_LBUTTON, MAKELPARAM(10,10))) return 5;
-    Source source(pt);
+    Source source(pt, viewer);
     DWORD effect = 0;
     hr = DoDragDrop(object, &source, DROPEFFECT_COPY, &effect);
     DestroyWindow(origin);
     object->Release();
     OleUninitialize();
     wprintf(L"Controller OLE status %#lx, effect %lu\n", hr, effect);
-    if (!wcscmp(argv[4], L"reject"))
-        return SUCCEEDED(hr) && effect == DROPEFFECT_NONE ? 0 : 8;
-    return hr == DRAGDROP_S_DROP && effect == DROPEFFECT_COPY ? 0 : 6;
+    if (hr != DRAGDROP_S_DROP) return 6;
+    DWORD expected = !wcscmp(argv[4], L"reject") ? DROPEFFECT_NONE : DROPEFFECT_COPY;
+    return effect == expected ? 0 : 8;
 }

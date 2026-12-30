@@ -12,6 +12,7 @@ import time
 assert os.environ["GITHUB_ACTIONS"] == "true"
 APP = Path(os.environ["RUNNER_TEMP"]) / "drop-app" / "rustdesk.exe"
 MODE = os.environ["DROP_TARGET"]
+DROP_NOT_COMPLETED = 6
 LEGACY = MODE in {"1.2.3", "1.4.6"}
 HOST = APP if not LEGACY else Path(os.environ["RUNNER_TEMP"]) / "legacy.exe"
 CONFIG = Path(os.environ["APPDATA"]) / "RustDesk" / "config"
@@ -118,15 +119,19 @@ def logs():
                      for f in folder.rglob("*.log"))
 
 
+def report_pointer(label):
+    point = wt.POINT()
+    assert USER.GetCursorPos(ct.byref(point))
+    print(label, point.x, point.y, text(USER.WindowFromPoint(point)))
+
+
 def diagnostics():
     data = logs()
-    point = wt.POINT()
-    USER.GetCursorPos(ct.byref(point))
-    print("Last pointer position", point.x, point.y, text(USER.WindowFromPoint(point)))
+    report_pointer("Last pointer position")
     for cfg in (CONFIG / "peers").glob("*.toml"):
         enabled = "enable-file-copy-paste = true" in cfg.read_text(encoding="utf8")
         print("Peer settings include file copy permission", enabled)
-    for marker in ("handle_peer_info :", "has_file_drop", "Permission denied",
+    for marker in ("handle_peer_info :", "Received first video frame", "has_file_drop", "Permission denied",
                    "Clipboard is enabled from client peer: type 1", "Clipboard is enabled",
                    "Change permission File", "Change permission Keyboard",
                    "Login error", "Wrong Password", "file drop", "IPC failed",
@@ -197,10 +202,20 @@ def replace_after_wait():
     subprocess.run(["powershell", "-NoProfile", "-Command", script], timeout=50, check=True)
 
 
+def copied(destination, data):
+    if not destination.exists() or destination.stat().st_size != len(data):
+        return False
+    if destination.read_bytes() == data:
+        return True
+    print("Explorer destination has full length but the bytes still differ")
+    return False
+
+
 def run_drag(view):
     source = ROOT / "source" / "résumé 测试.bin"
     source.parent.mkdir()
-    source.write_bytes(bytes(range(251)) * 5003)
+    data = bytes(range(251)) * 5003
+    source.write_bytes(data)
     folder = Path.home() / "Desktop" if MODE == "desktop" else TARGET
     offered = source
     if MODE == "directory":
@@ -215,33 +230,28 @@ def run_drag(view):
     point = layout(view)
     before = USER.GetClipboardSequenceNumber()
     reject = MODE not in ("current", "desktop", "directory", "edge", "conflict")
-    driver = subprocess.run(["drag.exe", str(offered), *map(str, point),
-                             "reject" if reject else "copy"], timeout=12)
+    driver = ["drag.exe", str(offered), *map(str, point), "reject" if reject else "copy"]
+    subprocess.run([*driver, str(view)], timeout=12, check=True)
+    report_pointer("Pointer after controller drop")
     if reject:
+        if MODE == "disabled":
+            # A cancelled drag over the wrong viewer must not count as a rejection.
+            cancelled = subprocess.run([*driver, "0"], timeout=12)
+            assert cancelled.returncode == DROP_NOT_COMPLETED, "Missed viewer accepted as a valid drop"
         time.sleep(5)
         if MODE == "file-manager":
             assert not any("New job" in line and source.name in line for line in logs().splitlines()), \
                 "File manager requested a download using the local source path"
-        driver.check_returncode()
         assert not list(TARGET.iterdir()), "Unexpected copy to a restricted target"
-        assert source.exists() and before == USER.GetClipboardSequenceNumber()
+        assert source.read_bytes() == data
+        assert before == USER.GetClipboardSequenceNumber()
         assert USER.IsWindow(view)
         print("Rejected drop with no new files or clipboard change, viewer still open", MODE)
         return
-    driver.check_returncode()
     if MODE == "conflict":
         replace_after_wait()
-    data = source.read_bytes()
-
-    def copied():
-        if not destination.exists() or destination.stat().st_size != len(data):
-            return False
-        if destination.read_bytes() == data:
-            return True
-        print("Explorer destination has full length but the bytes still differ")
-        return False
-
-    wait_for("Explorer did not write the expected file contents", copied)
+    wait_for("Explorer did not write the expected file contents", lambda: copied(destination, data))
+    assert source.read_bytes() == data
     if MODE == "directory":
         wait_for("Directory incomplete", lambda: len(list(folder.iterdir())) == 257)
         assert sorted(p.name for p in offered.iterdir()) == sorted(p.name for p in folder.iterdir())
@@ -272,6 +282,9 @@ def main():
             assert any(MODE in line for line in data.splitlines() if "handle_peer_info :" in line)
         print("Loopback session authenticated", MODE)
         view = wait_for("Remote viewer", remote)
+        if MODE != "file-manager":
+            wait_for("Viewer did not receive video", lambda: "Received first video frame" in logs())
+            print("First video frame received before dragging", MODE)
         run_drag(view)
     except Exception:
         subprocess.run(["pwsh", "-File", "e2e/inbound-drop/snapshot.ps1"], check=True)
