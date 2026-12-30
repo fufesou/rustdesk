@@ -72,6 +72,7 @@ func reportWindow(_ label: String, _ point: CGPoint) {
     let top = attribute(element, kAXWindowAttribute) ?? element
     let title = attribute(top as! AXUIElement, kAXTitleAttribute) as? String
     print("Window at", label, point, owner(point) as Any, "viewer", title?.contains("127.0.0.1") == true)
+    if let rect = try? bounds(top as! AXUIElement) { print("Hit bounds", rect) }
 }
 
 func sample(_ point: CGPoint) throws -> NSColor {
@@ -117,6 +118,12 @@ func layout(_ size: CGSize) throws -> CGPoint {
     let half = floor(size.width / 2)
     let frame = CGRect(x: 0, y: 50, width: half, height: size.height - 130)
     try place(folder, frame: frame)
+    var pid: pid_t = 0
+    guard AXUIElementGetPid(viewer, &pid) == .success,
+          let controller = NSRunningApplication(processIdentifier: pid),
+          AXUIElementSetAttributeValue(AXUIElementCreateApplication(pid),
+                                       kAXFrontmostAttribute as CFString, kCFBooleanTrue) == .success
+    else { throw Failure.placement }
     try place(viewer, frame: frame.offsetBy(dx: half, dy: 0))
     let target = CGPoint(x: size.width * 0.34, y: size.height * 0.55)
     let deadline = Date().addingTimeInterval(8)
@@ -124,7 +131,7 @@ func layout(_ size: CGSize) throws -> CGPoint {
     repeat {
         let rect = try bounds(viewer)
         source = CGPoint(x: rect.minX + rect.width * 0.34, y: rect.minY + rect.height * 0.55)
-        if owner(source) == rustdesk && owner(target) == finder {
+        if controller.isActive && owner(source) == rustdesk && owner(target) == finder {
             print("Display", size, "Finder", try bounds(folder), "Flutter", rect)
             try verifyVideo(source, target: target, height: size.height)
             return source

@@ -99,6 +99,10 @@ def run():
     configure(password)
     server = start("--server")
     wait_for("direct service", lambda: server_ready(server))
+    # A cold debug engine can exceed the server's connection-manager startup window.
+    start("--cm")
+    socket = Path(f"/tmp/RustDesk-{os.getuid()}/ipc_cm")
+    wait_for("connection manager socket", socket.is_socket)
     start()
     wait_for("main window", lambda: "handled by uni links:" in logs())
     start("--connect", PORT, "--password", password)
