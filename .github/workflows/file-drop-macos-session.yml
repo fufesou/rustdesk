@@ -12,6 +12,63 @@ permissions:
   actions: read
 
 jobs:
+  receiver:
+    runs-on: macos-26-intel
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          persist-credentials: false
+          submodules: recursive
+      - uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9
+        with:
+          toolchain: '1.85.1'
+      - name: Compare foreground and background targets without a second local drag
+        run: |
+          mkdir -p libs/clipboard/examples
+          cp e2e/unix-drop/transfer.rs libs/clipboard/examples/unix_drop.rs
+          cargo build --locked -p clipboard --features unix-file-copy-paste --example unix_drop
+          lab=$(mktemp -d "$RUNNER_TEMP/receiver-XXXXXXXX")
+          sed '/^func sample(/,$d;s/"rd-mac-live-drop"/"dest-" + base.lastPathComponent/' e2e/unix-drop/mac_drag.swift >"$lab/main.swift"
+          cat >>"$lab/main.swift" <<'SWIFT'
+          func check() throws {
+              let other = base.appendingPathComponent("other-" + base.lastPathComponent, isDirectory: true)
+              let initial = NSPasteboard.general.changeCount
+              try FileManager.default.createDirectory(at: dest, withIntermediateDirectories: false)
+              guard NSWorkspace.shared.open(dest) else { throw Failure.access }
+              let folder = try window(finder, title: dest.lastPathComponent)
+              try place(folder, frame: CGRect(x: 0, y: 50, width: 960, height: 827))
+              let mode = CommandLine.arguments[1]
+              if mode == "background" {
+                  try FileManager.default.createDirectory(at: other, withIntermediateDirectories: false)
+                  guard NSWorkspace.shared.open(other) else { throw Failure.access }
+                  let foreground = try window(finder, title: other.lastPathComponent)
+                  try place(foreground, frame: CGRect(x: 0, y: 40, width: 840, height: 500))
+              }
+              let point = CGPoint(x: 652, y: 750)
+              reportWindow(mode, point)
+              guard owner(point) == finder, try bounds(folder).contains(point) else { throw Failure.placement }
+              let sender = Process()
+              sender.executableURL = URL(fileURLWithPath: CommandLine.arguments[2])
+              sender.arguments = ["652", "750", dest.path, "copy"]
+              try sender.run()
+              sender.waitUntilExit()
+              guard NSPasteboard.general.changeCount == initial else { throw Failure.source }
+              exit(sender.terminationStatus)
+          }
+          do { try check() } catch { print("Placement error", error); exit(2) }
+          SWIFT
+          swiftc -swift-version 5 "$lab/main.swift" -o "$lab/receive"
+          failures=0
+          for number in 1 2 3 4 5; do
+            for mode in foreground background; do
+              echo "Native attempt $mode $number"
+              testdir=$(mktemp -d "$lab/session-XXXXXXXX")
+              (cd "$testdir" && "$lab/receive" "$mode" "$GITHUB_WORKSPACE/target/debug/examples/unix_drop") || failures=$((failures+1))
+            done
+          done
+          echo "Failed $failures of 10 native drops"
+          test "$failures" -eq 0
   finder:
     runs-on: macos-26-intel
     strategy:
