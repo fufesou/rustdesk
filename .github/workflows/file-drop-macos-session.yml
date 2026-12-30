@@ -40,6 +40,10 @@ jobs:
         run: |
           lab=$(mktemp -d "$RUNNER_TEMP/mac-drop-XXXXXXXX")
           ditto -x -k "$RUNNER_TEMP/RustDesk.zip" "$lab"
+          app="$lab/RustDesk.app"
+          file "$app/Contents/MacOS/RustDesk"
+          codesign --verify --strict --deep "$app" || echo "App signature validation failed"
+          otool -L "$app/Contents/Frameworks/liblibrustdesk.dylib" | awk '/@rpath|\/usr\/local|\/opt\//'
           swiftc -swift-version 5 e2e/unix-drop/mac_drag.swift -o "$lab/mac-drag"
           cd "$lab"
           python3 -u "$GITHUB_WORKSPACE/e2e/unix-drop/mac_session.py"
