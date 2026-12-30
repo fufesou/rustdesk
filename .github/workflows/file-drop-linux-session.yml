@@ -42,7 +42,7 @@ jobs:
         with:
           flutter-version: '3.24.5'
           channel: stable
-      - name: Install native and X11 test dependencies
+      - name: Install native and desktop test dependencies
         run: |
           sudo apt-get -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- update -qq
           sudo apt-get install -y -qq clang cmake g++ libaom-dev libasound2-dev libayatana-appindicator3-dev \
@@ -51,7 +51,7 @@ jobs:
             libvdpau-dev libvpx-dev libxcb-randr0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxdo-dev libxfixes-dev \
             libxkbcommon-dev libxtst-dev libyuv-dev nasm ninja-build pkg-config protobuf-compiler \
             xdotool x11-utils xauth xvfb openbox wmctrl dbus-x11 fuse3 nautilus gir1.2-atspi-2.0 \
-            at-spi2-core gir1.2-gtk-3.0 python3-gi libgl1-mesa-dri
+            at-spi2-core gir1.2-gtk-3.0 python3-gi libgl1-mesa-dri mutter
           test -r /dev/fuse && test -w /dev/fuse
           # Ubuntu's libyuv-dev has no pkg-config metadata.
           cat > "$RUNNER_TEMP/libyuv.pc" <<'EOF'
@@ -70,7 +70,31 @@ jobs:
           pkg-config --exists libyuv vpx aom opus libsodium
           cargo build --locked -p rustdesk --lib --features "$FEATURES"
           (cd flutter && flutter build linux --debug --no-pub)
+          # This assertion needs a live compositor. Compile it only in the runner's test binary.
+          cat >>src/server/connection.rs <<'RS'
+          #[cfg(test)]
+          #[test]
+          fn wayland_does_not_offer_x11_drops() {
+              assert!(std::env::var_os("RUSTDESK_FORCED_DISPLAY_SERVER").is_none());
+              let compositor = wayland_client::Connection::connect_to_env().unwrap();
+              compositor.roundtrip().unwrap();
+              assert!(std::path::Path::new("/dev/fuse").exists());
+              assert_eq!(base::platform::linux::get_display_server(), "wayland");
+              assert!(!Connection::supports_file_drop());
+          }
+          RS
           cargo test --locked -p rustdesk --lib --features "$FEATURES" --no-run
+      - name: Check automatic display detection in a Wayland session with FUSE
+        timeout-minutes: 1
+        run: |
+          lab=$(mktemp -d "$RUNNER_TEMP/wayland-XXXXXXXX")
+          case_name=server::connection::wayland_does_not_offer_x11_drops
+          timeout 58s env -u DISPLAY XDG_SESSION_TYPE=wayland XDG_RUNTIME_DIR="$lab" \
+            GSETTINGS_BACKEND=memory LIBGL_ALWAYS_SOFTWARE=1 dbus-run-session -- \
+            mutter --headless --wayland --no-x11 --sm-disable --virtual-monitor 1280x720 -- \
+            cargo test --locked -p rustdesk --lib --features "$FEATURES" "$case_name" -- --exact \
+            | tee "$lab/check.log"
+          grep -F "test $case_name ... ok" "$lab/check.log"
       - name: Test in-flight IPC drops with file and keyboard permissions disabled
         timeout-minutes: 1
         run: timeout 58s cargo test --locked -p rustdesk --lib --features "$FEATURES" ui_cm_interface::tests::manager_closes_only_without_a_session -- --exact
