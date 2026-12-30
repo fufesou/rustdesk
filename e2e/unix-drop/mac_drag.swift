@@ -2,6 +2,7 @@ import AppKit
 import ApplicationServices
 
 guard ProcessInfo.processInfo.environment["GITHUB_ACTIONS"] == "true" else { exit(2) }
+setbuf(stdout, nil)
 let app = NSApplication.shared
 let base = URL(fileURLWithPath: FileManager.default.currentDirectoryPath, isDirectory: true)
 let dest = base.appendingPathComponent("rd-mac-live-drop", isDirectory: true)
@@ -72,6 +73,7 @@ func reportWindow(_ label: String, _ point: CGPoint) {
     let top = attribute(element, kAXWindowAttribute) ?? element
     let title = attribute(top as! AXUIElement, kAXTitleAttribute) as? String
     print("Window at", label, point, owner(point) as Any, "viewer", title?.contains("127.0.0.1") == true)
+    print("Main window", title == "RustDesk")
     if let rect = try? bounds(top as! AXUIElement) { print("Hit bounds", rect) }
 }
 
@@ -111,6 +113,23 @@ func verifyVideo(_ source: CGPoint, target: CGPoint, height: CGFloat) throws {
     throw Failure.video
 }
 
+func focusViewer(_ viewer: AXUIElement) throws -> NSRunningApplication {
+    var pid: pid_t = 0
+    guard AXUIElementGetPid(viewer, &pid) == .success,
+          let controller = NSRunningApplication(processIdentifier: pid) else { throw Failure.window }
+    let app = AXUIElementCreateApplication(pid)
+    guard let windows = attribute(app, kAXWindowsAttribute) as? [AXUIElement] else { throw Failure.window }
+    // Activating the viewer raises all of its application's windows above Finder.
+    for win in windows where attribute(win, kAXTitleAttribute) as? String == "RustDesk" {
+        guard AXUIElementSetAttributeValue(win, kAXMinimizedAttribute as CFString, kCFBooleanTrue) == .success
+        else { throw Failure.placement }
+        print("Minimized the controller home window")
+    }
+    guard AXUIElementSetAttributeValue(app, kAXFrontmostAttribute as CFString, kCFBooleanTrue) == .success
+    else { throw Failure.placement }
+    return controller
+}
+
 func layout(_ size: CGSize) throws -> CGPoint {
     guard AXIsProcessTrusted(), NSWorkspace.shared.open(dest) else { throw Failure.access }
     let folder = try window(finder, title: dest.lastPathComponent)
@@ -118,12 +137,7 @@ func layout(_ size: CGSize) throws -> CGPoint {
     let half = floor(size.width / 2)
     let frame = CGRect(x: 0, y: 50, width: half, height: size.height - 130)
     try place(folder, frame: frame)
-    var pid: pid_t = 0
-    guard AXUIElementGetPid(viewer, &pid) == .success,
-          let controller = NSRunningApplication(processIdentifier: pid),
-          AXUIElementSetAttributeValue(AXUIElementCreateApplication(pid),
-                                       kAXFrontmostAttribute as CFString, kCFBooleanTrue) == .success
-    else { throw Failure.placement }
+    let controller = try focusViewer(viewer)
     try place(viewer, frame: frame.offsetBy(dx: half, dy: 0))
     let target = CGPoint(x: size.width * 0.34, y: size.height * 0.55)
     let deadline = Date().addingTimeInterval(8)
@@ -139,6 +153,7 @@ func layout(_ size: CGSize) throws -> CGPoint {
         RunLoop.current.run(until: Date().addingTimeInterval(0.1))
     } while Date() < deadline
     print("Owners", source, owner(source) as Any, target, owner(target) as Any)
+    reportWindow("missed target", target)
     print("Final bounds", try bounds(viewer), try bounds(folder))
     throw Failure.placement
 }
