@@ -86,4 +86,5 @@ def run():
         if win:
             close(win, dest.name)
 
-run()
+if __name__ == "__main__":
+    run()

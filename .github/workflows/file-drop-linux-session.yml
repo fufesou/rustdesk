@@ -1,0 +1,90 @@
+name: Flutter X11 file drop session
+on:
+  push:
+    branches: [e2e/flutter-unix-file-drop]
+    paths:
+      - .github/workflows/file-drop-linux-session.yml
+      - e2e/unix-drop/x11_session.py
+      - e2e/unix-drop/x11.py
+      - flutter/**
+      - src/**
+      - libs/**
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  bridge:
+    uses: ./.github/workflows/bridge.yml
+  x11:
+    needs: bridge
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
+      SODIUM_USE_PKG_CONFIG: '1'
+      FEATURES: flutter,linux-pkg-config,unix-file-copy-paste
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          persist-credentials: false
+          submodules: recursive
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: bridge-artifact
+          path: ./
+      - uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9
+        with:
+          toolchain: '1.85.1'
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2
+        with:
+          flutter-version: '3.24.5'
+          channel: stable
+      - name: Install native and X11 test dependencies
+        run: |
+          sudo apt-get -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- update -qq
+          sudo apt-get install -y -qq clang cmake g++ libaom-dev libasound2-dev libayatana-appindicator3-dev \
+            libclang-dev libdbus-1-dev libdrm-dev libegl-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \
+            libgtk-3-dev libopus-dev libpam0g-dev libpulse-dev libsodium-dev libssl-dev libunwind-dev libva-dev \
+            libvdpau-dev libvpx-dev libxcb-randr0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxdo-dev libxfixes-dev \
+            libxkbcommon-dev libxtst-dev libyuv-dev nasm ninja-build pkg-config protobuf-compiler \
+            xdotool x11-utils xauth xvfb openbox wmctrl dbus-x11 fuse3 nautilus gir1.2-atspi-2.0 \
+            at-spi2-core gir1.2-gtk-3.0 python3-gi libgl1-mesa-dri
+          test -r /dev/fuse && test -w /dev/fuse
+          # Ubuntu's libyuv-dev has no pkg-config metadata.
+          cat > "$RUNNER_TEMP/libyuv.pc" <<'EOF'
+          Name: libyuv
+          Description: Ubuntu libyuv-dev
+          Version: 0
+          Libs: -lyuv
+          Cflags: -I/usr/include
+          EOF
+          echo "PKG_CONFIG_PATH=$RUNNER_TEMP" >> "$GITHUB_ENV"
+      - name: Compile the Flutter desktop and permission test
+        run: |
+          sdk=$(dirname "$(dirname "$(realpath "$(command -v flutter)")")")
+          git -C "$sdk" apply "$PWD/.github/patches/flutter_3.24.4_dropdown_menu_enableFilter.diff"
+          (cd flutter && flutter pub get --enforce-lockfile)
+          pkg-config --exists libyuv vpx aom opus libsodium
+          cargo build --locked -p rustdesk --lib --features "$FEATURES"
+          (cd flutter && flutter build linux --debug --no-pub)
+          cargo test --locked -p rustdesk --lib --features "$FEATURES" --no-run
+      - name: Test in-flight IPC drops with file and keyboard permissions disabled
+        timeout-minutes: 1
+        run: timeout 58s cargo test --locked -p rustdesk --lib --features "$FEATURES" ui_cm_interface::tests::manager_closes_only_without_a_session -- --exact
+      - name: Drag from GTK into a Flutter remote session and verify Nautilus files
+        timeout-minutes: 4
+        run: |
+          lab=$(mktemp -d "$RUNNER_TEMP/desktop-XXXXXXXX")
+          env HOME="$lab" XDG_RUNTIME_DIR="$lab" XDG_CONFIG_HOME="$lab/.config" \
+            XDG_SESSION_TYPE=x11 GDK_BACKEND=x11 LC_ALL=C.UTF-8 LIBGL_ALWAYS_SOFTWARE=1 \
+            xvfb-run -a -s '-screen 0 2048x1080x24' dbus-run-session -- bash -ec '
+              openbox >"$HOME/wm.log" 2>&1 &
+              timeout 175s /usr/bin/python3 -u e2e/unix-drop/x11_session.py
+            '
+          if grep -q 'rustdesk-drop-' /proc/self/mountinfo; then
+            echo 'Drop mount remained after the test'
+            exit 1
+          fi
