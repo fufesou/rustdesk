@@ -68,6 +68,61 @@ jobs:
           "$VCPKG_ROOT/vcpkg" install --x-install-root="$VCPKG_ROOT/installed"
       - name: Build and package the app before any session runs
         run: |
+          # Record stage names only, in the disposable app used for loopback diagnosis.
+          python3 - <<'PY'
+          from pathlib import Path
+          def trace(name, marks):
+              path = Path(name)
+              data = path.read_text()
+              for needle, marker in marks:
+                  assert data.count(needle) == 1, needle
+                  if path.suffix == ".dart":
+                      statement = "print('RDTRACE " + marker + "');"
+                  elif path.suffix == ".m":
+                      statement = 'fprintf(stderr, "RDTRACE ' + marker + '\\n");'
+                  elif path.suffix == ".swift":
+                      statement = 'NSLog("RDTRACE ' + marker + '")'
+                  else:
+                      statement = 'eprintln!("RDTRACE ' + marker + '");'
+                  data = data.replace(needle, needle + '\n' + statement)
+              path.write_text(data)
+          trace("flutter/macos/Runner/MainFlutterWindow.swift", [
+              ("app.mainFlutterWindow = mainWindow", "registered")])
+          trace("flutter/lib/desktop/pages/remote_page.dart", [
+              ("void _dropFiles(BuildContext context, DropDoneDetails details) {",
+               'event selected=$_isSelectedTab blocked=${_blockableOverlayState.middleBlocked.value} count=${details.files.length} allowed=$_allowsFileDrop'),
+              ("final canvas = context.findRenderObject();",
+               'canvas $location hit=${hit.path.any((entry) => entry.target == canvas)}')])
+          trace("src/flutter_ffi.rs", [
+              ("fn session_drop_files(session_id: SessionID, paths: Vec<String>, point: Vec<i32>) {", "ffi")])
+          trace("src/client/io_loop/drop_files.rs", [
+              ("fn start_drop(&mut self, paths: Vec<String>, x: i32, y: i32) {", "controller {x} {y}"),
+              ("let (mut offer, start) = Offer::prepare(paths, x, y)?;", "prepared"),
+              ("active.ready = true;", "sent"),
+              ("fn drop_error(&self, error: &str) {", "failure"),
+              ("fn receive_drop(&mut self, drop: FileDrop, peer: &mut Stream) {", "reply")])
+          trace("src/server/connection.rs", [
+              ("fn forward_file_drop(&mut self, mut request: FileDrop) -> ResultType<()> {", "server"),
+              ("if let Data::FileDrop { payload } = data {", "ipc")])
+          trace("src/ui_cm_interface.rs", [
+              ("Data::FileDrop { .. } => {", "manager"),
+              ("let request = FileDrop::parse_from_tokio_bytes(&bytes)?;", "authorized {authorized}"),
+              ("let send = move |msg: Message| {", "respond")])
+          trace("libs/clipboard/src/platform/file_drop.rs", [
+              ("pub fn cancel(&mut self) {", "cancel"),
+              ("let result = native::perform(start, &mut reader);", "returned"),
+              ("fn read(&mut self, range: &Range) -> ResultType<()> {", "read")])
+          trace("libs/clipboard/src/platform/unix/macos/file_drop.m", [
+              ("- (const char *)start {", "start"),
+              ('if (!finderAtPoint(point)) return "Drop files onto a Finder folder or the desktop";', "finder"),
+              ("[self.panel orderFrontRegardless];", "panel"),
+              ("if (!self.panel) return;", "dragged"),
+              ("self.accepted = (operation & NSDragOperationCopy) != 0;", "ended"),
+              ("self.completed++;", "completed")])
+          file = Path("libs/clipboard/src/platform/unix/macos/file_drop.m")
+          status = "if (!error) error = [drop waitForPromises];"
+          file.write_text(file.read_text().replace(status, status + r' fprintf(stderr, "RDTRACE result %s\n", error ?: "ok");'))
+          PY
           cargo build --locked --lib -p rustdesk --features "$FEATURES"
           # Runner.xcodeproj links the library at this location in both configurations.
           mkdir -p target/release
