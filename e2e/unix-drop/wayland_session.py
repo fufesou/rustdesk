@@ -173,8 +173,8 @@ def motion_drop(client, start, end):
     name, status = result.split(" ", 1)
     assert re.fullmatch(r"z-motion-\d+\.txt", name)
     events = trace.read_bytes()[before:]
-    moves = re.findall(rb"wl_data_device[@#]\d+\.motion\(\d+, ([\d.]+), ([\d.]+)\)", events)
-    coords = [tuple(round(float(c)) for c in point) for point in moves]
+    from wayland_gesture import coordinates
+    coords = coordinates(events)
     dest = ROOT / "destination"
     files = list(dest.rglob(name))
     print("Pointer trial", start, end, "reply", status, "targets",
@@ -227,7 +227,8 @@ def session(dest):
     from x11 import command
 
     launch("wm", "openbox", env=os.environ)
-    password = secrets.token_hex(12) if os.environ["SCENARIO"] == "viewer" else None
+    via_viewer = os.environ["SCENARIO"] in ("viewer", "gesture")
+    password = secrets.token_hex(12) if via_viewer else None
     viewer.configure(password)
     os.environ["WAYLAND_DEBUG"] = "client"
     app = viewer.start()
@@ -237,7 +238,7 @@ def session(dest):
         return motion_trial(viewer, dest)
     if os.environ["SCENARIO"] == "permissions":
         return permissions(viewer)
-    assert os.environ["SCENARIO"] == "viewer"
+    assert via_viewer
     source = ROOT / "source"
     expected = offer(source)
     client = connect(viewer, password)
@@ -248,6 +249,9 @@ def session(dest):
     assert client.poll() is None and app.poll() is None
     print("Verified login, Wayland drop capability and first frame")
     point = drop_point(viewer, command)
+    if os.environ["SCENARIO"] == "gesture":
+        from wayland_gesture import exercise
+        return exercise(point, dest, folder_center)
     drag = viewer.drag([source / "bundle", source / "hello world.txt"], point)
     viewer.wait_for("native drop", lambda: activity("files", ".drop()"))
     viewer.wait_for("Nautilus copy", lambda: all(

@@ -120,7 +120,7 @@ def layout():
     return Viewer(viewer, point, display.get_default_screen())
 
 
-def drag(paths, point):
+def drag(paths, point, after_release=()):
     supplied = []
     def provide(widget, ctx, selection, info, timestamp):
         supplied.append(selection.set_uris([p.as_uri() for p in paths]))
@@ -148,7 +148,10 @@ def drag(paths, point):
     moves = ["mousemove", str(x + 30), str(y + 30), "mousedown", "1"]
     for u, v in [(x + 55, y + 44), (a - 25, b - 24), (a, b)]:
         moves += ["sleep", "0.25", "mousemove", str(u), str(v)]
-    proc = sp.Popen(["xdotool", *moves, "sleep", "0.3", "mouseup", "1"])
+    moves += ["sleep", "0.3", "mouseup", "1"]
+    for u, v in after_release:
+        moves += ["sleep", "0.008", "mousemove", str(u), str(v)]
+    proc = sp.Popen(["xdotool", *moves])
     wait_for("pointer release", lambda: proc.poll() is not None)
     assert proc.returncode == 0
     wait_for("GTK file URI request", lambda: supplied)
