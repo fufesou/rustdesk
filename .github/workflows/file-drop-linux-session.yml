@@ -6,6 +6,7 @@ on:
       - .github/workflows/file-drop-linux-session.yml
       - e2e/unix-drop/x11_session.py
       - e2e/unix-drop/x11_review.py
+      - e2e/unix-drop/idle_review.rs
       - e2e/unix-drop/x11.py
       - e2e/unix-drop/wayland.py
       - e2e/unix-drop/wayland_session.py
@@ -80,6 +81,7 @@ jobs:
           # Only the test binary drives the isolated outer display.
           cat e2e/unix-drop/wayland.rs >>src/server/input_service.rs
           cat e2e/unix-drop/wayland_permissions.rs >>src/server/connection.rs
+          cat e2e/unix-drop/idle_review.rs >>src/server/connection.rs
           cat >>src/server/connection.rs <<'RS'
           #[cfg(test)]
           #[test]
@@ -168,10 +170,14 @@ jobs:
         timeout-minutes: 19
         env:
           REVIEW: ${{ contains(github.event.head_commit.message, '[review-x11]') }}
+          IDLE: ${{ contains(github.event.head_commit.message, '[review-idle]') }}
         run: |
           cases=(session)
           if [[ "$REVIEW" == true ]]; then
             cases+=(limits replace delayed empty disconnect)
+          fi
+          if [[ "$IDLE" == true ]]; then
+            cases+=(idle)
           fi
           result=0
           for scenario in "${cases[@]}"; do

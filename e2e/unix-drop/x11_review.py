@@ -3,13 +3,14 @@
 import os
 from pathlib import Path
 import signal
+import subprocess as sp
 import time
 
 import gi
 
 gi.require_version("Atspi", "2.0")
 from gi.repository import Atspi
-from x11 import command
+from x11 import command, show
 from x11_session import (
     APP, DEST, HOME, controller, controller_drag, login, reject_drop, rejection_visible, wait_for,
 )
@@ -105,6 +106,25 @@ def overwrite(viewer, seconds):
     assert delivered(), "Confirmed overwrite failed"
 
 
+def idle_retry():
+    DEST.mkdir()
+    _, x, y = show(DEST, "nautilus")
+    (DEST / "conflict.txt").write_bytes(OLD)
+    (HOME / "conflict.txt").write_bytes(NEW)
+    (HOME / "retry.txt").write_bytes(b"independent retry")
+    case = "server::connection::idle_review::cancel_waiting_drop"
+    with sp.Popen(["timeout", "58s", os.environ["DROP_TEST"], case, "--exact", "--nocapture"],
+                  stdin=sp.PIPE, stdout=sp.PIPE, text=True) as client:
+        client.stdin.write(f"{x} {y}\n")
+        client.stdin.flush()
+        wait_for("Nautilus Replace prompt", replace_button, 12)
+        assert len(mounts()) == 1 and (DEST / "conflict.txt").read_bytes() == OLD
+        print("Cancelling while the real Replace prompt is open")
+        output, _ = client.communicate("cancel\n")
+        assert not mounts() and (DEST / "conflict.txt").read_bytes() == OLD
+        assert client.returncode == 0 and "1 passed" in output, "Idle cancellation failed"
+
+
 def disconnect(viewer):
     source, target = conflict(viewer)
     cm = Path("/proc") / command("pgrep", "-f", r"/rustdesk --cm$")
@@ -154,5 +174,8 @@ if __name__ == "__main__":
     assert os.environ["DISPLAY"] == ":99" and not mounts()
     tests = {"limits": capacity, "empty": empty_folders, "disconnect": disconnect,
              "replace": lambda v: overwrite(v, 0), "delayed": lambda v: overwrite(v, PROMPT_SECONDS)}
-    tests[os.environ["SCENARIO"]](login())
+    if os.environ["SCENARIO"] == "idle":
+        idle_retry()
+    else:
+        tests[os.environ["SCENARIO"]](login())
     assert not mounts()
