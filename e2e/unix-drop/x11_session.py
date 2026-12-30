@@ -155,10 +155,12 @@ def run():
     print("Login, connection manager, drop capability and first video frame verified", flush=True)
     win = drag([source / "bundle", source / "blank file.txt"], layout())
     wait_for("Nautilus copy", lambda: (DEST / nested).exists() and
-             (DEST / nested).stat().st_size == PAYLOAD_SIZE, 45)
+             (DEST / nested).stat().st_size == PAYLOAD_SIZE and
+             (DEST / "bundle" / "empty").is_dir() and
+             (DEST / "blank file.txt").is_file(), 45)
     assert (DEST / nested).read_bytes() == data
     assert (source / nested).read_bytes() == data
-    assert (DEST / "bundle" / "empty").is_dir()
+    assert not any((DEST / "bundle" / "empty").iterdir())
     assert (DEST / "blank file.txt").read_bytes() == b""
     win.destroy()
     print("Verified Flutter session, Unicode, empty directory and file,", len(data), "bytes")
