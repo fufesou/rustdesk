@@ -7,6 +7,7 @@ import re
 import secrets
 import subprocess as sp
 import time
+from typing import NamedTuple
 
 import gi
 
@@ -27,6 +28,12 @@ PAYLOAD_SIZE = 2_097_201
 # _msgboxColor in common.dart. Inspect only the central strip of the viewer.
 ERROR_ICON_RGB = bytes.fromhex("e04f5f")
 MIN_ICON_PIXELS = 100
+
+
+class Viewer(NamedTuple):
+    window: str
+    point: tuple
+    screen: Gdk.Screen
 
 
 def wait_for(label, check, seconds=30):
@@ -73,42 +80,55 @@ platform = 'Linux'
 def start(*args):
     # Debug builds use env_logger on stderr. Keep application output inside the disposable desktop.
     env = dict(os.environ, RUST_LOG="info,librustdesk::ui_session_interface=debug")
+    cmd = [APP, *args]
+    if args and args[0] == "--connect":
+        env["DISPLAY"] = os.environ["VIEWER_DISPLAY"]
+        cmd = ["dbus-run-session", "--", *cmd]
     with LOG.open("ab") as output:
-        return sp.Popen([APP, *args], cwd=APP.parent, env=env, stdout=output, stderr=output)
+        return sp.Popen(cmd, cwd=APP.parent, env=env, stdout=output, stderr=output)
 
 
 def logs():
     return LOG.read_text(errors="replace") if LOG.exists() else ""
 
 
-def position(window, left):
-    command("wmctrl", "-ir", window, "-b", "remove,maximized_vert,maximized_horz")
-    command("xdotool", "windowsize", window, str(WIDTH), str(HEIGHT))
-    command("xdotool", "windowmove", window, str(left), "35")
-    command("xdotool", "windowactivate", "--sync", window)
+def controller(*args):
+    return command("env", "DISPLAY=" + os.environ["VIEWER_DISPLAY"], *args)
+
+
+def position(window, left, run=command):
+    run("wmctrl", "-ir", window, "-b", "remove,maximized_vert,maximized_horz")
+    run("xdotool", "windowsize", window, str(WIDTH), str(HEIGHT))
+    run("xdotool", "windowmove", window, str(left), "35")
+    run("xdotool", "windowactivate", "--sync", window)
 
 
 def layout():
+    # The two drags must not compete for the same XdndSelection or pointer.
+    display = Gdk.Display.open(os.environ["VIEWER_DISPLAY"])
+    assert display is not None and display != Gdk.Display.get_default()
     target, _, _ = show(DEST, "nautilus")
-    viewer = command("xdotool", "search", "--sync", "--onlyvisible", "--name",
-                     r"127\.0\.0\.1").splitlines()[-1]
+    viewer = controller("xdotool", "search", "--sync", "--onlyvisible", "--name",
+                        r"127\.0\.0\.1").splitlines()[-1]
     position(target, 10)
-    position(viewer, 1030)
+    position(viewer, 1030, controller)
     geom = dict(kv.split("=") for kv in
-                command("xdotool", "getwindowgeometry", "--shell", viewer).splitlines())
+                controller("xdotool", "getwindowgeometry", "--shell", viewer).splitlines())
     print("Remote window", geom["WIDTH"], geom["HEIGHT"], flush=True)
     print("Remote origin", geom["X"], geom["Y"])
     point = (int(geom["X"]) + int(geom["WIDTH"]) // 4,
              int(geom["Y"]) + int(geom["HEIGHT"]) * 11 // 20)
-    return viewer, point
+    return Viewer(viewer, point, display.get_default_screen())
 
 
-def drag(paths, point):
+def drag(paths, point, screen=None):
     supplied = []
     def provide(widget, ctx, selection, info, timestamp):
         supplied.append(selection.set_uris([p.as_uri() for p in paths]))
 
     win = Gtk.Window()
+    if screen:
+        win.set_screen(screen)
     win.set_decorated(False)
     win.set_keep_above(True)
     win.set_default_size(120, 85)
@@ -129,7 +149,8 @@ def drag(paths, point):
     moves = ["mousemove", str(x + 30), str(y + 30), "mousedown", "1"]
     for u, v in [(x + 55, y + 44), (a - 25, b - 24), (a, b)]:
         moves += ["sleep", "0.25", "mousemove", str(u), str(v)]
-    proc = sp.Popen(["xdotool", *moves, "sleep", "0.3", "mouseup", "1"])
+    env = dict(os.environ, DISPLAY=win.get_display().get_name())
+    proc = sp.Popen(["xdotool", *moves, "sleep", "0.3", "mouseup", "1"], env=env)
     wait_for("pointer release", lambda: proc.poll() is not None)
     assert proc.returncode == 0
     wait_for("GTK file URI request", lambda: supplied)
@@ -138,14 +159,14 @@ def drag(paths, point):
     return win
 
 
-def rejection_visible(point):
-    x, y = point
-    image = Gdk.pixbuf_get_from_window(Gdk.get_default_root_window(), x - WIDTH // 8,
+def rejection_visible(viewer):
+    x, y = viewer.point
+    image = Gdk.pixbuf_get_from_window(viewer.screen.get_root_window(), x - WIDTH // 8,
                                        y - HEIGHT // 4, WIDTH // 2, HEIGHT // 3)
     return image.get_pixels().count(ERROR_ICON_RGB) >= MIN_ICON_PIXELS
 
 
-def reject_drop(paths, viewer, point):
+def reject_drop(paths, viewer):
     refused = []
 
     def refuse(widget, context, x, y, timestamp):
@@ -163,17 +184,17 @@ def reject_drop(paths, viewer, point):
     cover.set_default_size(WIDTH // 2, HEIGHT * 3 // 4)
     cover.move(WIDTH // 4, HEIGHT // 4)
     cover.show_all()
-    assert not rejection_visible(point)
-    win = drag(paths, point)
+    assert not rejection_visible(viewer)
+    win = drag(paths, viewer.point, viewer.screen)
     wait_for("native file offer at the rejecting window", lambda: any(refused))
     print("Rejected an Xdnd file offer on the controlled desktop", flush=True)
-    wait_for("file drop rejection dialog", lambda: rejection_visible(point))
+    wait_for("file drop rejection dialog", lambda: rejection_visible(viewer))
     assert not any(DEST.iterdir())
     assert "rustdesk-drop-" not in Path("/proc/self/mountinfo").read_text()
     win.destroy()
     cover.destroy()
-    command("xdotool", "windowactivate", "--sync", viewer, "key", "Return")
-    wait_for("dismissed rejection dialog", lambda: not rejection_visible(point))
+    controller("xdotool", "windowactivate", "--sync", viewer.window, "key", "Return")
+    wait_for("dismissed rejection dialog", lambda: not rejection_visible(viewer))
     print("Verified a refused drop and mount cleanup before retrying", flush=True)
 
 
@@ -199,11 +220,11 @@ def run():
     wait_for("connection manager", lambda: sp.run(
         ["pgrep", "-f", r"/rustdesk --cm$"], stdout=sp.DEVNULL).returncode == 0)
     print("Login, connection manager, drop capability and first video frame verified", flush=True)
-    viewer, point = layout()
+    viewer = layout()
     paths = [source / "bundle", source / "blank file.txt"]
-    reject_drop(paths, viewer, point)
-    win = drag(paths, point)
-    print("Rejection dialog visible after retry", rejection_visible(point))
+    reject_drop(paths, viewer)
+    win = drag(paths, viewer.point, viewer.screen)
+    print("Rejection dialog visible after retry", rejection_visible(viewer))
     wait_for("Nautilus copy", lambda: (DEST / nested).exists() and
              (DEST / nested).stat().st_size == PAYLOAD_SIZE and
              (DEST / "bundle" / "empty").is_dir() and

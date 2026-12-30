@@ -192,15 +192,19 @@ jobs:
           for attempt in 1 2 3; do
           echo "X11 trial $attempt"
           lab=$(mktemp -d "$RUNNER_TEMP/desktop-XXXXXXXX")
+          touch "$lab/authority"
           # RustDesk waits for an active login before starting the connection manager.
           sudo -n systemd-run --collect --wait --pipe --uid="$(id -un)" --property=PAMName=login \
             --setenv=DISPLAY=:99 --setenv=XDG_SESSION_TYPE=x11 --working-directory="$PWD" \
             /usr/bin/env HOME="$lab" XDG_RUNTIME_DIR="$lab" XDG_CONFIG_HOME="$lab/.config" \
             GITHUB_ACTIONS="$GITHUB_ACTIONS" RUNNER_TEMP="$RUNNER_TEMP" DROP_TEST="$DROP_TEST" \
             XDG_SESSION_TYPE=x11 GDK_BACKEND=x11 LC_ALL=C.UTF-8 LIBGL_ALWAYS_SOFTWARE=1 \
-            xvfb-run -n 99 -s '-screen 0 2048x1080x24' dbus-run-session -- bash -ec '
+            VIEWER_DISPLAY=:98 \
+            xvfb-run -f "$lab/authority" -n 98 -s '-screen 0 2048x1080x24' \
+            xvfb-run -f "$lab/authority" -n 99 -s '-screen 0 2048x1080x24' dbus-run-session -- bash -ec '
               timeout 12s "$DROP_TEST" server::connection::file_drop_login_state --exact --nocapture
               openbox >"$HOME/wm.log" 2>&1 &
+              DISPLAY="$VIEWER_DISPLAY" openbox >"$HOME/controller-wm.log" 2>&1 &
               timeout 175s /usr/bin/python3 -u e2e/unix-drop/x11_session.py
             ' || result=1
           if grep -q 'rustdesk-drop-' /proc/self/mountinfo; then
