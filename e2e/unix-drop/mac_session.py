@@ -49,10 +49,11 @@ def logs():
 
 
 def wait_for(label, check, seconds=45):
-    deadline = time.monotonic() + seconds
+    start = time.monotonic()
+    deadline = start + seconds
     while time.monotonic() < deadline:
         if check():
-            print("Verified", label, flush=True)
+            print("Verified", label, "in", round(time.monotonic() - start, 1), "seconds", flush=True)
             return
         time.sleep(0.2)
     raise RuntimeError("Timed out waiting for " + label)
@@ -102,11 +103,12 @@ def run():
     start()
     wait_for("main window", lambda: "handled by uni links:" in logs())
     # Start the debug manager just before login. An idle manager exits after six seconds.
-    start("--cm")
+    manager = start("--cm")
     socket = Path(f"/tmp/RustDesk-{os.getuid()}/ipc_cm")
     wait_for("connection manager socket", socket.is_socket)
     start("--connect", PORT, "--password", password)
     wait_for("login", lambda: "handle_peer_info :" in logs())
+    print("Connection manager at login", manager.poll(), "socket", socket.is_socket())
     assert "has_file_drop" in logs()
     wait_for("first frame", lambda: "Received first video frame" in logs())
     wait_for("connection manager login", lambda: "conn_id: " in logs())

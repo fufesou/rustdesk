@@ -35,13 +35,19 @@ func window(_ id: String, title: String) throws -> AXUIElement {
     throw Failure.window
 }
 
+func requireAX(_ result: AXError, _ step: String) throws {
+    if result == .success { return }
+    print("Window action failed", step, result.rawValue)
+    throw Failure.placement
+}
+
 func place(_ win: AXUIElement, frame: CGRect) throws {
     var origin = frame.origin, size = frame.size
-    guard let dimensions = AXValueCreate(.cgSize, &size), let point = AXValueCreate(.cgPoint, &origin),
-          AXUIElementSetAttributeValue(win, kAXSizeAttribute as CFString, dimensions) == .success,
-          AXUIElementSetAttributeValue(win, kAXPositionAttribute as CFString, point) == .success,
-          AXUIElementPerformAction(win, kAXRaiseAction as CFString) == .success
+    guard let dimensions = AXValueCreate(.cgSize, &size), let point = AXValueCreate(.cgPoint, &origin)
     else { throw Failure.placement }
+    try requireAX(AXUIElementSetAttributeValue(win, kAXSizeAttribute as CFString, dimensions), "size")
+    try requireAX(AXUIElementSetAttributeValue(win, kAXPositionAttribute as CFString, point), "position")
+    try requireAX(AXUIElementPerformAction(win, kAXRaiseAction as CFString), "raise")
 }
 
 func bounds(_ win: AXUIElement) throws -> CGRect {
@@ -121,12 +127,10 @@ func focusViewer(_ viewer: AXUIElement) throws -> NSRunningApplication {
     guard let windows = attribute(app, kAXWindowsAttribute) as? [AXUIElement] else { throw Failure.window }
     // Activating the viewer raises all of its application's windows above Finder.
     for win in windows where attribute(win, kAXTitleAttribute) as? String == "RustDesk" {
-        guard AXUIElementSetAttributeValue(win, kAXMinimizedAttribute as CFString, kCFBooleanTrue) == .success
-        else { throw Failure.placement }
-        print("Minimized the controller home window")
+        try place(win, frame: CGRect(x: 0, y: 40, width: 780, height: 500))
+        print("Home bounds", try bounds(win))
     }
-    guard AXUIElementSetAttributeValue(app, kAXFrontmostAttribute as CFString, kCFBooleanTrue) == .success
-    else { throw Failure.placement }
+    try requireAX(AXUIElementSetAttributeValue(app, kAXFrontmostAttribute as CFString, kCFBooleanTrue), "activate")
     return controller
 }
 
@@ -139,12 +143,13 @@ func layout(_ size: CGSize) throws -> CGPoint {
     try place(folder, frame: frame)
     let controller = try focusViewer(viewer)
     try place(viewer, frame: frame.offsetBy(dx: half, dy: 0))
-    let target = CGPoint(x: size.width * 0.34, y: size.height * 0.55)
+    let target = CGPoint(x: size.width * 0.34, y: size.height * 0.72)
     let deadline = Date().addingTimeInterval(8)
     var source = CGPoint.zero
     repeat {
         let rect = try bounds(viewer)
-        source = CGPoint(x: rect.minX + rect.width * 0.34, y: rect.minY + rect.height * 0.55)
+        let scale = rect.width / size.width
+        source = CGPoint(x: rect.minX + target.x * scale, y: rect.midY + (target.y - size.height / 2) * scale)
         if controller.isActive && owner(source) == rustdesk && owner(target) == finder {
             print("Display", size, "Finder", try bounds(folder), "Flutter", rect)
             try verifyVideo(source, target: target, height: size.height)
