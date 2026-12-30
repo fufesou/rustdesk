@@ -111,20 +111,51 @@ def overwrite(viewer, seconds):
     assert delivered(), "Confirmed overwrite failed"
 
 
+def stalled_receiver(x, y):
+    from gi.repository import Gdk, Gtk
+
+    offered = []
+
+    def on_motion(widget, context, x, y, timestamp):
+        offered.append(any(t.name() == "text/uri-list" for t in context.list_targets()))
+        # Leave XdndPosition unanswered until the RustDesk client has cancelled.
+        return True
+
+    cover = Gtk.Window()
+    cover.set_decorated(False)
+    cover.set_keep_above(True)
+    cover.set_default_size(200, 160)
+    cover.move(x - 100, y - 80)
+    cover.drag_dest_set(Gtk.DestDefaults(0), [Gtk.TargetEntry.new("text/uri-list", 0, 0)],
+                        Gdk.DragAction.COPY)
+    cover.connect("drag-motion", on_motion)
+    cover.show_all()
+    wait_for("visible Xdnd receiver", cover.get_mapped)
+    return cover, offered
+
+
 def idle_retry():
     DEST.mkdir()
     _, x, y = show(DEST, "nautilus")
     (DEST / "conflict.txt").write_bytes(OLD)
     (HOME / "conflict.txt").write_bytes(NEW)
     (HOME / "retry.txt").write_bytes(b"independent retry")
+    stalled = os.environ["SCENARIO"] == "stalled"
+    if stalled:
+        cover, offered = stalled_receiver(x, y)
     case = "server::connection::idle_review::cancel_waiting_drop"
     with sp.Popen(["timeout", "58s", os.environ["DROP_TEST"], case, "--exact", "--nocapture"],
                   stdin=sp.PIPE, stdout=sp.PIPE, text=True) as client:
         client.stdin.write(f"{x} {y}\n")
         client.stdin.flush()
-        wait_for("Nautilus Replace prompt", prompt_button, 12)
+        if stalled:
+            wait_for("unacknowledged Xdnd motion", lambda: any(offered), 6)
+            assert cover.get_mapped()
+            print("Cancelling while XdndPosition is unanswered")
+        else:
+            wait_for("Nautilus Replace prompt", prompt_button, 12)
+            print("Cancelling while the real Replace prompt is open")
         assert len(mounts()) == 1 and (DEST / "conflict.txt").read_bytes() == OLD
-        print("Cancelling while the real Replace prompt is open")
         output, _ = client.communicate("cancel\n")
         assert not mounts() and (DEST / "conflict.txt").read_bytes() == OLD
         assert client.returncode == 0 and "1 passed" in output, "Idle cancellation failed"
@@ -195,7 +226,7 @@ if __name__ == "__main__":
     tests = {"limits": capacity, "empty": empty_folders, "disconnect": disconnect,
              "single": empty_folders, "nested": empty_folders,
              "replace": lambda v: overwrite(v, 0), "delayed": lambda v: overwrite(v, PROMPT_SECONDS)}
-    if os.environ["SCENARIO"] == "idle":
+    if os.environ["SCENARIO"] in ("idle", "stalled"):
         idle_retry()
     else:
         tests[os.environ["SCENARIO"]](login())

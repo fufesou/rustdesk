@@ -177,7 +177,7 @@ jobs:
             cases+=(limits replace delayed single nested empty disconnect)
           fi
           if [[ "$IDLE" == true ]]; then
-            cases+=(idle)
+            cases+=(idle stalled)
           fi
           result=0
           for scenario in "${cases[@]}"; do
