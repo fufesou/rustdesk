@@ -52,13 +52,13 @@ func bounds(_ win: AXUIElement) throws -> CGRect {
     return CGRect(origin: origin, size: size)
 }
 
-func hit(_ point: CGPoint, _ id: String) -> Bool {
+func owner(_ point: CGPoint) -> String? {
     var result: AXUIElement?
     var pid: pid_t = 0
     let system = AXUIElementCreateSystemWide()
     guard AXUIElementCopyElementAtPosition(system, Float(point.x), Float(point.y), &result) == .success,
-          let element = result, AXUIElementGetPid(element, &pid) == .success else { return false }
-    return NSRunningApplication(processIdentifier: pid)?.bundleIdentifier == id
+          let element = result, AXUIElementGetPid(element, &pid) == .success else { return nil }
+    return NSRunningApplication(processIdentifier: pid)?.bundleIdentifier
 }
 
 func layout(_ size: CGSize) throws -> CGPoint {
@@ -69,12 +69,21 @@ func layout(_ size: CGSize) throws -> CGPoint {
     let frame = CGRect(x: 0, y: 50, width: half, height: size.height - 130)
     try place(folder, frame: frame)
     try place(viewer, frame: frame.offsetBy(dx: half, dy: 0))
-    let rect = try bounds(viewer)
-    print("Display", size, "Finder", try bounds(folder), "Flutter", rect)
-    let source = CGPoint(x: rect.minX + rect.width * 0.34, y: rect.minY + rect.height * 0.55)
     let target = CGPoint(x: size.width * 0.34, y: size.height * 0.55)
-    guard hit(source, rustdesk), hit(target, finder) else { throw Failure.placement }
-    return source
+    let deadline = Date().addingTimeInterval(8)
+    var source = CGPoint.zero
+    repeat {
+        let rect = try bounds(viewer)
+        source = CGPoint(x: rect.minX + rect.width * 0.34, y: rect.minY + rect.height * 0.55)
+        if owner(source) == rustdesk && owner(target) == finder {
+            print("Display", size, "Finder", try bounds(folder), "Flutter", rect)
+            return source
+        }
+        RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+    } while Date() < deadline
+    print("Owners", source, owner(source) as Any, target, owner(target) as Any)
+    print("Final bounds", try bounds(viewer), try bounds(folder))
+    throw Failure.placement
 }
 
 final class FileSource: NSObject, NSDraggingSource {

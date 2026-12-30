@@ -1,10 +1,8 @@
 """Exercise the macOS Flutter build on a disposable GitHub desktop."""
 
 import base64
-import json
 import os
 from pathlib import Path
-import re
 import secrets
 import subprocess as sp
 import sys
@@ -77,26 +75,6 @@ def server_ready(server):
     return listening()
 
 
-def startup_diagnostics(server):
-    print("Server process status", server.poll())
-    print("Configuration file count", len(list(CONFIG.glob("*.toml"))))
-    if server.poll() is None:
-        sample = LAB / "sample.txt"
-        sp.run(["sample", str(server.pid), "1", "-file", sample], timeout=12)
-        if sample.is_file():
-            symbols = re.findall(r"\d+ +([\w:+.() -]{3,128}) +\(in ", sample.read_text(errors="replace"))
-            print("Server stack", list(dict.fromkeys(symbols))[:35])
-    reports = Path.home() / "Library/Logs/DiagnosticReports"
-    for report in sorted(reports.glob("RustDesk*.ips"))[-3:]:
-        details = json.loads(report.read_text().split("\n", 1)[1])
-        reason = details.get("termination", {})
-        print("Exit cause", reason.get("namespace"), reason.get("code"), reason.get("indicator"))
-        print("Exception", details.get("exception", {}).get("type"))
-    for line in logs().splitlines():
-        if any(word in line for word in ["Library not loaded", "Symbol not found", "code signature"]):
-            print(line[:180])
-
-
 def verify():
     source = LAB / "files"
     dest = LAB / "rd-mac-live-drop"
@@ -120,11 +98,7 @@ def run():
     password = secrets.token_hex(12)
     configure(password)
     server = start("--server")
-    try:
-        wait_for("direct service", lambda: server_ready(server))
-    except Exception:
-        startup_diagnostics(server)
-        raise
+    wait_for("direct service", lambda: server_ready(server))
     start("--connect", PORT, "--password", password)
     wait_for("login", lambda: "handle_peer_info :" in logs())
     assert "has_file_drop" in logs()
