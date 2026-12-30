@@ -123,45 +123,23 @@ func layout(_ size: CGSize) throws -> CGPoint {
     throw Failure.placement
 }
 
-final class FileSource: NSObject, NSDraggingSource {
-    let panel = NSPanel(contentRect: .zero, styleMask: .nonactivatingPanel, backing: .buffered, defer: false)
+final class FileSource: NSView, NSDraggingSource {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func mouseDown(with event: NSEvent) {}
 
-    func event(_ type: NSEvent.EventType) -> NSEvent {
-        NSEvent.mouseEvent(with: type, location: CGPoint(x: 5, y: 5), modifierFlags: [],
-                           timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: panel.windowNumber,
-                           context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
-    }
-
-    func start() throws {
-        guard let screen = NSScreen.screens.first, let view = panel.contentView else { throw Failure.source }
-        let point = try layout(screen.frame.size)
-        let frame = CGRect(x: point.x - 5, y: screen.frame.height - point.y - 5, width: 10, height: 10)
-        panel.setFrame(frame, display: true)
-        panel.isOpaque = false
-        panel.backgroundColor = .clear
-        panel.hasShadow = false
-        panel.ignoresMouseEvents = true
-        panel.orderFrontRegardless()
+    override func mouseDragged(with event: NSEvent) {
         let items = ["bundle", "blank file.txt"].map { name -> NSDraggingItem in
             let url = base.appendingPathComponent("files").appendingPathComponent(name)
             let item = NSDraggingItem(pasteboardWriter: url as NSURL)
-            item.setDraggingFrame(view.bounds, contents: NSImage(size: view.bounds.size))
+            item.setDraggingFrame(bounds, contents: NSImage(size: bounds.size))
             return item
         }
-        guard CGWarpMouseCursorPosition(point) == .success else { throw Failure.pointer }
-        let session = view.beginDraggingSession(with: items, event: event(.leftMouseDown), source: self)
+        let session = beginDraggingSession(with: items, event: event, source: self)
         session.animatesToStartingPositionsOnCancelOrFail = false
     }
 
     func draggingSession(_ session: NSDraggingSession,
                          sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation { .copy }
-
-    func draggingSession(_ session: NSDraggingSession, willBeginAt point: NSPoint) {
-        DispatchQueue.main.async {
-            app.postEvent(self.event(.leftMouseDragged), atStart: false)
-            app.postEvent(self.event(.leftMouseUp), atStart: false)
-        }
-    }
 
     func draggingSession(_ session: NSDraggingSession, endedAt point: NSPoint, operation: NSDragOperation) {
         print("AppKit drag completed", point, "copy", operation.contains(.copy))
@@ -169,9 +147,45 @@ final class FileSource: NSObject, NSDraggingSource {
     }
 }
 
-let source = FileSource()
+func post(_ type: CGEventType, _ point: CGPoint) throws {
+    guard let event = CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: point,
+                              mouseButton: .left) else { throw Failure.pointer }
+    event.post(tap: .cghidEventTap)
+}
+
+func gesture(from origin: CGPoint, to drop: CGPoint) throws {
+    try post(.mouseMoved, origin)
+    try post(.leftMouseDown, origin)
+    let steps = 16
+    for i in 1...steps {
+        Thread.sleep(forTimeInterval: 0.05)
+        let x = origin.x + (drop.x - origin.x) * CGFloat(i) / CGFloat(steps)
+        try post(.leftMouseDragged, CGPoint(x: x, y: drop.y))
+    }
+    Thread.sleep(forTimeInterval: 0.25)
+    try post(.leftMouseUp, drop)
+}
+
+let panel = NSPanel(contentRect: .zero, styleMask: .nonactivatingPanel, backing: .buffered, defer: false)
+
+func start() throws {
+    guard let screen = NSScreen.screens.first else { throw Failure.source }
+    let drop = try layout(screen.frame.size)
+    let origin = CGPoint(x: drop.x + 180, y: drop.y)
+    let frame = CGRect(x: origin.x - 50, y: screen.frame.height - origin.y - 30, width: 100, height: 60)
+    panel.setFrame(frame, display: true)
+    panel.contentView = FileSource(frame: NSRect(origin: .zero, size: frame.size))
+    panel.level = .floating
+    panel.backgroundColor = .systemBlue
+    panel.orderFrontRegardless()
+    DispatchQueue.global().async {
+        do { try gesture(from: origin, to: drop) }
+        catch { print("Pointer gesture failed", error); exit(1) }
+    }
+}
+
 DispatchQueue.main.async {
-    do { try source.start() }
+    do { try start() }
     catch { print("Mac drop failed", error); exit(1) }
 }
 app.run()
