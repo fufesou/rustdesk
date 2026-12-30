@@ -10,6 +10,7 @@ on:
       - e2e/unix-drop/x11.py
       - e2e/unix-drop/wayland.py
       - e2e/unix-drop/wayland_session.py
+      - e2e/unix-drop/wayland_gesture.py
       - e2e/unix-drop/wayland_permissions.rs
       - e2e/unix-drop/wayland.rs
       - flutter/**
@@ -141,10 +142,14 @@ jobs:
         timeout-minutes: 8
         env:
           MOTION: ${{ contains(github.event.head_commit.message, '[review-wayland]') }}
+          GESTURE: ${{ contains(github.event.head_commit.message, '[review-gesture]') }}
         run: |
           scenarios=(viewer permissions)
           if [[ "$MOTION" == true ]]; then
             scenarios+=(motion)
+          fi
+          if [[ "$GESTURE" == true ]]; then
+            scenarios+=(gesture)
           fi
           for scenario in "${scenarios[@]}"; do
             lab=$(mktemp -d "$RUNNER_TEMP/wayland-XXXXXXXX")
