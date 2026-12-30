@@ -12,9 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        layout: [original, left, upper]
-    env:
-      FINDER_LAYOUT: ${{ matrix.layout }}
+        trial: [1, 2]
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5

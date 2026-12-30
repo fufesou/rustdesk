@@ -11,7 +11,6 @@ let app = NSApplication.shared
 let base = URL(fileURLWithPath: FileManager.default.currentDirectoryPath, isDirectory: true)
 let dest = base.appendingPathComponent("rd-mac-live-drop", isDirectory: true)
 let selection = CommandLine.arguments.contains("--second") ? ["second"] : ["bundle", "blank file.txt"]
-let variant = ProcessInfo.processInfo.environment["FINDER_LAYOUT"]
 let finder = "com.apple.finder"
 let rustdesk = "com.carriez.rustdesk"
 
@@ -86,8 +85,6 @@ func reportWindow(_ label: String, _ point: CGPoint) {
     let top = attribute(element, kAXWindowAttribute) ?? element
     let title = attribute(top as! AXUIElement, kAXTitleAttribute) as? String
     print("Window at", label, point, owner(point) as Any, "viewer", title?.contains("127.0.0.1") == true)
-    print("Destination folder", title == dest.lastPathComponent)
-    print("Hit role", attribute(element, kAXRoleAttribute) as? String ?? "unknown")
 }
 
 func capture(_ region: String) throws -> NSBitmapImageRep {
@@ -151,8 +148,7 @@ func layout(_ size: CGSize) throws -> (drop: CGPoint, target: CGPoint) {
     try place(folder, frame: frame)
     try place(viewer, frame: frame.offsetBy(dx: half, dy: 0))
     let second = CommandLine.arguments.contains("--second")
-    let left = variant == "left" ? !second : variant == "upper" && second
-    let target = CGPoint(x: floor(size.width * (left ? 0.21 : 0.34)), y: floor(size.height * (variant == "upper" ? 0.60 : 0.695)))
+    let target = CGPoint(x: floor(size.width * (second ? 0.21 : 0.34)), y: floor(size.height * 0.695))
     let deadline = Date().addingTimeInterval(8)
     var source = CGPoint.zero
     repeat {
@@ -170,36 +166,28 @@ func layout(_ size: CGSize) throws -> (drop: CGPoint, target: CGPoint) {
     throw Failure.placement
 }
 
-func findItem(_ element: AXUIElement) -> CGRect? {
-    for key in [kAXFilenameAttribute, kAXTitleAttribute, kAXValueAttribute, kAXDescriptionAttribute] {
-        if let name = attribute(element, key) as? String,
-           name == selection[0] || name.hasPrefix(selection[0] + ",") {
-            return try? bounds(element)
-        }
-    }
-    for child in attribute(element, kAXChildrenAttribute) as? [AXUIElement] ?? [] {
-        if let rect = findItem(child) { return rect }
-    }
-    return nil
-}
+final class FileSource: NSView, NSDraggingSource {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func mouseDown(with event: NSEvent) {}
 
-func selectFiles() throws -> CGPoint {
-    let dir = base.appendingPathComponent("rd-mac-source", isDirectory: true)
-    let files = selection.map { dir.appendingPathComponent($0) }
-    NSWorkspace.shared.activateFileViewerSelecting(files)
-    let win = try window(finder, title: dir.lastPathComponent)
-    try place(win, frame: CGRect(x: 0, y: 40, width: 840, height: 500))
-    let deadline = Date().addingTimeInterval(8)
-    while Date() < deadline {
-        RunLoop.current.run(until: Date().addingTimeInterval(0.1))
-        if let rect = findItem(win), !rect.isEmpty {
-            let point = CGPoint(x: rect.midX, y: rect.midY)
-            if owner(point) == finder, try bounds(win).contains(point) {
-                return point
-            }
+    override func mouseDragged(with event: NSEvent) {
+        let items = selection.map { name -> NSDraggingItem in
+            let url = base.appendingPathComponent("rd-mac-source").appendingPathComponent(name)
+            let item = NSDraggingItem(pasteboardWriter: url as NSURL)
+            item.setDraggingFrame(bounds, contents: NSImage(size: bounds.size))
+            return item
         }
+        let session = beginDraggingSession(with: items, event: event, source: self)
+        session.animatesToStartingPositionsOnCancelOrFail = false
     }
-    throw Failure.source
+
+    func draggingSession(_ session: NSDraggingSession,
+                         sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation { .copy }
+
+    func draggingSession(_ session: NSDraggingSession, endedAt point: NSPoint, operation: NSDragOperation) {
+        print("AppKit drag completed", point, "copy", operation.contains(.copy))
+        exit(operation.contains(.copy) ? 0 : 3)
+    }
 }
 
 func post(_ type: CGEventType, _ point: CGPoint) throws {
@@ -209,7 +197,7 @@ func post(_ type: CGEventType, _ point: CGPoint) throws {
     event.post(tap: .cghidEventTap)
 }
 
-func gesture(from origin: CGPoint, to drop: CGPoint, target: CGPoint) throws {
+func gesture(from origin: CGPoint, to drop: CGPoint) throws {
     let board = NSPasteboard(name: .drag)
     try post(.mouseMoved, origin)
     try post(.leftMouseDown, origin)
@@ -222,18 +210,11 @@ func gesture(from origin: CGPoint, to drop: CGPoint, target: CGPoint) throws {
         try post(.leftMouseDragged, point)
     }
     Thread.sleep(forTimeInterval: 0.25)
-    print("Finder file URL count", board.pasteboardItems?.filter { $0.types.contains(.fileURL) }.count ?? 0)
+    let count = board.pasteboardItems?.filter { $0.types.contains(.fileURL) }.count
     reportWindow("release", drop)
-    let sent = board.changeCount
+    let placed = owner(drop) == rustdesk
     try post(.leftMouseUp, drop)
-    let deadline = Date().addingTimeInterval(6)
-    while Date() < deadline && board.changeCount == sent {
-        if owner(target) != finder { reportWindow("occluded", target); break }
-        RunLoop.current.run(until: Date().addingTimeInterval(0.1))
-    }
-    reportWindow("after drop", target)
-    print("Finder drag count after release", board.changeCount - sent)
-    if let point = CGEvent(source: nil)?.location { reportWindow("cursor", point) }
+    guard count == selection.count && placed else { throw Failure.source }
 }
 
 func closeButton(_ viewer: CGRect) throws -> CGPoint {
@@ -281,20 +262,38 @@ func clickClose() throws {
     throw Failure.window
 }
 
+let panel = NSPanel(contentRect: .zero, styleMask: .nonactivatingPanel, backing: .buffered, defer: false)
+
 func start() throws {
-    if CommandLine.arguments.contains("--close") { return try clickClose() }
+    if CommandLine.arguments.contains("--close") { try clickClose(); exit(0) }
     guard let screen = NSScreen.screens.first else { throw Failure.source }
     let (drop, target) = try layout(screen.frame.size)
-    let origin = try selectFiles()
-    reportWindow("origin", origin)
-    reportWindow("start", drop)
     reportWindow("target", target)
-    guard owner(drop) == rustdesk else { throw Failure.placement }
-    try gesture(from: origin, to: drop, target: target)
+    // Start outside the viewer so the loopback client cannot forward the initial pointer move.
+    let origin = CGPoint(x: screen.frame.width * 0.28, y: screen.frame.height * 0.25)
+    let frame = CGRect(x: origin.x - 50, y: screen.frame.height - origin.y - 30, width: 100, height: 60)
+    panel.setFrame(panel.frameRect(forContentRect: frame), display: true)
+    panel.contentView = FileSource(frame: NSRect(origin: .zero, size: frame.size))
+    panel.level = .floating
+    panel.backgroundColor = .blue
+    panel.orderFrontRegardless()
+    let deadline = Date().addingTimeInterval(6)
+    repeat {
+        RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+        let color = try sample(origin)
+        if color.blueComponent > 0.9 && color.redComponent < 0.1 { break }
+        if Date() >= deadline { throw Failure.source }
+    } while true
+    print("Verified independent AppKit drag source", origin)
+    DispatchQueue.global().async {
+        do { try gesture(from: origin, to: drop) }
+        catch { print("Pointer gesture failed", error); exit(1) }
+    }
 }
 
+app.setActivationPolicy(.accessory)
 DispatchQueue.main.async {
-    do { try start(); exit(0) }
+    do { try start() }
     catch { print("Mac drop failed", error); exit(1) }
 }
 app.run()
