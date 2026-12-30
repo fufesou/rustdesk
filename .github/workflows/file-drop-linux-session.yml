@@ -73,6 +73,34 @@ jobs:
           sdk=$(dirname "$(dirname "$(realpath "$(command -v flutter)")")")
           git -C "$sdk" apply "$PWD/.github/patches/flutter_3.24.4_dropdown_menu_enableFilter.diff"
           (cd flutter && flutter pub get --enforce-lockfile)
+          cd flutter
+          python3 - <<'PY'
+          from pathlib import Path
+          from urllib.parse import urlparse, unquote
+          import json
+          def trace(path, marker, stage):
+              source = path.read_text()
+              assert source.count(marker) == 1, marker
+              source = source.replace(marker, marker + "\n" + stage)
+              path.write_text(source)
+          packages = json.loads(Path(".dart_tool/package_config.json").read_text())["packages"]
+          root = next(p["rootUri"] for p in packages if p["name"] == "desktop_drop")
+          plugin = Path(unquote(urlparse(root).path)) / "linux/desktop_drop_plugin.cc"
+          trace(plugin, "auto *data = gtk_selection_data_get_data(sdata);",
+                r'g_printerr("RDTRACE source %d %d\n", x, y);')
+          page = Path("lib/desktop/pages/remote_page.dart")
+          trace(page, "void _dropFiles(BuildContext context, DropDoneDetails details) {",
+                "print('RDTRACE event selected=$_isSelectedTab blocked=${_blockableOverlayState.middleBlocked.value} count=${details.files.length} allowed=$_allowsFileDrop');")
+          trace(page, "final canvas = context.findRenderObject();",
+                "print('RDTRACE canvas $location hit=${hit.path.any((entry) => entry.target == canvas)}');")
+          trace(page, "point: Int32List.fromList([point.x.toInt(), point.y.toInt()]));",
+                "print('RDTRACE controller ${point.x.toInt()} ${point.y.toInt()}');")
+          trace(Path("../src/client/io_loop/drop_files.rs"), "fn drop_error(&self, error: &str) {",
+                'eprintln!("RDTRACE error {error}");')
+          trace(Path("../libs/clipboard/src/platform/unix/xdnd.rs"), "fn new(x: i32, y: i32) -> ResultType<Self> {",
+                'eprintln!("RDTRACE destination {x} {y}");')
+          PY
+          cd ..
           pkg-config --exists libyuv vpx aom opus libsodium
           cargo build --locked -p rustdesk --lib --features "$FEATURES"
           (cd flutter && flutter build linux --debug --no-pub)
@@ -158,8 +186,11 @@ jobs:
         run: timeout 58s "$DROP_TEST" ui_cm_interface::tests::manager_closes_only_without_a_session --exact
       - name: Drag from GTK into a Flutter remote session and verify Nautilus files
         if: "!cancelled() && steps.compile.outcome == 'success'"
-        timeout-minutes: 4
+        timeout-minutes: 13
         run: |
+          result=0
+          for attempt in 1 2 3; do
+          echo "X11 trial $attempt"
           lab=$(mktemp -d "$RUNNER_TEMP/desktop-XXXXXXXX")
           # RustDesk waits for an active login before starting the connection manager.
           sudo -n systemd-run --collect --wait --pipe --uid="$(id -un)" --property=PAMName=login \
@@ -171,8 +202,10 @@ jobs:
               timeout 12s "$DROP_TEST" server::connection::file_drop_login_state --exact --nocapture
               openbox >"$HOME/wm.log" 2>&1 &
               timeout 175s /usr/bin/python3 -u e2e/unix-drop/x11_session.py
-            '
+            ' || result=1
           if grep -q 'rustdesk-drop-' /proc/self/mountinfo; then
             echo 'Drop mount remained after the test'
             exit 1
           fi
+          done
+          exit "$result"

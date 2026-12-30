@@ -97,6 +97,7 @@ def layout():
     geom = dict(kv.split("=") for kv in
                 command("xdotool", "getwindowgeometry", "--shell", viewer).splitlines())
     print("Remote window", geom["WIDTH"], geom["HEIGHT"], flush=True)
+    print("Remote origin", geom["X"], geom["Y"])
     point = (int(geom["X"]) + int(geom["WIDTH"]) // 4,
              int(geom["Y"]) + int(geom["HEIGHT"]) * 11 // 20)
     return viewer, point
@@ -233,3 +234,9 @@ if __name__ == "__main__":
                        "Failed to mount", "File drop IPC failed"):
             print(marker, data.count(marker))
         raise
+    finally:
+        for line in logs().splitlines():
+            stage = line.partition("RDTRACE ")[2]
+            if re.fullmatch(r"(source|controller|destination) -?\d+ -?\d+|event [a-zA-Z0-9= ]+|"
+                            r"canvas Offset\([-0-9., ]+\) hit=\w+|error [A-Za-z ]{1,60}", stage):
+                print("RDTRACE", stage)
