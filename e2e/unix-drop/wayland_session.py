@@ -62,6 +62,26 @@ def grant_control(wait):
     print("Approved the GNOME Remote Desktop prompt")
 
 
+def drop_point(viewer, command):
+    win = command("xdotool", "search", "--sync", "--onlyvisible", "--name",
+                  r"127\.0\.0\.1").splitlines()[-1]
+    viewer.position(win, 360)
+    bounds = dict(line.split("=") for line in
+                  command("xdotool", "getwindowgeometry", "--shell", win).splitlines())
+    point = tuple(int(bounds[p]) + int(bounds[s]) * 3 // 5 for p, s in
+                  (("X", "WIDTH"), ("Y", "HEIGHT")))
+    # A decoded frame can precede the interactive viewer. Confirm the actual drop surface.
+    trace = ROOT / "files"
+    offset = trace.stat().st_size
+    command("xdotool", "mousemove", str(point[0] - 50), str(point[1]),
+            "sleep", "0.25", "mousemove", "--sync", *map(str, point))
+    viewer.wait_for("pointer in Nautilus", lambda: any(
+        b"wl_pointer" in line and (b".motion(" in line or b".enter(" in line)
+        for line in trace.read_bytes()[offset:].splitlines()))
+    print("Verified the viewer pointer reached native Nautilus", point)
+    return point
+
+
 def session(dest):
     import x11_session as viewer
     from x11 import command
@@ -71,6 +91,7 @@ def session(dest):
     viewer.configure(password)
     source = ROOT / "source"
     expected = offer(source)
+    os.environ["WAYLAND_DEBUG"] = "client"
     app = viewer.start()
     viewer.wait_for("portable direct service", lambda: ":21118" in command("ss", "-ltn"))
     assert app.poll() is None
@@ -80,13 +101,7 @@ def session(dest):
     assert all(marker in viewer.logs() for marker in ("has_file_drop", "is_wayland"))
     viewer.wait_for("video", lambda: "Received first video frame" in viewer.logs())
     print("Verified login, Wayland drop capability and first frame")
-    win = command("xdotool", "search", "--sync", "--onlyvisible", "--name",
-                  r"127\.0\.0\.1").splitlines()[-1]
-    viewer.position(win, 360)
-    bounds = dict(line.split("=") for line in
-                  command("xdotool", "getwindowgeometry", "--shell", win).splitlines())
-    point = tuple(int(bounds[p]) + int(bounds[s]) * 3 // 5 for p, s in
-                  (("X", "WIDTH"), ("Y", "HEIGHT")))
+    point = drop_point(viewer, command)
     drag = viewer.drag([source / "bundle", source / "hello world.txt"], point)
     viewer.wait_for("native drop", lambda: activity("files", ".drop()"))
     viewer.wait_for("Nautilus copy", lambda: all(
@@ -107,10 +122,11 @@ if __name__ == "__main__":
     except Exception:
         for name, markers in [
             ("gnome", ["Remote Desktop", "Screen Share", ".key(", ".destroy()"]),
-            ("session.log", ["listening", "direct access", "Failed", "wayland", "portal",
-                             "Permission denied", "handle_peer_info", "RdpInput mouse",
-                             "Received first video frame", "File drop", "timed out"]),
-            ("files", ["wl_data_device", ".drop()", "text/uri-list"]),
+            ("session.log", ["direct access", "Permission denied", "RdpInput mouse",
+                             "Received first video frame", "File drop", "timed out",
+                             ".set_maximized(", ".button(", ".start_drag(", ".target(",
+                             ".dnd_finished(", ".cancelled(", "Unhandled Exception"]),
+            ("files", ["wl_data_device", "wl_pointer", ".motion(", ".drop()", "text/uri-list"]),
         ]:
             if (ROOT / name).exists():
                 log = (ROOT / name).read_text(errors="replace")
