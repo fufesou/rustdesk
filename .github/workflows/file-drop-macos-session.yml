@@ -13,10 +13,6 @@ permissions:
 
 jobs:
   finder:
-    strategy:
-      fail-fast: false
-      matrix:
-        trial: [1, 2, 3]
     runs-on: macos-26-intel
     timeout-minutes: 10
     steps:

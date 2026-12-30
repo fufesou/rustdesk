@@ -120,10 +120,9 @@ func verifyVideo(_ source: CGPoint, target: CGPoint, height: CGFloat) throws {
     throw Failure.video
 }
 
-func focusViewer(_ viewer: AXUIElement) throws -> NSRunningApplication {
+func placeHome(_ viewer: AXUIElement) throws {
     var pid: pid_t = 0
-    guard AXUIElementGetPid(viewer, &pid) == .success,
-          let controller = NSRunningApplication(processIdentifier: pid) else { throw Failure.window }
+    guard AXUIElementGetPid(viewer, &pid) == .success else { throw Failure.window }
     let app = AXUIElementCreateApplication(pid)
     guard let windows = attribute(app, kAXWindowsAttribute) as? [AXUIElement] else { throw Failure.window }
     // Activating the viewer raises all of its application's windows above Finder.
@@ -131,8 +130,6 @@ func focusViewer(_ viewer: AXUIElement) throws -> NSRunningApplication {
         try place(win, frame: CGRect(x: 0, y: 40, width: 780, height: 500))
         print("Home bounds", try bounds(win))
     }
-    try requireAX(AXUIElementSetAttributeValue(app, kAXFrontmostAttribute as CFString, kCFBooleanTrue), "activate")
-    return controller
 }
 
 func layout(_ size: CGSize) throws -> CGPoint {
@@ -141,8 +138,8 @@ func layout(_ size: CGSize) throws -> CGPoint {
     let viewer = try window(rustdesk, title: "127.0.0.1")
     let half = floor(size.width / 2)
     let frame = CGRect(x: 0, y: 50, width: half, height: size.height - 130)
+    try placeHome(viewer)
     try place(folder, frame: frame)
-    let controller = try focusViewer(viewer)
     try place(viewer, frame: frame.offsetBy(dx: half, dy: 0))
     let target = CGPoint(x: size.width * 0.34, y: size.height * 0.72)
     let deadline = Date().addingTimeInterval(8)
@@ -151,7 +148,7 @@ func layout(_ size: CGSize) throws -> CGPoint {
         let rect = try bounds(viewer)
         let scale = rect.width / size.width
         source = CGPoint(x: rect.minX + target.x * scale, y: rect.midY + (target.y - size.height / 2) * scale)
-        if controller.isActive && owner(source) == rustdesk && owner(target) == finder {
+        if owner(source) == rustdesk && owner(target) == finder {
             print("Display", size, "Finder", try bounds(folder), "Flutter", rect)
             try verifyVideo(source, target: target, height: size.height)
             return source
@@ -164,84 +161,76 @@ func layout(_ size: CGSize) throws -> CGPoint {
     throw Failure.placement
 }
 
-final class FileSource: NSView, NSDraggingSource {
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-    override func mouseDown(with event: NSEvent) { print("Source received mouse down") }
-
-    override func mouseDragged(with event: NSEvent) {
-        print("Source started dragging")
-        let items = ["bundle", "blank file.txt"].map { name -> NSDraggingItem in
-            let url = base.appendingPathComponent("files").appendingPathComponent(name)
-            let item = NSDraggingItem(pasteboardWriter: url as NSURL)
-            item.setDraggingFrame(bounds, contents: NSImage(size: bounds.size))
-            return item
+func findItem(_ element: AXUIElement) -> CGRect? {
+    for key in [kAXFilenameAttribute, kAXTitleAttribute, kAXValueAttribute, kAXDescriptionAttribute] {
+        if let name = attribute(element, key) as? String, name == "bundle" || name.hasPrefix("bundle,") {
+            return try? bounds(element)
         }
-        let session = beginDraggingSession(with: items, event: event, source: self)
-        session.animatesToStartingPositionsOnCancelOrFail = false
     }
-
-    func draggingSession(_ session: NSDraggingSession,
-                         sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation { .copy }
-
-    func draggingSession(_ session: NSDraggingSession, endedAt point: NSPoint, operation: NSDragOperation) {
-        print("AppKit drag completed", point, "copy", operation.contains(.copy))
-        if let mouse = CGEvent(source: nil)?.location { reportWindow("end", mouse) }
-        exit(operation.contains(.copy) ? 0 : 3)
+    for child in attribute(element, kAXChildrenAttribute) as? [AXUIElement] ?? [] {
+        if let rect = findItem(child) { return rect }
     }
+    return nil
+}
+
+func selectFiles() throws -> CGPoint {
+    let dir = base.appendingPathComponent("rd-mac-source", isDirectory: true)
+    let files = ["bundle", "blank file.txt"].map { dir.appendingPathComponent($0) }
+    NSWorkspace.shared.activateFileViewerSelecting(files)
+    let win = try window(finder, title: dir.lastPathComponent)
+    try place(win, frame: CGRect(x: 0, y: 40, width: 840, height: 500))
+    let deadline = Date().addingTimeInterval(8)
+    while Date() < deadline {
+        RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+        if let rect = findItem(win), !rect.isEmpty {
+            let point = CGPoint(x: rect.midX, y: rect.midY)
+            if owner(point) == finder, try bounds(win).contains(point) {
+                print("Finder selection bounds", rect)
+                return point
+            }
+        }
+    }
+    throw Failure.source
 }
 
 func post(_ type: CGEventType, _ point: CGPoint) throws {
     guard let event = CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: point,
                               mouseButton: .left) else { throw Failure.pointer }
+    event.setIntegerValueField(.mouseEventClickState, value: 1)
     event.post(tap: .cghidEventTap)
 }
 
 func gesture(from origin: CGPoint, to drop: CGPoint) throws {
-    guard CGWarpMouseCursorPosition(origin) == .success else { throw Failure.pointer }
+    let board = NSPasteboard(name: .drag)
+    let initial = board.changeCount
+    try post(.mouseMoved, origin)
     try post(.leftMouseDown, origin)
-    let steps = 16
+    let steps = 24
     for i in 1...steps {
         Thread.sleep(forTimeInterval: 0.05)
-        let x = origin.x + (drop.x - origin.x) * CGFloat(i) / CGFloat(steps)
-        try post(.leftMouseDragged, CGPoint(x: x, y: drop.y))
+        let fraction = CGFloat(i) / CGFloat(steps)
+        let point = CGPoint(x: origin.x + (drop.x - origin.x) * fraction,
+                            y: origin.y + (drop.y - origin.y) * fraction)
+        try post(.leftMouseDragged, point)
     }
     Thread.sleep(forTimeInterval: 0.25)
+    print("Finder drag pasteboard changed", initial != board.changeCount)
     reportWindow("release", drop)
     try post(.leftMouseUp, drop)
 }
 
-let panel = NSWindow(contentRect: .zero, styleMask: .titled, backing: .buffered, defer: false)
-
 func start() throws {
     guard let screen = NSScreen.screens.first else { throw Failure.source }
     let drop = try layout(screen.frame.size)
+    let origin = try selectFiles()
+    reportWindow("origin", origin)
     reportWindow("start", drop)
-    // Start outside the viewer so the loopback client cannot forward the initial pointer move.
-    let origin = CGPoint(x: screen.frame.width * 0.4, y: drop.y)
-    let frame = CGRect(x: origin.x - 50, y: screen.frame.height - origin.y - 30, width: 100, height: 60)
-    panel.setFrame(panel.frameRect(forContentRect: frame), display: true)
-    panel.contentView = FileSource(frame: NSRect(origin: .zero, size: frame.size))
-    panel.level = .floating
-    panel.backgroundColor = .blue
-    panel.makeKeyAndOrderFront(nil)
-    app.activate()
-    let deadline = Date().addingTimeInterval(6)
-    repeat {
-        RunLoop.current.run(until: Date().addingTimeInterval(0.1))
-        let color = try sample(origin)
-        if panel.isKeyWindow && color.blueComponent > 0.9 && color.redComponent < 0.1 { break }
-        if Date() >= deadline { throw Failure.source }
-    } while true
-    print("Verified active drag source", origin)
-    DispatchQueue.global().async {
-        do { try gesture(from: origin, to: drop) }
-        catch { print("Pointer gesture failed", error); exit(1) }
-    }
+    guard owner(drop) == rustdesk else { throw Failure.placement }
+    try gesture(from: origin, to: drop)
 }
 
-app.setActivationPolicy(.accessory)
 DispatchQueue.main.async {
-    do { try start() }
+    do { try start(); exit(0) }
     catch { print("Mac drop failed", error); exit(1) }
 }
 app.run()

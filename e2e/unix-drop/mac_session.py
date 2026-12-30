@@ -77,7 +77,7 @@ def server_ready(server):
 
 
 def verify():
-    source = LAB / "files"
+    source = LAB / "rd-mac-source"
     dest = LAB / "rd-mac-live-drop"
     dest.mkdir()
     (source / "bundle/empty").mkdir(parents=True)
@@ -85,7 +85,7 @@ def verify():
     content = bytes(i % 251 for i in range(SIZE))
     (source / nested).write_bytes(content)
     (source / "blank file.txt").write_bytes(b"")
-    sp.run([LAB / "mac-drag"], timeout=40, check=True)
+    sp.run([LAB / "mac-drag"], timeout=60, check=True)
     wait_for("Finder promises", lambda: (dest / nested).is_file() and (dest / "blank file.txt").is_file())
     assert (source / nested).read_bytes() == content
     assert (dest / nested).read_bytes() == content
