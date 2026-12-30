@@ -23,6 +23,9 @@ PORT = "127.0.0.1:21118"
 WIDTH = 1000
 HEIGHT = 930
 PAYLOAD_SIZE = 2_097_201
+# _msgboxColor in common.dart. Inspect only the central strip of the viewer.
+ERROR_ICON_RGB = bytes.fromhex("e04f5f")
+MIN_ICON_PIXELS = 100
 
 
 def wait_for(label, check, seconds=30):
@@ -133,37 +136,42 @@ def drag(paths, point):
     return win
 
 
-def rejection_visible():
-    gi.require_version("Atspi", "2.0")
-    from gi.repository import Atspi
-
-    def contains_error(node):
-        if not node:
-            return False
-        name = node.get_name() or ""
-        if "Drop files onto a file manager window" in name or "File manager refused the drop" in name:
-            return True
-        return any(contains_error(node.get_child_at_index(i)) for i in range(node.get_child_count()))
-
-    return contains_error(Atspi.get_desktop(0))
+def rejection_visible(point):
+    x, y = point
+    image = Gdk.pixbuf_get_from_window(Gdk.get_default_root_window(), x - WIDTH // 8,
+                                       y - HEIGHT // 4, WIDTH // 2, HEIGHT // 3)
+    return image.get_pixels().count(ERROR_ICON_RGB) >= MIN_ICON_PIXELS
 
 
 def reject_drop(paths, viewer, point):
-    # Cover the remote folder with a window that does not accept file drops.
+    refused = []
+
+    def refuse(widget, context, x, y, timestamp):
+        Gdk.drag_status(context, Gdk.DragAction(0), timestamp)
+        refused.append(any(t.name() == "text/uri-list" for t in context.list_targets()))
+        return True
+
+    # Receive the controlled side's XdndPosition and explicitly refuse the file offer.
     cover = Gtk.Window()
+    cover.drag_dest_set(Gtk.DestDefaults(0), [Gtk.TargetEntry.new("text/uri-list", 0, 0)],
+                        Gdk.DragAction.COPY)
+    cover.connect("drag-motion", refuse)
     cover.set_accept_focus(False)
     cover.set_keep_above(True)
     cover.set_default_size(WIDTH // 2, HEIGHT * 3 // 4)
     cover.move(WIDTH // 4, HEIGHT // 4)
     cover.show_all()
+    assert not rejection_visible(point)
     win = drag(paths, point)
-    wait_for("file drop rejection dialog", rejection_visible)
+    wait_for("native file offer at the rejecting window", lambda: any(refused))
+    print("Rejected an Xdnd file offer on the controlled desktop", flush=True)
+    wait_for("file drop rejection dialog", lambda: rejection_visible(point))
     assert not any(DEST.iterdir())
     assert "rustdesk-drop-" not in Path("/proc/self/mountinfo").read_text()
     win.destroy()
     cover.destroy()
     command("xdotool", "windowactivate", "--sync", viewer, "key", "Return")
-    wait_for("dismissed rejection dialog", lambda: not rejection_visible())
+    wait_for("dismissed rejection dialog", lambda: not rejection_visible(point))
     print("Verified a refused drop and mount cleanup before retrying", flush=True)
 
 
