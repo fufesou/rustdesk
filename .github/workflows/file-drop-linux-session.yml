@@ -8,6 +8,7 @@ on:
       - e2e/unix-drop/x11.py
       - e2e/unix-drop/wayland.py
       - e2e/unix-drop/wayland_session.py
+      - e2e/unix-drop/wayland_permissions.rs
       - e2e/unix-drop/wayland.rs
       - flutter/**
       - src/**
@@ -77,6 +78,7 @@ jobs:
           (cd flutter && flutter build linux --debug --no-pub)
           # Only the test binary drives the isolated outer display.
           cat e2e/unix-drop/wayland.rs >>src/server/input_service.rs
+          cat e2e/unix-drop/wayland_permissions.rs >>src/server/connection.rs
           cat >>src/server/connection.rs <<'RS'
           #[cfg(test)]
           #[test]
@@ -131,22 +133,25 @@ jobs:
             XDG_CURRENT_DESKTOP=GNOME GSETTINGS_BACKEND=memory LC_ALL=C.UTF-8 LIBGL_ALWAYS_SOFTWARE=1 \
             xvfb-run -a -s "-screen 0 1280x960x24 -nolisten tcp" dbus-run-session -- \
             timeout 100s /usr/bin/python3 -u e2e/unix-drop/wayland.py
-      - name: Drag through a live Flutter connection into Wayland Nautilus
+      - name: Verify live Flutter drops and permission changes in separate Wayland sessions
         if: "!cancelled() && steps.compile.outcome == 'success'"
-        timeout-minutes: 4
+        timeout-minutes: 6
         run: |
-          lab=$(mktemp -d "$RUNNER_TEMP/wayland-XXXXXXXX")
-          sudo -n systemd-run --collect --wait --pipe --uid="$(id -un)" --property=PAMName=login \
-            --property=PrivateNetwork=yes --property=PrivateTmp=yes --working-directory="$PWD" \
-            --setenv=XDG_SESSION_TYPE=wayland /usr/bin/env HOME="$lab" XDG_RUNTIME_DIR="$lab" \
-            XDG_CONFIG_HOME="$lab/.config" TMPDIR="$lab" XDG_CURRENT_DESKTOP=GNOME \
-            GITHUB_ACTIONS="$GITHUB_ACTIONS" RUNNER_TEMP="$RUNNER_TEMP" GSETTINGS_BACKEND=memory \
-            XDG_SESSION_TYPE=wayland GDK_BACKEND=x11 LC_ALL=C.UTF-8 LIBGL_ALWAYS_SOFTWARE=1 \
-            xvfb-run -n 96 -s "-screen 0 1280x960x24 -nolisten tcp" dbus-run-session -- bash -ec '
-              export HOST_DISPLAY="$DISPLAY" HOST_AUTH="$XAUTHORITY"
-              xvfb-run -n 97 -s "-screen 0 1500x1080x24 -nolisten tcp" \
-                timeout 185s /usr/bin/python3 -u e2e/unix-drop/wayland_session.py
-            '
+          for scenario in viewer permissions; do
+            lab=$(mktemp -d "$RUNNER_TEMP/wayland-XXXXXXXX")
+            sudo -n systemd-run --collect --wait --pipe --uid="$(id -un)" --property=PAMName=login \
+              --property=PrivateNetwork=yes --property=PrivateTmp=yes --working-directory="$PWD" \
+              --setenv=XDG_SESSION_TYPE=wayland /usr/bin/env HOME="$lab" XDG_RUNTIME_DIR="$lab" \
+              DROP_TEST="$DROP_TEST" SCENARIO="$scenario" \
+              XDG_CONFIG_HOME="$lab/.config" TMPDIR="$lab" XDG_CURRENT_DESKTOP=GNOME \
+              GITHUB_ACTIONS="$GITHUB_ACTIONS" RUNNER_TEMP="$RUNNER_TEMP" GSETTINGS_BACKEND=memory \
+              XDG_SESSION_TYPE=wayland GDK_BACKEND=x11 LC_ALL=C.UTF-8 LIBGL_ALWAYS_SOFTWARE=1 \
+              xvfb-run -n 96 -s "-screen 0 1280x960x24 -nolisten tcp" dbus-run-session -- bash -ec '
+                export HOST_DISPLAY="$DISPLAY" HOST_AUTH="$XAUTHORITY"
+                xvfb-run -n 97 -s "-screen 0 1500x1080x24 -nolisten tcp" \
+                  timeout 185s /usr/bin/python3 -u e2e/unix-drop/wayland_session.py
+              '
+          done
       - name: Test in-flight IPC drops with file and keyboard permissions disabled
         if: "!cancelled() && steps.compile.outcome == 'success'"
         timeout-minutes: 1

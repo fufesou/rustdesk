@@ -116,19 +116,33 @@ def connect(viewer, password):
                         stdout=log, stderr=log)
 
 
+def permissions(viewer):
+    case = "server::connection::wayland_permissions::revoke_and_restore"
+    with sp.Popen(["timeout", "58s", os.environ["DROP_TEST"], case, "--exact", "--nocapture"],
+                  stdout=sp.PIPE, text=True) as client:
+        grant_control(viewer.wait_for)
+        output, _ = client.communicate()
+        assert client.returncode == 0 and "1 passed" in output, "Permission test failed"
+    assert "rustdesk-drop-" not in Path("/proc/self/mountinfo").read_text()
+    print("Verified file and keyboard permissions in a live Wayland session")
+
+
 def session(dest):
     import x11_session as viewer
     from x11 import command
 
     launch("wm", "openbox", env=os.environ)
-    password = secrets.token_hex(12)
+    password = None if os.environ["SCENARIO"] == "permissions" else secrets.token_hex(12)
     viewer.configure(password)
-    source = ROOT / "source"
-    expected = offer(source)
     os.environ["WAYLAND_DEBUG"] = "client"
     app = viewer.start()
     viewer.wait_for("portable direct service", lambda: ":21118" in command("ss", "-ltn"))
     assert app.poll() is None
+    if password is None:
+        return permissions(viewer)
+    assert os.environ["SCENARIO"] == "viewer"
+    source = ROOT / "source"
+    expected = offer(source)
     client = connect(viewer, password)
     grant_control(viewer.wait_for)
     viewer.wait_for("login", lambda: "handle_peer_info :" in viewer.logs())
