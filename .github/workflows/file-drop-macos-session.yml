@@ -17,7 +17,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        scenario: [overlay, behind]
+        scenario: [overlay, behind, passthrough]
     env:
       TOOLBAR_TEST: ${{ matrix.scenario }}
     timeout-minutes: 30
@@ -47,8 +47,9 @@ jobs:
           git -C "$sdk" apply "$PWD/.github/patches/flutter_3.24.4_dropdown_menu_enableFilter.diff"
           sed -i '' -e 's/_setFramesEnabledState(false);/\/\/_setFramesEnabledState(false);/g' "$sdk/packages/flutter/lib/src/scheduler/binding.dart"
           ditto -x -k "$RUNNER_TEMP/RustDesk.zip" "$RUNNER_TEMP/original"
-          mkdir -p target/release
+          mkdir -p target/release target/debug
           cp "$RUNNER_TEMP/original/RustDesk.app/Contents/Frameworks/liblibrustdesk.dylib" target/release/
+          ln -s ../release/liblibrustdesk.dylib target/debug/liblibrustdesk.dylib
           cd flutter
           python3 - <<'PY'
           from pathlib import Path
@@ -77,6 +78,18 @@ jobs:
           """
           if os.environ["TOOLBAR_TEST"] == "behind":
               trace = "if let drop = controller.view.subviews.last { controller.view.addSubview(drop, positioned: .below, relativeTo: nil) }\n" + trace
+          if os.environ["TOOLBAR_TEST"] == "passthrough":
+              trace = """
+          final class DropContainer: NSView {
+              override func hitTest(_ point: NSPoint) -> NSView? { nil }
+          }
+          if let drop = controller.view.subviews.last {
+              let container = DropContainer(frame: controller.view.bounds)
+              container.autoresizingMask = [.width, .height]
+              controller.view.addSubview(container)
+              container.addSubview(drop)
+          }
+          """ + "\n" + trace
           instrument(native, "app.mainFlutterWindow = mainWindow", trace)
           PY
           flutter pub get --enforce-lockfile
