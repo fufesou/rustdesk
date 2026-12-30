@@ -204,18 +204,12 @@ def reject_drop(paths, viewer):
     print("Verified a refused drop and mount cleanup before retrying", flush=True)
 
 
-def run():
+def login():
     assert os.environ["GITHUB_ACTIONS"] == "true"
     assert HOME.is_relative_to(os.environ["RUNNER_TEMP"])
     password = secrets.token_hex(12)
     configure(password)
     DEST.mkdir()
-    source = HOME / "files"
-    (source / "bundle" / "empty").mkdir(parents=True)
-    nested = Path("bundle/résumé 测试.bin")
-    data = bytes(i % 251 for i in range(PAYLOAD_SIZE))
-    (source / nested).write_bytes(data)
-    (source / "blank file.txt").write_bytes(b"")
     server = start("--server")
     wait_for("direct service", lambda: ":21118" in command("ss", "-ltn"))
     assert server.poll() is None
@@ -226,7 +220,17 @@ def run():
     wait_for("connection manager", lambda: sp.run(
         ["pgrep", "-f", r"/rustdesk --cm$"], stdout=sp.DEVNULL).returncode == 0)
     print("Login, connection manager, drop capability and first video frame verified", flush=True)
-    viewer = layout()
+    return layout()
+
+
+def run():
+    viewer = login()
+    source = HOME / "files"
+    (source / "bundle" / "empty").mkdir(parents=True)
+    nested = Path("bundle/résumé 测试.bin")
+    data = bytes(i % 251 for i in range(PAYLOAD_SIZE))
+    (source / nested).write_bytes(data)
+    (source / "blank file.txt").write_bytes(b"")
     paths = [source / "bundle", source / "blank file.txt"]
     reject_drop(paths, viewer)
     controller_drag(paths, viewer)

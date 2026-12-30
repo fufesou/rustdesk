@@ -1,0 +1,158 @@
+"""Measure viewer and Nautilus behavior in isolated RustDesk X11 sessions."""
+
+import os
+from pathlib import Path
+import signal
+import time
+
+import gi
+
+gi.require_version("Atspi", "2.0")
+from gi.repository import Atspi
+from x11 import command
+from x11_session import (
+    APP, DEST, HOME, controller, controller_drag, login, reject_drop, rejection_visible, wait_for,
+)
+
+MAX_FILES = 16_384 - 1  # One entry is taken by the directory.
+PROMPT_SECONDS = 33
+OLD = b"original target"
+NEW = b"different source bytes"
+
+
+def mounts():
+    return [Path(line.split()[4]) for line in Path("/proc/self/mountinfo").read_text().splitlines()
+            if "/rustdesk-drop-" in line]
+
+
+def process(viewer):
+    pid = controller("xdotool", "getwindowpid", viewer.window)
+    assert pid.isdecimal()
+    proc = Path("/proc") / pid
+    assert (proc / "exe").samefile(APP)
+    return proc
+
+
+def capacity(viewer):
+    proc = process(viewer)
+    limits = (proc / "limits").read_text().splitlines()
+    soft, hard = next(line.split()[3:5] for line in limits if line.startswith("Max open files"))
+    opened = len(list((proc / "fd").iterdir()))
+    count = min(int(soft), MAX_FILES)
+    print("Live Linux viewer RLIMIT_NOFILE", soft, hard, "open", opened, "folder files", count)
+    folder = HOME / "large"
+    folder.mkdir()
+    for index in range(count):
+        (folder / str(index)).touch()
+    # The rejecting native window can only see the offer after the viewer has opened every file.
+    reject_drop([folder], viewer)
+    print("Verified Linux viewer prepared and delivered the offer for", count, "files")
+
+
+def replace_button():
+    def find(node):
+        if node.get_role() == Atspi.Role.PUSH_BUTTON and node.get_name() == "Replace":
+            if node.get_state_set().contains(Atspi.StateType.SHOWING):
+                return node
+        for i in range(node.get_child_count()):
+            child = node.get_child_at_index(i)
+            result = find(child) if child else None
+            if result:
+                return result
+
+    desktop = Atspi.get_desktop(0)
+    for i in range(desktop.get_child_count()):
+        app = desktop.get_child_at_index(i)
+        if app and "nautilus" in (app.get_name() or "").lower():
+            result = find(app)
+            if result:
+                return result
+
+
+def conflict(viewer):
+    source = HOME / "conflict.txt"
+    target = DEST / source.name
+    source.write_bytes(NEW)
+    target.write_bytes(OLD)
+    controller_drag([source], viewer)
+    wait_for("Nautilus Replace prompt", replace_button, 12)
+    assert len(mounts()) == 1 and target.read_bytes() == OLD
+    print("Verified Replace prompt on a live mount")
+    return source, target
+
+
+def overwrite(viewer, seconds):
+    source, target = conflict(viewer)
+    start = time.monotonic()
+    while time.monotonic() - start < seconds and mounts():
+        time.sleep(0.1)
+    elapsed = round(time.monotonic() - start, 1)
+    print("Nautilus waiting", elapsed, "seconds, mounted", bool(mounts()))
+    remaining = seconds - (time.monotonic() - start)
+    if remaining > 0:
+        time.sleep(remaining)
+    button = replace_button()
+    assert button and target.read_bytes() == OLD and button.do_action(0)
+    print("Clicked Replace after", seconds, "seconds")
+
+    def delivered():
+        return target.is_file() and target.read_bytes() == NEW and not mounts()
+
+    wait_for("new bytes or viewer rejection", lambda: delivered() or rejection_visible(viewer))
+    assert source.read_bytes() == NEW
+    print("Overwrite result: copied", delivered(), "old bytes preserved",
+          target.is_file() and target.read_bytes() == OLD, "viewer error", rejection_visible(viewer))
+    assert delivered(), "Confirmed overwrite failed"
+
+
+def disconnect(viewer):
+    source, target = conflict(viewer)
+    cm = Path("/proc") / command("pgrep", "-f", r"/rustdesk --cm$")
+    assert (cm / "exe").samefile(APP)
+    proc = process(viewer)
+    assert proc != cm and b"--connect" in (proc / "cmdline").read_bytes()
+    assert "ESTAB" in command("ss", "-tn", "sport", "=", ":21118")
+    start = time.monotonic()
+    os.kill(int(proc.name), signal.SIGTERM)
+    wait_for("viewer disconnect", lambda: "ESTAB" not in command("ss", "-tn", "sport", "=", ":21118"), 5)
+    print("Verified TCP disconnect during the prompt")
+    while mounts() and cm.exists() and time.monotonic() - start < 35:
+        time.sleep(0.1)
+    print("After disconnect", round(time.monotonic() - start, 1), "seconds, CM alive",
+          cm.exists(), "mounted", bool(mounts()))
+    assert target.read_bytes() == OLD and source.read_bytes() == NEW
+    if mounts():
+        try:
+            (mounts()[0] / source.name).stat()
+        except OSError as error:
+            print("Remaining mount stat errno", error.errno)
+        raise AssertionError("Drop mount outlived its connection manager")
+    assert time.monotonic() - start < 6, "Cancelled drop lasted past the CM idle grace period"
+
+
+def empty_folders(viewer):
+    root = HOME / "only-folders"
+    names = [Path(f"folder-{i}") / "child" / "empty" for i in range(8)]
+    for name in names:
+        (root / name).mkdir(parents=True)
+    expected = {p.relative_to(root) for p in root.rglob("*")}
+    controller_drag(sorted(root.iterdir()), viewer)
+
+    def directories():
+        return {p.relative_to(DEST) for p in DEST.rglob("*") if p.is_dir()}
+
+    try:
+        wait_for("all empty subdirectories", lambda: directories() == expected and not mounts(), 15)
+    finally:
+        print("Empty tree directories", len(directories()), "expected", len(expected),
+              "viewer error", rejection_visible(viewer), "mounted", bool(mounts()))
+    assert not any(p.is_file() for p in DEST.rglob("*"))
+
+
+if __name__ == "__main__":
+    assert os.environ["GITHUB_ACTIONS"] == "true" and HOME.is_relative_to(os.environ["RUNNER_TEMP"])
+    assert os.environ["DISPLAY"] == ":99" and not mounts()
+    tests = {"limits": capacity, "empty": empty_folders, "disconnect": disconnect,
+             "replace": lambda v: overwrite(v, 0), "delayed": lambda v: overwrite(v, PROMPT_SECONDS)}
+    tests[os.environ["SCENARIO"]](login())
+    assert not mounts()

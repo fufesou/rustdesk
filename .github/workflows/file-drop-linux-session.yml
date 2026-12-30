@@ -5,6 +5,7 @@ on:
     paths:
       - .github/workflows/file-drop-linux-session.yml
       - e2e/unix-drop/x11_session.py
+      - e2e/unix-drop/x11_review.py
       - e2e/unix-drop/x11.py
       - e2e/unix-drop/wayland.py
       - e2e/unix-drop/wayland_session.py
@@ -158,25 +159,40 @@ jobs:
         run: timeout 58s "$DROP_TEST" ui_cm_interface::tests::manager_closes_only_without_a_session --exact
       - name: Drag from GTK into a Flutter remote session and verify Nautilus files
         if: "!cancelled() && steps.compile.outcome == 'success'"
-        timeout-minutes: 4
+        timeout-minutes: 19
+        env:
+          REVIEW: ${{ contains(github.event.head_commit.message, '[review-x11]') }}
         run: |
-          lab=$(mktemp -d "$RUNNER_TEMP/desktop-XXXXXXXX")
-          touch "$lab/authority"
-          # RustDesk waits for an active login before starting the connection manager.
-          sudo -n systemd-run --collect --wait --pipe --uid="$(id -un)" --property=PAMName=login \
-            --setenv=DISPLAY=:99 --setenv=XDG_SESSION_TYPE=x11 --working-directory="$PWD" \
-            /usr/bin/env HOME="$lab" XDG_RUNTIME_DIR="$lab" XDG_CONFIG_HOME="$lab/.config" \
-            GITHUB_ACTIONS="$GITHUB_ACTIONS" RUNNER_TEMP="$RUNNER_TEMP" DROP_TEST="$DROP_TEST" \
-            XDG_SESSION_TYPE=x11 GDK_BACKEND=x11 LC_ALL=C.UTF-8 LIBGL_ALWAYS_SOFTWARE=1 \
-            VIEWER_DISPLAY=:98 \
-            xvfb-run -f "$lab/authority" -n 98 -s '-screen 0 2048x1080x24' \
-            xvfb-run -f "$lab/authority" -n 99 -s '-screen 0 2048x1080x24' dbus-run-session -- bash -ec '
-              timeout 12s "$DROP_TEST" server::connection::file_drop_login_state --exact --nocapture
-              openbox >"$HOME/wm.log" 2>&1 &
-              DISPLAY="$VIEWER_DISPLAY" openbox >"$HOME/controller-wm.log" 2>&1 &
-              timeout 175s /usr/bin/python3 -u e2e/unix-drop/x11_session.py
-            '
-          if grep -q 'rustdesk-drop-' /proc/self/mountinfo; then
-            echo 'Drop mount remained after the test'
-            exit 1
+          cases=(session)
+          if [[ "$REVIEW" == true ]]; then
+            cases+=(limits replace delayed empty disconnect)
           fi
+          result=0
+          for scenario in "${cases[@]}"; do
+            echo "X11 case $scenario"
+            lab=$(mktemp -d "$RUNNER_TEMP/desktop-XXXXXXXX")
+            touch "$lab/authority"
+            # RustDesk waits for an active login before starting the connection manager.
+            sudo -n systemd-run --collect --wait --pipe --uid="$(id -un)" --property=PAMName=login \
+              --property=PrivateTmp=yes --setenv=DISPLAY=:99 --setenv=XDG_SESSION_TYPE=x11 --working-directory="$PWD" \
+              /usr/bin/env HOME="$lab" XDG_RUNTIME_DIR="$lab" XDG_CONFIG_HOME="$lab/.config" \
+              GITHUB_ACTIONS="$GITHUB_ACTIONS" RUNNER_TEMP="$RUNNER_TEMP" DROP_TEST="$DROP_TEST" \
+              XDG_SESSION_TYPE=x11 GDK_BACKEND=x11 LC_ALL=C.UTF-8 LIBGL_ALWAYS_SOFTWARE=1 \
+              VIEWER_DISPLAY=:98 SCENARIO="$scenario" \
+              xvfb-run -f "$lab/authority" -n 98 -s '-screen 0 2048x1080x24' \
+              xvfb-run -f "$lab/authority" -n 99 -s '-screen 0 2048x1080x24' dbus-run-session -- bash -ec '
+                timeout 12s "$DROP_TEST" server::connection::file_drop_login_state --exact --nocapture
+                openbox >"$HOME/wm.log" 2>&1 &
+                DISPLAY="$VIEWER_DISPLAY" openbox >"$HOME/controller-wm.log" 2>&1 &
+                if [[ "$SCENARIO" == session ]]; then
+                  timeout 175s /usr/bin/python3 -u e2e/unix-drop/x11_session.py
+                else
+                  timeout 175s /usr/bin/python3 -u e2e/unix-drop/x11_review.py
+                fi
+              ' || result=1
+            if grep -q 'rustdesk-drop-' /proc/self/mountinfo; then
+              echo 'Drop mount remained after the test'
+              result=1
+            fi
+          done
+          exit "$result"
