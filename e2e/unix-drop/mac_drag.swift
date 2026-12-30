@@ -11,7 +11,7 @@ let app = NSApplication.shared
 let base = URL(fileURLWithPath: FileManager.default.currentDirectoryPath, isDirectory: true)
 let dest = base.appendingPathComponent("rd-mac-live-drop", isDirectory: true)
 let selection = CommandLine.arguments.contains("--second") ? ["second"] : ["bundle", "blank file.txt"]
-let variant = CommandLine.arguments.contains("--second") ? ProcessInfo.processInfo.environment["FINDER_LAYOUT"] : nil
+let variant = ProcessInfo.processInfo.environment["FINDER_LAYOUT"]
 let finder = "com.apple.finder"
 let rustdesk = "com.carriez.rustdesk"
 
@@ -142,23 +142,24 @@ func placeHome(_ viewer: AXUIElement) throws {
 }
 
 func layout(_ size: CGSize) throws -> (drop: CGPoint, target: CGPoint) {
-    guard AXIsProcessTrusted(), variant == "stationary" || NSWorkspace.shared.open(dest) else { throw Failure.access }
+    guard AXIsProcessTrusted(), NSWorkspace.shared.open(dest) else { throw Failure.access }
     let folder = try window(finder, title: dest.lastPathComponent)
     let viewer = try window(rustdesk, title: "127.0.0.1")
     let half = floor(size.width / 2)
     let frame = CGRect(x: 0, y: 50, width: half, height: size.height - 130)
-    if variant != "stationary" {
-        try placeHome(viewer)
-        try place(folder, frame: frame)
-        try place(viewer, frame: frame.offsetBy(dx: half, dy: 0))
-    }
-    let target = CGPoint(x: size.width * (variant == "shifted" ? 0.24 : 0.34), y: size.height * 0.72)
+    try placeHome(viewer)
+    try place(folder, frame: frame)
+    try place(viewer, frame: frame.offsetBy(dx: half, dy: 0))
+    let second = CommandLine.arguments.contains("--second")
+    let left = variant == "left" ? !second : variant == "upper" && second
+    let target = CGPoint(x: floor(size.width * (left ? 0.21 : 0.34)), y: floor(size.height * (variant == "upper" ? 0.60 : 0.695)))
     let deadline = Date().addingTimeInterval(8)
     var source = CGPoint.zero
     repeat {
         let rect = try bounds(viewer)
         let scale = rect.width / size.width
-        source = CGPoint(x: rect.minX + target.x * scale, y: rect.midY + (target.y - size.height / 2) * scale)
+        let tabHeight: CGFloat = 28
+        source = CGPoint(x: rect.minX + target.x * scale, y: rect.midY + tabHeight / 2 + (target.y - size.height / 2) * scale)
         if owner(source) == rustdesk && owner(target) == finder {
             print("Display", size, "Finder", try bounds(folder), "Flutter", rect)
             try verifyVideo(source, target: target, height: size.height)
@@ -208,7 +209,7 @@ func post(_ type: CGEventType, _ point: CGPoint) throws {
     event.post(tap: .cghidEventTap)
 }
 
-func gesture(from origin: CGPoint, to drop: CGPoint) throws {
+func gesture(from origin: CGPoint, to drop: CGPoint, target: CGPoint) throws {
     let board = NSPasteboard(name: .drag)
     try post(.mouseMoved, origin)
     try post(.leftMouseDown, origin)
@@ -221,16 +222,16 @@ func gesture(from origin: CGPoint, to drop: CGPoint) throws {
         try post(.leftMouseDragged, point)
     }
     Thread.sleep(forTimeInterval: 0.25)
-    let urls = board.pasteboardItems?.compactMap { $0.string(forType: .fileURL) } ?? []
-    let names = urls.compactMap { URL(string: $0)?.lastPathComponent }
-    print("Finder file URL count", names.count, "expected names", names.sorted() == selection.sorted())
+    print("Finder file URL count", board.pasteboardItems?.filter { $0.types.contains(.fileURL) }.count ?? 0)
     reportWindow("release", drop)
     let sent = board.changeCount
     try post(.leftMouseUp, drop)
     let deadline = Date().addingTimeInterval(6)
     while Date() < deadline && board.changeCount == sent {
+        if owner(target) != finder { reportWindow("occluded", target); break }
         RunLoop.current.run(until: Date().addingTimeInterval(0.1))
     }
+    reportWindow("after drop", target)
     print("Finder drag count after release", board.changeCount - sent)
     if let point = CGEvent(source: nil)?.location { reportWindow("cursor", point) }
 }
@@ -289,7 +290,7 @@ func start() throws {
     reportWindow("start", drop)
     reportWindow("target", target)
     guard owner(drop) == rustdesk else { throw Failure.placement }
-    try gesture(from: origin, to: drop)
+    try gesture(from: origin, to: drop, target: target)
 }
 
 DispatchQueue.main.async {
