@@ -1,0 +1,92 @@
+name: File drop macOS Flutter build
+on:
+  push:
+    branches: [e2e/flutter-unix-file-drop]
+    paths:
+      - .github/workflows/file-drop-macos-build.yml
+      - src/**
+      - flutter/**
+      - libs/clipboard/src/**
+      - libs/clipboard/build.rs
+      - libs/base/**
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  bridge:
+    uses: ./.github/workflows/bridge.yml
+  build:
+    needs: bridge
+    runs-on: macos-26-intel
+    timeout-minutes: 100
+    env:
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
+      FEATURES: flutter,hwcodec,unix-file-copy-paste
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          persist-credentials: false
+          submodules: recursive
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: bridge-artifact
+          path: ./
+      - uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9
+        with:
+          toolchain: '1.84.0'
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2
+        with:
+          flutter-version: '3.24.5'
+          channel: stable
+      - name: Prepare the Intel Flutter SDK and NASM used by the release workflow
+        run: |
+          sdk=$(dirname "$(dirname "$(command -v flutter)")")
+          git -C "$sdk" apply "$PWD/.github/patches/flutter_3.24.4_dropdown_menu_enableFilter.diff"
+          sed -i '' -e 's/_setFramesEnabledState(false);/\/\/_setFramesEnabledState(false);/g' "$sdk/packages/flutter/lib/src/scheduler/binding.dart"
+          (cd flutter && flutter pub get --enforce-lockfile)
+          cd "$RUNNER_TEMP"
+          curl -fsSLO https://www.nasm.us/pub/nasm/releasebuilds/2.16.03/macosx/nasm-2.16.03-macosx.zip
+          echo "0d29bcd8a5fc617333f4549c7c1f93d1866a4a0915c40359e0a8585bb1a5aa75  nasm-2.16.03-macosx.zip" | shasum -a 256 -c -
+          unzip -q nasm-2.16.03-macosx.zip
+          echo "$RUNNER_TEMP/nasm-2.16.03" >> "$GITHUB_PATH"
+      - uses: lukka/run-vcpkg@b1a0dd252f06b9e25b3c022a9a03bd7a427fb6a2
+        with:
+          vcpkgGitCommitId: '9e593bb18ea69cc5095e012465dcd675a822ed0d'
+          doNotCache: true
+      - id: packages
+        uses: ./.github/actions/vcpkg-cache-restore
+        with:
+          name: x86_64-apple-darwin
+      - name: Install native dependencies
+        env:
+          VCPKG_BINARY_SOURCES: ${{ steps.packages.outputs.binary-sources }}
+        run: |
+          nasm --version
+          "$VCPKG_ROOT/vcpkg" install --x-install-root="$VCPKG_ROOT/installed"
+      - name: Build and package the app before any session runs
+        run: |
+          cargo build --locked --lib -p rustdesk --features "$FEATURES"
+          # Runner.xcodeproj links the library at this location in both configurations.
+          mkdir -p target/release
+          cp target/debug/liblibrustdesk.dylib target/release/
+          cd flutter
+          FLUTTER_XCODE_ARCHS=x86_64 FLUTTER_XCODE_ONLY_ACTIVE_ARCH=YES flutter build macos --debug --no-pub
+          cd build/macos/Build/Products/Debug
+          test -x RustDesk.app/Contents/MacOS/RustDesk
+          test -s RustDesk.app/Contents/Frameworks/liblibrustdesk.dylib
+          ditto -c -k --keepParent RustDesk.app "$RUNNER_TEMP/RustDesk.zip"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: file-drop-macos
+          path: ${{ runner.temp }}/RustDesk.zip
+          retention-days: 1
+          if-no-files-found: error
+      - name: Build the connection manager tests
+        run: cargo test --locked --lib -p rustdesk --features "$FEATURES" --no-run
+      - name: Verify Retina coordinates and permissions
+        timeout-minutes: 1
+        run: |
+          cargo test --locked --lib -p rustdesk --features "$FEATURES" -- server::connection::test::retina ui_cm_interface::tests::manager_closes_only_without_a_session --exact
