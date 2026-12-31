@@ -14,7 +14,7 @@ jobs:
       fail-fast: false
       matrix:
         release_files: >-
-          ${{ fromJSON(contains(github.event.head_commit.message, '[review-boundary]') && '[214,215,216,217,218]' ||
+          ${{ fromJSON(contains(github.event.head_commit.message, '[review-boundary]') && '[210,211,212,213,214,215,216,217,218]' ||
                        contains(github.event.head_commit.message, '[review-release]') && '[250,2400,2500,2560]' || '[0]') }}
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5

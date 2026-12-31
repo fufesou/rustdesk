@@ -148,7 +148,8 @@ def report_release_failure(data):
         site = "/".join(match[1].split("/")[-4:])
         message = data[match.start():].splitlines()[:3]
         print("Panic site", site, "in viewer stderr", match[0] in stderr,
-              "EMFILE in panic", any("Too many open files" in line for line in message))
+              "EMFILE in panic", any("Too many open files" in line for line in message),
+              "runtime build failed", any("Failed building the Runtime" in line for line in message))
 
 
 def review_count():
