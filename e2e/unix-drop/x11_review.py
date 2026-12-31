@@ -13,13 +13,15 @@ gi.require_version("Atspi", "2.0")
 from gi.repository import Atspi
 from x11 import command, show
 from x11_session import (
-    APP, DEST, HOME, controller, controller_drag, login, mounts, reject_drop, rejection_visible, wait_for,
+    APP, DEST, HEIGHT, HOME, WIDTH, controller, controller_drag, login, mounts, reject_drop,
+    rejection_visible, wait_for,
 )
 
 MAX_FILES = 16_384 - 1  # One entry is taken by the directory.
 PROMPT_SECONDS = 33
 COPY_IDLE_SECONDS = 5 * 60
 PROMPT_MARGIN = 10
+MIN_BUTTON_PIXELS = 25
 OLD = b"original target"
 NEW = b"different source bytes"
 
@@ -120,6 +122,27 @@ def expiry(viewer):
     print("Verified idle unmount and intact files after", round(elapsed, 1), "seconds")
 
 
+def click_busy_button(viewer, action):
+    from gi.repository import Gdk
+
+    # MyTheme.grayBg and accent. Both actions must be visible on the same row.
+    colors = {"Continue": bytes.fromhex("efeff2"), "Stop": bytes.fromhex("0071ff")}
+    left, top = viewer.point[0], viewer.point[1] - HEIGHT // 20
+    image = Gdk.pixbuf_get_from_window(viewer.screen.get_root_window(), left, top, WIDTH // 2, HEIGHT // 5)
+    pixels, stride = image.get_pixels(), image.get_rowstride()
+    channels = image.get_n_channels()
+    assert channels == len(colors[action])
+    rows = [pixels[i:i + stride] for i in range(0, len(pixels), stride)]
+    buttons = [(y, row) for y, row in enumerate(rows)
+               if all(row.count(rgb) >= MIN_BUTTON_PIXELS for rgb in colors.values())]
+    assert buttons, {name: max(row.count(rgb) for row in rows) for name, rgb in colors.items()}
+    y, row = buttons[len(buttons) // 2]
+    rgb = colors[action]
+    x = (row.index(rgb) + row.rindex(rgb)) // (2 * channels)
+    print("Clicking", action, "at", x, y, "within the dialog area")
+    controller("xdotool", "mousemove", str(left + x), str(top + y), "click", "1")
+
+
 def dismiss(viewer):
     source, target = conflict(viewer)
     button = prompt_button("Cancel")
@@ -130,13 +153,13 @@ def dismiss(viewer):
     retry = HOME / "after-cancel.txt"
     retry.write_bytes(NEW)
     received = DEST / retry.name
-    for key in ("Escape", "Return"):
+    for action in ("Continue", "Stop"):
         controller_drag([retry], viewer)
         wait_for("busy drop dialog", lambda: rejection_visible(viewer), 10)
         assert len(mounts()) == 1 and not received.exists()
-        controller("xdotool", "windowactivate", "--sync", viewer.window, "key", key)
+        click_busy_button(viewer, action)
         wait_for("closed busy dialog", lambda: not rejection_visible(viewer), 5)
-        if key == "Escape":
+        if action == "Continue":
             assert len(mounts()) == 1, "Closing the dialog cancelled the first drop"
             print("Verified closing the dialog left the original drop active")
     wait_for("unmount after Stop", lambda: not mounts(), 3)
