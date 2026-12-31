@@ -170,7 +170,7 @@ def dismiss(viewer):
         wait_for("post-cancel retry", lambda: received.is_file() and not mounts(), 10)
     finally:
         print("Retry delivered", received.is_file(), "mounted", bool(mounts()),
-              "viewer error", rejection_visible(viewer), "replace prompt", bool(prompt_button()))
+              "viewer error", rejection_visible(viewer))
     assert source.read_bytes() == NEW and target.read_bytes() == OLD
     assert received.read_bytes() == retry.read_bytes() == NEW
     print("Verified the next drag delivered the new bytes after Stop")
