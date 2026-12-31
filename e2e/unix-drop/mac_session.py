@@ -134,6 +134,23 @@ def release_capacity():
     return soft - occupied
 
 
+def report_release_failure(data):
+    stderr = VIEWER_ERR.read_text(errors="replace")
+    sample = re.search(r"RD_FILE_LIMIT soft=\d+ hard=\d+ pid=(\d+) ", stderr)
+    if sample:
+        state = sp.run(["ps", "-p", sample[1], "-o", "stat="], text=True, stdout=sp.PIPE, timeout=5)
+        assert state.returncode in (0, 1)
+        alive = state.returncode == 0 and not state.stdout.strip().startswith("Z")
+        print("Viewer alive", alive, "TCP established", connected(), "server listening", listening())
+    print("Viewer stderr panics", stderr.count("panicked at"), "EMFILE", stderr.count("Too many open files"))
+    # Report only source locations and fixed error markers from the disposable desktop.
+    for match in re.finditer(r"panicked at ([\w./-]+\.rs:\d+:\d+)", data):
+        site = "/".join(match[1].split("/")[-4:])
+        message = data[match.start():].splitlines()[:3]
+        print("Panic site", site, "in viewer stderr", match[0] in stderr,
+              "EMFILE in panic", any("Too many open files" in line for line in message))
+
+
 def review_count():
     if LAUNCH:
         return launch_count()
@@ -256,6 +273,8 @@ if __name__ == "__main__":
         run()
     except Exception:
         data = logs()
+        if RELEASE_FILES and VIEWER_ERR.is_file():
+            report_release_failure(data)
         print("Application log lines", len(data.splitlines()))
         print("Destination entries", len(list((LAB / "rd-mac-live-drop").rglob("*"))))
         for marker in ("RD_MAIN_READY", "RD_FILE_START", "RD_FILE_LIMIT", "RD_FILE_LIMIT EMFILE",
