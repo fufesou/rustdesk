@@ -239,21 +239,6 @@ def login():
     return layout()
 
 
-def report_retry(viewer, received, dest):
-    import re
-    print("Retry delivered", received.is_file(), "mounted", bool(mounts()), "error", rejection_visible(viewer))
-    dest.observe("retry")
-    for line in logs().splitlines():
-        if re.fullmatch(r"RD_PROBE aware \d+", line):
-            print("Retry target is Nautilus", line.split()[-1] == dest.win)
-        elif re.fullmatch(r"RD_PROBE (start \d+ \d+|busy|read|cancelled|pointer (true|false)|dropped|finished|refused)", line):
-            print(line)
-        elif line.startswith("RD_PROBE error "):
-            print("Error type", next((s for s in ("File drop cancelled", "File manager", "Permission denied",
-                  "Drop files onto", "Another drop", "Unexpected", "Failed to mount", "Invalid", "Too many")
-                  if s in line), "Unrecognized"))
-
-
 def run():
     viewer = login()
     source = HOME / "files"

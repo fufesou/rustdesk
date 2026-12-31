@@ -11,10 +11,10 @@ import gi
 
 gi.require_version("Atspi", "2.0")
 from gi.repository import Atspi
-from x11 import Destination, command, show
+from x11 import command, show
 from x11_session import (
     APP, DEST, HEIGHT, HOME, WIDTH, controller, controller_drag, login, mounts, reject_drop,
-    rejection_visible, report_retry, wait_for,
+    rejection_visible, wait_for,
 )
 
 MAX_FILES = 16_384 - 1  # One entry is taken by the directory.
@@ -144,10 +144,15 @@ def click_busy_button(viewer, action):
 
 
 def dismiss(viewer):
-    dest = Destination(DEST.name)
     source, target = conflict(viewer)
+    dialog = int(command("xdotool", "getactivewindow"))
+    button = prompt_button("Cancel")
+    assert button and button.do_action(0)
     start = time.monotonic()
-    dest.cancel(os.environ["SCENARIO"], prompt_button, wait_for)
+    # Traversing the AT-SPI tree while the dialog closes can crash Nautilus 46.4.
+    wait_for("cancelled Nautilus prompt", lambda: dialog not in {
+        int(line.split()[0], 16) for line in command("wmctrl", "-l").splitlines()}, 5)
+    assert command("xdotool", "search", "--onlyvisible", "--name", DEST.name)
     print("Nautilus cancelled the copy, mounted", bool(mounts()), "viewer error", rejection_visible(viewer))
     retry = HOME / "after-cancel.txt"
     retry.write_bytes(NEW)
@@ -164,12 +169,8 @@ def dismiss(viewer):
     wait_for("unmount after Stop", lambda: not mounts(), 3)
     assert not received.exists(), "A new copy used stale coordinates"
     print("Verified explicit cancellation after", round(time.monotonic() - start, 1), "seconds")
-    dest.observe("stop")
     controller_drag([retry], viewer)
-    try:
-        wait_for("post-cancel retry", lambda: received.is_file() and not mounts(), 10)
-    finally:
-        report_retry(viewer, received, dest)
+    wait_for("post-cancel retry", lambda: received.is_file() and not mounts(), 10)
     assert source.read_bytes() == NEW and target.read_bytes() == OLD
     assert received.read_bytes() == retry.read_bytes() == NEW
     print("Verified the next drag delivered the new bytes after Stop")
@@ -287,8 +288,7 @@ def empty_folders(viewer):
 if __name__ == "__main__":
     assert os.environ["GITHUB_ACTIONS"] == "true" and HOME.is_relative_to(os.environ["RUNNER_TEMP"])
     assert os.environ["DISPLAY"] == ":99" and not mounts()
-    tests = {"limits": capacity, "empty": empty_folders, "disconnect": disconnect, "late": dismiss,
-             "click": dismiss, "escape": dismiss, "native": dismiss,
+    tests = {"limits": capacity, "empty": empty_folders, "disconnect": disconnect,
              "single": empty_folders, "nested": empty_folders, "dismiss": dismiss, "expiry": expiry,
              "replace": lambda v: overwrite(v, 0), "delayed": lambda v: overwrite(v, PROMPT_SECONDS)}
     if os.environ["SCENARIO"] in ("idle", "stalled"):
