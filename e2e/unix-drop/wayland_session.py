@@ -233,7 +233,6 @@ def motion_trial(viewer, dest):
 def session(dest):
     import x11_session as viewer
     from x11 import command
-
     launch("wm", "openbox", env=os.environ)
     via_viewer = os.environ["SCENARIO"] in ("viewer", "gesture")
     password = secrets.token_hex(12) if via_viewer else None
@@ -242,6 +241,9 @@ def session(dest):
     app = viewer.start()
     viewer.wait_for("portable direct service", lambda: ":21118" in command("ss", "-ltn"))
     assert app.poll() is None
+    if os.environ["SCENARIO"] == "input":
+        from wayland_input import measure
+        return measure(viewer, grant_control)
     if os.environ["SCENARIO"] == "motion":
         return motion_trial(viewer, dest)
     if os.environ["SCENARIO"] == "permissions":

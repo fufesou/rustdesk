@@ -12,6 +12,8 @@ on:
       - e2e/unix-drop/wayland.py
       - e2e/unix-drop/wayland_session.py
       - e2e/unix-drop/wayland_gesture.py
+      - e2e/unix-drop/wayland_input.py
+      - e2e/unix-drop/wayland_input.rs
       - e2e/unix-drop/wayland_permissions.rs
       - e2e/unix-drop/wayland.rs
       - flutter/**
@@ -144,8 +146,10 @@ jobs:
         env:
           MOTION: ${{ contains(github.event.head_commit.message, '[review-wayland]') }}
           GESTURE: ${{ contains(github.event.head_commit.message, '[review-gesture]') }}
+          INPUT: ${{ contains(github.event.head_commit.message, '[review-input]') }}
         run: |
           scenarios=(viewer permissions)
+          if [[ "$INPUT" == true ]]; then scenarios+=(input); fi
           if [[ "$MOTION" == true ]]; then
             scenarios+=(motion)
           fi
