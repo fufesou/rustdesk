@@ -19,6 +19,7 @@ permissions:
 
 jobs:
   bridge:
+    if: "!contains(github.event.head_commit.message, '[review-boundary]')"
     uses: ./.github/workflows/bridge.yml
   build:
     needs: bridge
@@ -141,4 +142,5 @@ jobs:
           cargo test --locked $RELEASE_FLAG --lib -p rustdesk --features "$FEATURES" -- server::connection::test::retina ui_cm_interface::tests::manager_closes_only_without_a_session --exact
   verify:
     needs: build
+    if: ${{ !cancelled() && (needs.build.result == 'success' || contains(github.event.head_commit.message, '[review-boundary]')) }}
     uses: ./.github/workflows/file-drop-macos-session.yml

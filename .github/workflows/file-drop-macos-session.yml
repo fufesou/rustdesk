@@ -13,16 +13,32 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        release_files: ${{ fromJSON(contains(github.event.head_commit.message, '[review-release]') && '[250,2400,2500,2560]' || '[0]') }}
+        release_files: >-
+          ${{ fromJSON(contains(github.event.head_commit.message, '[review-boundary]') && '[200,216,217,218,250,2500]' ||
+                       contains(github.event.head_commit.message, '[review-release]') && '[250,2400,2500,2560]' || '[0]') }}
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
         with:
           sparse-checkout: e2e/unix-drop
           persist-credentials: false
+      - name: Locate the preceding release build for the boundary measurements
+        if: contains(github.event.head_commit.message, '[review-boundary]')
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE: ${{ github.event.before }}
+        run: |
+          runs="repos/$GITHUB_REPOSITORY/actions/workflows/file-drop-macos-build.yml/runs"
+          id=$(gh api "$runs?head_sha=$SOURCE&event=push" --jq '.workflow_runs[] | select(.head_branch == "e2e/flutter-unix-file-drop" and (.head_commit.message | contains("[review-release]"))) | .id')
+          [[ "$id" =~ ^[0-9]+$ ]]
+          echo "Reusing release run $id at $SOURCE"
+          echo "id=$id" >> "$GITHUB_OUTPUT"
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
           name: file-drop-macos
           path: ${{ runner.temp }}
+          github-token: ${{ github.token }}
+          run-id: ${{ steps.release.outputs.id || github.run_id }}
       - name: Measure Core Foundation initialization in a separate process
         if: matrix.release_files > 0
         run: |
@@ -44,6 +60,23 @@ jobs:
           }
           C
           "$RUNNER_TEMP/socket-limit"
+      - name: Check the original debug probe's logging in a separate process
+        if: matrix.release_files > 0
+        run: |
+          swiftc -swift-version 5 -o "$RUNNER_TEMP/handle-limit" - <<'SWIFT'
+          import Foundation
+          let loginLimit: rlim_t = 256
+          var limit = rlimit()
+          guard getrlimit(RLIMIT_NOFILE, &limit) == 0 else { exit(1) }
+          limit.rlim_cur = loginLimit
+          guard setrlimit(RLIMIT_NOFILE, &limit) == 0, getrlimit(RLIMIT_NOFILE, &limit) == 0,
+                limit.rlim_cur == loginLimit else { exit(1) }
+          let sample = "FileHandle control entry soft=\(limit.rlim_cur) hard=\(limit.rlim_max) pid=\(getpid()) parent=\(getppid())\n"
+          FileHandle.standardError.write(Data(sample.utf8))
+          guard getrlimit(RLIMIT_NOFILE, &limit) == 0 else { exit(1) }
+          print("FileHandle control soft limit", loginLimit, "->", limit.rlim_cur)
+          SWIFT
+          "$RUNNER_TEMP/handle-limit"
       - name: Drag native file URLs into a live Flutter window and verify Finder output
         timeout-minutes: 5
         env:
@@ -52,6 +85,7 @@ jobs:
           RELEASE_FILES: ${{ matrix.release_files }}
         run: |
           lab=$(mktemp -d "$RUNNER_TEMP/mac-drop-XXXXXXXX")
+          shasum -a 256 "$RUNNER_TEMP/RustDesk.zip"
           ditto -x -k "$RUNNER_TEMP/RustDesk.zip" "$lab"
           app="$lab/RustDesk.app"
           codesign --verify --strict --deep "$app"
