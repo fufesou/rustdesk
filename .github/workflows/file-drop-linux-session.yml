@@ -194,8 +194,7 @@ jobs:
           fi
           if [[ "$IDLE" == true ]]; then
             cases+=(idle stalled)
-            for _ in {1..10}; do cases+=(dismiss); done
-            cases+=(late late late late)
+            for _ in {1..4}; do cases+=(dismiss native click escape); done
           fi
           result=0
           for scenario in "${cases[@]}"; do
