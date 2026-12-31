@@ -13,7 +13,7 @@ import gi
 
 gi.require_version("Gdk", "3.0")
 gi.require_version("Gtk", "3.0")
-from gi.repository import Gdk, GLib, Gtk
+from gi.repository import Gdk, Gtk
 from x11 import command, show
 
 APP = Path("flutter/build/linux/x64/debug/bundle/rustdesk").resolve()
@@ -41,15 +41,7 @@ def wait_for(label, check, seconds=30):
     while time.monotonic() < deadline:
         while Gtk.events_pending():
             Gtk.main_iteration_do(False)
-        try:
-            value = check()
-        except GLib.Error as error:
-            # Nautilus can remove a widget while AT-SPI walks the live tree.
-            if error.domain != "atspi_error" or not error.message.startswith(
-                    ("Object does not exist at path", "No such interface “org.a11y.atspi.Accessible” on object at path")):
-                raise
-            print("AT-SPI object disappeared while waiting for", label)
-            value = None
+        value = check()
         if value:
             return value
         time.sleep(0.05)
