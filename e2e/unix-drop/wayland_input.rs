@@ -21,12 +21,8 @@ async fn tap(session: &mut Session, key: ControlKey) -> ResultType<()> {
     Ok(())
 }
 
-async fn exercise_input(session: &mut Session, trial: usize) -> ResultType<()> {
-    let started = now_micros()?;
-    tap(session, ControlKey::F7).await?;
-    session
-        .hover((HOVER.0 + i32::try_from(trial)? * STEP, HOVER.1))
-        .await?;
+async fn click(session: &mut Session, point: (i32, i32)) -> ResultType<()> {
+    session.hover(point).await?;
     for action in [MOUSE_TYPE_DOWN, MOUSE_TYPE_UP] {
         let mut msg = Message::new();
         msg.set_mouse_event(MouseEvent {
@@ -35,6 +31,13 @@ async fn exercise_input(session: &mut Session, trial: usize) -> ResultType<()> {
         });
         session.peer.send(&msg).await?;
     }
+    Ok(())
+}
+
+async fn exercise_input(session: &mut Session, trial: usize) -> ResultType<()> {
+    let started = now_micros()?;
+    tap(session, ControlKey::F7).await?;
+    click(session, (HOVER.0 + i32::try_from(trial)? * STEP, HOVER.1)).await?;
     tap(session, ControlKey::F8).await?;
     println!("Sent input {started} {}", now_micros()?);
     Ok(())
@@ -50,6 +53,8 @@ async fn refused_input_timing() -> ResultType<()> {
     fs::write(&path, b"not copied")?;
     let mut session = login().await?;
     let mut input = tokio::io::BufReader::new(tokio::io::stdin()).lines();
+    ensure!(input.next_line().await?.as_deref() == Some("focus"));
+    click(&mut session, POINT).await?;
     for trial in 0..REFUSALS + 2 {
         ensure!(input.next_line().await?.as_deref() == Some("ready"));
         ensure!(!mounted()?);

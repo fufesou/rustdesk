@@ -17,6 +17,7 @@ MICROS_PER_MS = 1_000
 
 def receive():
     import gi
+    gi.require_version("Gdk", "3.0")
     gi.require_version("Gtk", "3.0")
     from gi.repository import Gdk, Gtk
 
@@ -34,6 +35,7 @@ def receive():
     assert os.environ["GDK_BACKEND"] == "wayland"
     target = Gtk.Window()
     target.set_decorated(False)
+    target.set_default_size(900, 650)
     target.add_events(Gdk.EventMask.POINTER_MOTION_MASK | Gdk.EventMask.BUTTON_PRESS_MASK |
                       Gdk.EventMask.BUTTON_RELEASE_MASK)
     target.connect("focus-in-event", lambda *_: record("focused"))
@@ -43,6 +45,7 @@ def receive():
     target.connect("key-press-event", key)
     target.maximize()
     target.show_all()
+    target.present()
     Gtk.main()
 
 
@@ -108,17 +111,38 @@ def trial(client, wait, refused):
     assert not list((ROOT / "destination").iterdir())
 
 
-def measure(viewer, grant_control):
+def focus(client, wait):
     from wayland_session import WAYLAND, launch
 
+    window = launch(WIRE.name, sys.executable, "-u", __file__, env=dict(WAYLAND, WAYLAND_DEBUG="client"))
+
+    def drawn():
+        if window.poll() is not None:
+            raise RuntimeError("Native receiver exited before drawing")
+        return b"attach(wl_buffer" in WIRE.read_bytes()
+
+    wait("native Wayland target", drawn, 5)
+    send(client, "focus")
+    wait("initial click on the target", lambda: EVENTS.exists() and "release" in EVENTS.read_text(), 5)
+    print("Verified the native receiver got an initial remote click")
+
+
+def measure(viewer, grant_control):
     with sp.Popen(["timeout", "58s", os.environ["DROP_TEST"], CASE, "--exact", "--nocapture"],
                   stdin=sp.PIPE, stdout=sp.PIPE, text=True) as client:
         grant_control(viewer.wait_for)
-        window = launch(WIRE.name, sys.executable, "-u", __file__, env=dict(WAYLAND, WAYLAND_DEBUG="client"))
-        viewer.wait_for("focused native receiver", lambda: EVENTS.exists() and "focused" in EVENTS.read_text())
-        assert window.poll() is None
-        for refused in [False] + [True] * REFUSALS + [False]:
-            trial(client, viewer.wait_for, refused)
+        try:
+            focus(client, viewer.wait_for)
+            for refused in [False] + [True] * REFUSALS + [False]:
+                trial(client, viewer.wait_for, refused)
+        except Exception:
+            trace = WIRE.read_text(errors="replace")
+            markers = ("attach(wl_buffer", "wl_keyboard", ".button(", ".key(", "text/uri-list",
+                       "wl_data_device", "ValueError", "ImportError", "AttributeError", "TypeError")
+            print("Receiver trace", {marker: trace.count(marker) for marker in markers})
+            if EVENTS.exists():
+                print("Receiver events", [line.split()[0] for line in EVENTS.read_text().splitlines()][-12:])
+            raise
         output, _ = client.communicate()
         assert client.returncode == 0 and "1 passed" in output
     assert "rustdesk-drop-" not in Path("/proc/self/mountinfo").read_text()
