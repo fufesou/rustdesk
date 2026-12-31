@@ -116,14 +116,23 @@ def dismiss(viewer):
     retry = HOME / "after-cancel.txt"
     retry.write_bytes(NEW)
     received = DEST / retry.name
+    for key in ("Escape", "Return"):
+        controller_drag([retry], viewer)
+        wait_for("busy drop dialog", lambda: rejection_visible(viewer), 10)
+        assert len(mounts()) == 1 and not received.exists()
+        controller("xdotool", "windowactivate", "--sync", viewer.window, "key", key)
+        wait_for("closed busy dialog", lambda: not rejection_visible(viewer), 5)
+        if key == "Escape":
+            assert len(mounts()) == 1, "Closing the dialog cancelled the first drop"
+            print("Verified closing the dialog left the original drop active")
+    wait_for("unmount after Stop", lambda: not mounts(), 3)
+    assert not received.exists(), "A new copy used stale coordinates"
+    print("Verified explicit cancellation after", round(time.monotonic() - start, 1), "seconds")
     controller_drag([retry], viewer)
-    wait_for("post-cancel retry", lambda: received.is_file() or rejection_visible(viewer), 10)
-    print("Post-cancel retry", round(time.monotonic() - start, 1), "seconds, copied",
-          received.is_file(), "mounted", bool(mounts()), "viewer error", rejection_visible(viewer))
-    wait_for("unmount after user cancellation", lambda: not mounts(), 35)
-    print("Unmount after user cancellation", round(time.monotonic() - start, 1), "seconds")
+    wait_for("post-cancel retry", lambda: received.is_file() and not mounts(), 10)
     assert source.read_bytes() == NEW and target.read_bytes() == OLD
-    assert received.is_file() and received.read_bytes() == NEW, "User cancellation blocked the retry"
+    assert received.read_bytes() == retry.read_bytes() == NEW
+    print("Verified the next drag delivered the new bytes after Stop")
 
 
 def stalled_receiver(x, y):
