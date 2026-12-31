@@ -77,15 +77,6 @@ jobs:
           git -C "$sdk" apply "$PWD/.github/patches/flutter_3.24.4_dropdown_menu_enableFilter.diff"
           (cd flutter && flutter pub get --enforce-lockfile)
           pkg-config --exists libyuv vpx aom opus libsodium
-          # Count individual stages on the disposable X11 desktop without logging any names or IDs.
-          sed -i -e '/fn start_drop(.*{/a\        eprintln!("RD_PROBE start {x} {y}");' \
-            -e '/if let Some(active) = &self.file_drop {/a\            eprintln!("RD_PROBE busy");' \
-            -e '/let bytes = offer.read/a\                    eprintln!("RD_PROBE read");' \
-            -e '/if drop.has_error()/a\            eprintln!("RD_PROBE cancelled");' src/client/io_loop/drop_files.rs
-          sed -i -e '/let pointer = conn.query_pointer/a\        eprintln!("RD_PROBE pointer {}", pointer.mask.intersects(KeyButMask::BUTTON1 | KeyButMask::BUTTON3));' \
-            -e '/let (target, version) = destination/a\        eprintln!("RD_PROBE aware {target}");' \
-            -e '/dropped = true;/a\                        eprintln!("RD_PROBE dropped");' \
-            -e '/msg.type_ == a.XdndFinished/a\                        eprintln!("RD_PROBE finished");' libs/clipboard/src/platform/unix/xdnd.rs
           cargo build --locked -p rustdesk --lib --features "$FEATURES"
           (cd flutter && flutter build linux --debug --no-pub)
           # Only the test binary drives the isolated outer display.
@@ -186,12 +177,14 @@ jobs:
           REVIEW: ${{ contains(github.event.head_commit.message, '[review-x11]') }}
           IDLE: ${{ contains(github.event.head_commit.message, '[review-idle]') }}
         run: |
-          cases=(dismiss dismiss raised shifted)
+          cases=(session)
           if [[ "$REVIEW" == true ]]; then
             cases+=(limits replace delayed single nested empty disconnect)
           fi
           if [[ "$IDLE" == true ]]; then
-            cases+=(idle stalled dismiss expiry)
+            cases+=(idle stalled)
+            for _ in {1..10}; do cases+=(dismiss); done
+            cases+=(expiry)
           fi
           result=0
           for scenario in "${cases[@]}"; do

@@ -14,7 +14,7 @@ from gi.repository import Atspi
 from x11 import command, show
 from x11_session import (
     APP, DEST, HEIGHT, HOME, WIDTH, controller, controller_drag, login, mounts, reject_drop,
-    rejection_visible, retry_probe, wait_for,
+    rejection_visible, wait_for,
 )
 
 MAX_FILES = 16_384 - 1  # One entry is taken by the directory.
@@ -165,7 +165,12 @@ def dismiss(viewer):
     wait_for("unmount after Stop", lambda: not mounts(), 3)
     assert not received.exists(), "A new copy used stale coordinates"
     print("Verified explicit cancellation after", round(time.monotonic() - start, 1), "seconds")
-    retry_probe(viewer, retry, received)
+    controller_drag([retry], viewer)
+    try:
+        wait_for("post-cancel retry", lambda: received.is_file() and not mounts(), 10)
+    finally:
+        print("Retry delivered", received.is_file(), "mounted", bool(mounts()),
+              "viewer error", rejection_visible(viewer), "replace prompt", bool(prompt_button()))
     assert source.read_bytes() == NEW and target.read_bytes() == OLD
     assert received.read_bytes() == retry.read_bytes() == NEW
     print("Verified the next drag delivered the new bytes after Stop")
@@ -284,7 +289,6 @@ if __name__ == "__main__":
     assert os.environ["GITHUB_ACTIONS"] == "true" and HOME.is_relative_to(os.environ["RUNNER_TEMP"])
     assert os.environ["DISPLAY"] == ":99" and not mounts()
     tests = {"limits": capacity, "empty": empty_folders, "disconnect": disconnect,
-             "raised": dismiss, "shifted": dismiss,
              "single": empty_folders, "nested": empty_folders, "dismiss": dismiss, "expiry": expiry,
              "replace": lambda v: overwrite(v, 0), "delayed": lambda v: overwrite(v, PROMPT_SECONDS)}
     if os.environ["SCENARIO"] in ("idle", "stalled"):
