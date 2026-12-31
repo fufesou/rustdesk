@@ -212,10 +212,10 @@ def reject_drop(paths, viewer):
     print("Verified a refused drop and mount cleanup before retrying", flush=True)
 
 
-def login():
+def login(password=None):
     assert os.environ["GITHUB_ACTIONS"] == "true"
     assert HOME.is_relative_to(os.environ["RUNNER_TEMP"])
-    password = secrets.token_hex(12)
+    password = password or secrets.token_hex(12)
     configure(password)
     DEST.mkdir()
     server = start("--server")

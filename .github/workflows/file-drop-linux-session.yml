@@ -6,6 +6,7 @@ on:
       - .github/workflows/file-drop-linux-session.yml
       - e2e/unix-drop/x11_session.py
       - e2e/unix-drop/x11_review.py
+      - e2e/unix-drop/x11_followup.py
       - e2e/unix-drop/idle_review.rs
       - e2e/unix-drop/x11.py
       - e2e/unix-drop/wayland.py
@@ -176,8 +177,12 @@ jobs:
         env:
           REVIEW: ${{ contains(github.event.head_commit.message, '[review-x11]') }}
           IDLE: ${{ contains(github.event.head_commit.message, '[review-idle]') }}
+          DIALOG: ${{ contains(github.event.head_commit.message, '[review-dialog]') }}
+          SKIP: ${{ contains(github.event.head_commit.message, '[review-skip]') }}
         run: |
           cases=(session)
+          if [[ "$DIALOG" == true ]]; then cases+=(dialog); fi
+          if [[ "$SKIP" == true ]]; then cases+=(skip); fi
           if [[ "$REVIEW" == true ]]; then
             cases+=(limits replace delayed single nested empty disconnect)
           fi
@@ -205,6 +210,8 @@ jobs:
                 DISPLAY="$VIEWER_DISPLAY" openbox >"$HOME/controller-wm.log" 2>&1 &
                 if [[ "$SCENARIO" == session ]]; then
                   timeout 175s /usr/bin/python3 -u e2e/unix-drop/x11_session.py
+                elif [[ "$SCENARIO" == skip || "$SCENARIO" == dialog ]]; then
+                  timeout 420s /usr/bin/python3 -u e2e/unix-drop/x11_followup.py
                 elif [[ "$SCENARIO" == expiry ]]; then
                   timeout 390s /usr/bin/python3 -u e2e/unix-drop/x11_review.py
                 else
@@ -213,3 +220,11 @@ jobs:
               ' || result=1
           done
           exit "$result"
+      - name: Upload only the encrypted Continue and Stop dialog
+        if: "!cancelled() && steps.compile.outcome == 'success' && contains(github.event.head_commit.message, '[review-dialog]')"
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: drop-dialog
+          path: ${{ runner.temp }}/drop-dialog.cms
+          if-no-files-found: error
+          retention-days: 1
