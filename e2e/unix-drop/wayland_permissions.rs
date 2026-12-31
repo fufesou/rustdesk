@@ -281,4 +281,9 @@ mod wayland_permissions {
         ensure!(session.id >= 3);
         Ok(())
     }
+
+    include!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/e2e/unix-drop/wayland_input.rs"
+    ));
 }
