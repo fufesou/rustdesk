@@ -10,6 +10,10 @@ jobs:
   finder:
     runs-on: macos-26-intel
     timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        release_files: ${{ fromJSON(contains(github.event.head_commit.message, '[review-release]') && '[250,2400,2500,2560]' || '[0]') }}
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
         with:
@@ -19,24 +23,49 @@ jobs:
         with:
           name: file-drop-macos
           path: ${{ runner.temp }}
+      - name: Measure Core Foundation initialization in a separate process
+        if: matrix.release_files > 0
+        run: |
+          clang -framework CoreFoundation -fblocks -x c -o "$RUNNER_TEMP/socket-limit" - <<'C'
+          #include <CoreFoundation/CoreFoundation.h>
+          #include <stdio.h>
+          #include <sys/resource.h>
+          int main(void) {
+              const rlim_t login_limit = 256;
+              struct rlimit limit;
+              if (getrlimit(RLIMIT_NOFILE, &limit)) return 1;
+              limit.rlim_cur = login_limit;
+              if (setrlimit(RLIMIT_NOFILE, &limit)) return 1;
+              if (getrlimit(RLIMIT_NOFILE, &limit) || limit.rlim_cur != login_limit) return 1;
+              if (!CFSocketGetTypeID() || getrlimit(RLIMIT_NOFILE, &limit)) return 1;
+              printf("CFSocketGetTypeID control soft limit %llu -> %llu\n",
+                     (unsigned long long)login_limit, (unsigned long long)limit.rlim_cur);
+              return 0;
+          }
+          C
+          "$RUNNER_TEMP/socket-limit"
       - name: Drag native file URLs into a live Flutter window and verify Finder output
         timeout-minutes: 5
         env:
           REVIEW_LIMITS: ${{ contains(github.event.head_commit.message, '[review-macos]') }}
           REVIEW_LAUNCH: ${{ contains(github.event.head_commit.message, '[review-launch]') }}
+          RELEASE_FILES: ${{ matrix.release_files }}
         run: |
           lab=$(mktemp -d "$RUNNER_TEMP/mac-drop-XXXXXXXX")
           ditto -x -k "$RUNNER_TEMP/RustDesk.zip" "$lab"
           app="$lab/RustDesk.app"
           codesign --verify --strict --deep "$app"
-          # The debug runner links Cargo's absolute output path, even with the library embedded.
           core="$app/Contents/Frameworks/liblibrustdesk.dylib"
           linked=$(otool -L "$app/Contents/MacOS/"RustDesk* | awk '/\/liblibrustdesk\.dylib / {print $1}')
-          echo "Debug core reference $linked"
-          test "$linked" = "$GITHUB_WORKSPACE/target/debug/deps/liblibrustdesk.dylib"
+          echo "Core reference $linked"
+          test -n "$linked"
           test "$(otool -D "$core" | tail -n1)" = "$linked"
-          mkdir -p "$(dirname "$linked")"
-          ln -s "$core" "$linked"
+          if [[ "$RELEASE_FILES" -eq 0 ]]; then
+            # The debug runner links Cargo's absolute path even with the library embedded.
+            test "$linked" = "$GITHUB_WORKSPACE/target/debug/deps/liblibrustdesk.dylib"
+            mkdir -p "$(dirname "$linked")"
+            ln -s "$core" "$linked"
+          fi
           swiftc -swift-version 5 e2e/unix-drop/mac_drag.swift -o "$lab/mac-drag"
           cd "$lab"
           python3 -u "$GITHUB_WORKSPACE/e2e/unix-drop/mac_session.py"

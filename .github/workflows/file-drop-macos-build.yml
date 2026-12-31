@@ -23,8 +23,9 @@ jobs:
   build:
     needs: bridge
     runs-on: macos-26-intel
-    timeout-minutes: 100
+    timeout-minutes: ${{ contains(github.event.head_commit.message, '[review-release]') && 180 || 100 }}
     env:
+      RELEASE_FLAG: ${{ contains(github.event.head_commit.message, '[review-release]') && '--release' || '' }}
       CARGO_PROFILE_DEV_DEBUG: '0'
       CARGO_INCREMENTAL: '0'
       FEATURES: flutter,hwcodec,unix-file-copy-paste
@@ -56,13 +57,14 @@ jobs:
           unzip -q nasm-2.16.03-macosx.zip
           echo "$RUNNER_TEMP/nasm-2.16.03" >> "$GITHUB_PATH"
       - name: Measure descriptor limits at launch and inside the AppKit drop callback
-        if: contains(github.event.head_commit.message, '[review-macos]') || contains(github.event.head_commit.message, '[review-launch]')
+        if: env.RELEASE_FLAG == '--release' || contains(github.event.head_commit.message, '[review-macos]') || contains(github.event.head_commit.message, '[review-launch]')
         working-directory: flutter
         run: |
           python3 - <<'PY'
           from pathlib import Path
           from urllib.parse import urlparse, unquote
           import json
+          import os
           def trace(path, marker, stage):
               source = path.read_text()
               assert source.count(marker) == 1, marker
@@ -72,15 +74,22 @@ jobs:
           root = next(p["rootUri"] for p in packages if p["name"] == "desktop_drop")
           plugin = Path(unquote(urlparse(root).path)) / "macos/Classes/DesktopDropPlugin.swift"
           probe = r'''var limit = rlimit()
-              if getrlimit(RLIMIT_NOFILE, &limit) == 0 {
-                  let sample = "RD_FILE_LIMIT soft=\(limit.rlim_cur) hard=\(limit.rlim_max) pid=\(getpid()) parent=\(getppid())\n"
-                  FileHandle.standardError.write(Data(sample.utf8))
+              if getrlimit(RLIMIT_NOFILE, &limit) == 0, let end = Int32(exactly: limit.rlim_cur) {
+                  let occupied = (0..<end).reduce(0) { n, fd in n + (fcntl(fd, F_GETFD) == -1 ? 0 : 1) }
+                  let sample = "RD_FILE_LIMIT soft=\(limit.rlim_cur) hard=\(limit.rlim_max) pid=\(getpid()) parent=\(getppid()) occupied=\(occupied)\n"
+                  _ = fputs(sample, stderr)
               }'''
           trace(Path("macos/Runner/AppDelegate.swift"), "static func main() {",
                 probe.replace("RD_FILE_LIMIT", "RD_FILE_START"))
           trace(plugin, 'override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {', probe)
+          emit = "print"
+          if os.environ.get("RELEASE_FLAG"):
+              trace(Path("lib/main.dart"), "final handledByUniLinks = await initUniLinks();",
+                    "stderr.writeln('RD_MAIN_READY');")
+              trace(Path("lib/common.dart"), "import 'dart:async';", "import 'dart:io' as probe;")
+              emit = "probe.stderr.writeln"
           trace(Path("lib/common.dart"), "int? submitTimeout}) {\n  dialogManager.dismissAll();",
-                "if (type == 'custom-error' && text.contains('Too many open files')) print('RD_FILE_LIMIT EMFILE');")
+                f"if (type == 'custom-error' && text.contains('Too many open files')) {emit}('RD_FILE_LIMIT EMFILE');")
           PY
       - uses: lukka/run-vcpkg@b1a0dd252f06b9e25b3c022a9a03bd7a427fb6a2
         with:
@@ -98,15 +107,25 @@ jobs:
           "$VCPKG_ROOT/vcpkg" install --x-install-root="$VCPKG_ROOT/installed"
       - name: Build and package the app before any session runs
         run: |
-          cargo build --locked --lib -p rustdesk --features "$FEATURES"
-          # Runner.xcodeproj links the library at this location in both configurations.
-          mkdir -p target/release
-          cp target/debug/liblibrustdesk.dylib target/release/
+          if [[ "$RELEASE_FLAG" == --release ]]; then
+            MACOSX_DEPLOYMENT_TARGET=10.14 cargo build --locked --release --lib -p rustdesk --features "$FEATURES"
+            echo "MACOSX_DEPLOYMENT_TARGET=10.14" >> "$GITHUB_ENV"
+            mode=Release
+            flag=--release
+          else
+            cargo build --locked --lib -p rustdesk --features "$FEATURES"
+            # Runner.xcodeproj links the library at this location in both configurations.
+            mkdir -p target/release
+            cp target/debug/liblibrustdesk.dylib target/release/
+            mode=Debug
+            flag=--debug
+          fi
           cd flutter
-          FLUTTER_XCODE_ARCHS=x86_64 FLUTTER_XCODE_ONLY_ACTIVE_ARCH=YES flutter build macos --debug --no-pub
-          cd build/macos/Build/Products/Debug
+          FLUTTER_XCODE_ARCHS=x86_64 FLUTTER_XCODE_ONLY_ACTIVE_ARCH=YES flutter build macos "$flag" --no-pub
+          cd "build/macos/Build/Products/$mode"
           test -x RustDesk.app/Contents/MacOS/RustDesk
           test -s RustDesk.app/Contents/Frameworks/liblibrustdesk.dylib
+          echo "Packaging $mode RustDesk.app"
           ditto -c -k --keepParent RustDesk.app "$RUNNER_TEMP/RustDesk.zip"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
@@ -115,11 +134,11 @@ jobs:
           retention-days: 1
           if-no-files-found: error
       - name: Build the connection manager tests
-        run: cargo test --locked --lib -p rustdesk --features "$FEATURES" --no-run
+        run: cargo test --locked $RELEASE_FLAG --lib -p rustdesk --features "$FEATURES" --no-run
       - name: Verify Retina coordinates and permissions
         timeout-minutes: 1
         run: |
-          cargo test --locked --lib -p rustdesk --features "$FEATURES" -- server::connection::test::retina ui_cm_interface::tests::manager_closes_only_without_a_session --exact
+          cargo test --locked $RELEASE_FLAG --lib -p rustdesk --features "$FEATURES" -- server::connection::test::retina ui_cm_interface::tests::manager_closes_only_without_a_session --exact
   verify:
     needs: build
     uses: ./.github/workflows/file-drop-macos-session.yml

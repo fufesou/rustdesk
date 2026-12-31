@@ -17,7 +17,9 @@ CONFIG = Path.home() / "Library/Preferences/com.carriez.RustDesk"
 LOG = LAB / "session.log"
 PORT = "127.0.0.1:21118"
 SIZE = 2_097_201
-LAUNCH = os.environ.get("REVIEW_LAUNCH") == "true"
+RELEASE_FILES = int(os.environ.get("RELEASE_FILES", "0"))
+LAUNCH = RELEASE_FILES > 0 or os.environ.get("REVIEW_LAUNCH") == "true"
+LOG_DIR = Path.home() / "Library/Logs/RustDesk"
 LAUNCHER_LIMIT = 1531
 REVIEW_FILES = 250
 VIEWER_OUT = LAB / "viewer.out"
@@ -55,7 +57,10 @@ platform = 'Mac OS'
 
 
 def logs():
-    return "\n".join(p.read_text(errors="replace") for p in (LOG, VIEWER_OUT, VIEWER_ERR) if p.exists())
+    paths = [LOG, VIEWER_OUT, VIEWER_ERR]
+    if RELEASE_FILES:
+        paths.extend(LOG_DIR.rglob("*.log"))
+    return "\n".join(p.read_text(errors="replace") for p in paths if p.is_file())
 
 
 def wait_for(label, check, seconds=45):
@@ -117,7 +122,16 @@ def launch_count():
     print("Live Flutter viewer drop soft/hard", *drag[:2], "same process", drag[2] == entry[2])
     assert control[:2] == (LAUNCHER_LIMIT, LAUNCHER_LIMIT) and control[3] == os.getpid()
     assert entry[3] == 1 and entry[2] == drag[2] and entry[:2] != control[:2]
-    return REVIEW_FILES
+    return RELEASE_FILES or REVIEW_FILES
+
+
+def release_capacity():
+    viewer = VIEWER_ERR.read_text(errors="replace")
+    samples = re.findall(r"RD_FILE_LIMIT soft=(\d+) hard=\d+ pid=(\d+) parent=\d+ occupied=(\d+)", viewer)
+    assert len(samples) >= 2 and samples[0][1] == samples[-1][1], "Missing second AppKit sample"
+    soft, _, occupied = map(int, samples[-1])
+    print("Release folder callback soft limit", soft, "occupied", occupied, "available", soft - occupied)
+    return soft - occupied
 
 
 def review_count():
@@ -134,6 +148,13 @@ def review_count():
     return count
 
 
+def check_folder(folder, count, data):
+    files = list(folder.iterdir())
+    assert {f.name for f in files} == {"another.txt", *(str(i) for i in range(count - 1))}
+    assert (folder / "another.txt").read_bytes() == data
+    assert all(f.is_file() and f.stat().st_size == 0 for f in files if f.name != "another.txt")
+
+
 def verify():
     source = LAB / "rd-mac-source"
     dest = LAB / "rd-mac-live-drop"
@@ -147,6 +168,9 @@ def verify():
     sp.run([LAB / "mac-drag"], timeout=60, check=True)
     wait_for("Finder promises", lambda: (dest / nested).is_file() and (dest / "blank file.txt").is_file())
     assert connected() and clipboard_count() == before
+    assert (source / nested).read_bytes() == (dest / nested).read_bytes() == content
+    assert (dest / "bundle/empty").is_dir()
+    assert (dest / "blank file.txt").read_bytes() == b""
 
     count = review_count()
     print("Second drag folder files", count)
@@ -162,21 +186,24 @@ def verify():
     wait_for("second Finder promise", lambda: error in logs() or
              ((dest / second).is_file() and len(list((dest / "second").iterdir())) == count))
     assert connected() and clipboard_count() == before
+    assert logs().count("handle_peer_info :") == 1, "Viewer reconnected between drops"
+    check_folder(source / "second", count, data)
+    if RELEASE_FILES:
+        available = release_capacity()
     if error in logs():
         assert not (dest / "second").exists()
-        assert (source / second).read_bytes() == data
         print("Observed EMFILE before delivery, intact source and live session", count)
+        if RELEASE_FILES:
+            assert count > available, "EMFILE despite sufficient descriptors at drop time"
+            assert connected() and clipboard_count() == before
+            print("Verified clean capacity rejection, no destination and unchanged clipboard", count)
+            return False
         raise AssertionError("Viewer ran out of file descriptors before the protocol limit")
-    assert len(list((dest / "second").iterdir())) == count
+    check_folder(dest / "second", count, data)
     print("Verified macOS folder with", count, "files")
-    assert (source / second).read_bytes() == (dest / second).read_bytes() == data
-    assert logs().count("handle_peer_info :") == 1, "Viewer reconnected between drops"
-    assert (source / nested).read_bytes() == content
-    assert (dest / nested).read_bytes() == content
-    assert (dest / "bundle/empty").is_dir()
-    assert (dest / "blank file.txt").read_bytes() == b""
     print("Verified two Finder drops in one session with unchanged clipboard")
     print("Verified macOS Flutter, Finder, Unicode, empty directory and file,", SIZE, "bytes")
+    return True
 
 
 def run():
@@ -191,7 +218,8 @@ def run():
     server = start("--server")
     wait_for("direct service", lambda: server_ready(server))
     start()
-    wait_for("main window", lambda: "handled by uni links:" in logs())
+    ready_marker = "RD_MAIN_READY" if RELEASE_FILES else "handled by uni links:"
+    wait_for("main window", lambda: ready_marker in logs())
     start("--cm")
     endpoint = Path(f"/tmp/RustDesk-{os.getuid()}/ipc_cm")
     wait_for("connection manager socket", endpoint.is_socket)
@@ -203,7 +231,9 @@ def run():
         wait_for("connection manager login", lambda: "conn_id: " in logs())
     assert "has_file_drop" in logs()
     wait_for("first frame", lambda: "Received first video frame" in logs())
-    verify()
+    if not verify():
+        assert server.poll() is None, "Server exited during rejection"
+        return
     assert connected(), "Session closed before the toolbar click"
     sp.run([LAB / "mac-drag", "--close"], timeout=35, check=True)
     wait_for("disconnected via toolbar", lambda: not connected(), seconds=15)
@@ -219,7 +249,8 @@ if __name__ == "__main__":
         data = logs()
         print("Application log lines", len(data.splitlines()))
         print("Destination entries", len(list((LAB / "rd-mac-live-drop").rglob("*"))))
-        for marker in ("handle_peer_info :", "has_file_drop", "Received first video frame",
+        for marker in ("RD_MAIN_READY", "RD_FILE_START", "RD_FILE_LIMIT", "RD_FILE_LIMIT EMFILE",
+                       "handle_peer_info :", "has_file_drop", "Received first video frame",
                        "handled by uni links:", "ipc to connection manager exit", "conn_id: ",
                        "No main window app found", "Failed to connect to connection manager",
                        "Missing Flutter window", "registerFileDrop", "_handleMethodChannel:", "PlatformException",
