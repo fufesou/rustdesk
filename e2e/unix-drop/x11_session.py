@@ -231,6 +231,27 @@ def login():
     return layout()
 
 
+def retry_probe(viewer, path, received):
+    import re
+
+    win = command("xdotool", "search", "--onlyvisible", "--name", DEST.name).splitlines()[-1]
+    if os.environ["SCENARIO"] == "raised":
+        command("xdotool", "windowactivate", "--sync", win)
+    if os.environ["SCENARIO"] == "shifted":
+        viewer = viewer._replace(point=(viewer.point[0], viewer.point[1] + 75))
+    print("Nautilus focused before new drag", command("xdotool", "getactivewindow") == win)
+    controller_drag([path], viewer)
+    try:
+        wait_for("post-cancel retry", lambda: received.is_file() and not mounts(), 14)
+    finally:
+        print("Retry result", received.is_file(), "mounted", bool(mounts()), "error", rejection_visible(viewer))
+        for line in logs().splitlines():
+            if re.fullmatch(r"RD_PROBE aware \d+", line):
+                print("Retry target is Nautilus", line.split()[-1] == win)
+            elif re.fullmatch(r"RD_PROBE (start \d+ \d+|busy|read|cancelled|pointer (true|false)|dropped|finished)", line):
+                print(line)
+
+
 def run():
     viewer = login()
     source = HOME / "files"
