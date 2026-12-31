@@ -66,8 +66,12 @@ def observed(sent):
     for line in EVENTS.read_text().splitlines():
         kind, timestamp = line.split()
         micros = int(timestamp) - sent
-        if micros >= 0:
-            events.setdefault(kind, round(micros / MICROS_PER_MS, 1))
+        if micros < 0:
+            continue
+        # Mutter can send the drag's release to the target before the viewer's click.
+        if kind == "release" and "press" not in events:
+            kind = "prior-release"
+        events.setdefault(kind, round(micros / MICROS_PER_MS, 1))
     return events
 
 
