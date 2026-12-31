@@ -128,7 +128,7 @@ def launch_count():
 def release_capacity():
     viewer = VIEWER_ERR.read_text(errors="replace")
     samples = re.findall(r"RD_FILE_LIMIT soft=(\d+) hard=\d+ pid=(\d+) parent=\d+ occupied=(\d+)", viewer)
-    assert len(samples) >= 2 and samples[0][1] == samples[-1][1], "Missing second AppKit sample"
+    assert len(samples) == 1, "Expected one AppKit folder drop"
     soft, _, occupied = map(int, samples[-1])
     print("Release folder callback soft limit", soft, "occupied", occupied, "available", soft - occupied)
     return soft - occupied
@@ -155,16 +155,12 @@ def check_folder(folder, count, data):
     assert all(f.is_file() and f.stat().st_size == 0 for f in files if f.name != "another.txt")
 
 
-def verify():
-    source = LAB / "rd-mac-source"
-    dest = LAB / "rd-mac-live-drop"
-    dest.mkdir()
+def control_drop(source, dest, before):
     (source / "bundle/empty").mkdir(parents=True)
     nested = Path("bundle/résumé 测试.bin")
     content = bytes(i % 251 for i in range(SIZE))
     (source / nested).write_bytes(content)
     (source / "blank file.txt").write_bytes(b"")
-    before = clipboard_count()
     sp.run([LAB / "mac-drag"], timeout=60, check=True)
     wait_for("Finder promises", lambda: (dest / nested).is_file() and (dest / "blank file.txt").is_file())
     assert connected() and clipboard_count() == before
@@ -172,24 +168,34 @@ def verify():
     assert (dest / "bundle/empty").is_dir()
     assert (dest / "blank file.txt").read_bytes() == b""
 
-    count = review_count()
-    print("Second drag folder files", count)
+
+def verify():
+    source = LAB / "rd-mac-source"
+    dest = LAB / "rd-mac-live-drop"
+    dest.mkdir()
+    before = clipboard_count()
+    if not RELEASE_FILES:
+        control_drop(source, dest, before)
+    count = RELEASE_FILES or review_count()
+    print("First drag folder files" if RELEASE_FILES else "Second drag folder files", count)
     second = Path("second/another.txt")
-    data = b"Second drop on the same connection"
-    (source / second).parent.mkdir()
+    data = b"RustDesk Finder folder payload"
+    (source / second).parent.mkdir(parents=True)
     (source / second).write_bytes(data)
     for i in range(count - 1):
         (source / "second" / str(i)).touch()
     assert not (dest / second).exists()
-    sp.run([LAB / "mac-drag", "--second"], timeout=60, check=True)
+    mode = "--folder" if RELEASE_FILES else "--second"
+    sp.run([LAB / "mac-drag", mode], timeout=60, check=True)
+    if RELEASE_FILES:
+        launch_count()
+        available = release_capacity()
     error = "RD_FILE_LIMIT EMFILE"
-    wait_for("second Finder promise", lambda: error in logs() or
+    wait_for("folder delivery or EMFILE", lambda: error in logs() or
              ((dest / second).is_file() and len(list((dest / "second").iterdir())) == count))
     assert connected() and clipboard_count() == before
     assert logs().count("handle_peer_info :") == 1, "Viewer reconnected between drops"
     check_folder(source / "second", count, data)
-    if RELEASE_FILES:
-        available = release_capacity()
     if error in logs():
         assert not (dest / "second").exists()
         print("Observed EMFILE before delivery, intact source and live session", count)
@@ -201,8 +207,11 @@ def verify():
         raise AssertionError("Viewer ran out of file descriptors before the protocol limit")
     check_folder(dest / "second", count, data)
     print("Verified macOS folder with", count, "files")
-    print("Verified two Finder drops in one session with unchanged clipboard")
-    print("Verified macOS Flutter, Finder, Unicode, empty directory and file,", SIZE, "bytes")
+    if RELEASE_FILES:
+        print("Verified first Finder drop with unchanged clipboard")
+    else:
+        print("Verified two Finder drops in one session with unchanged clipboard")
+        print("Verified macOS Flutter, Finder, Unicode, empty directory and file,", SIZE, "bytes")
     return True
 
 
@@ -256,6 +265,8 @@ if __name__ == "__main__":
                        "Missing Flutter window", "registerFileDrop", "_handleMethodChannel:", "PlatformException",
                        "Login error", "Permission denied", "File drop IPC failed", "panicked at",
                        "Failed to write Finder drop", "Finder drop requires", "File drop cancelled",
-                       "Could not start Finder drop", "Unhandled Exception", "ERROR"):
+                       "Could not start Finder drop", "Drop files onto a Finder folder or the desktop",
+                       "Finder drop timed out", "Finder did not request the promised files",
+                       "Too many open files", "Unhandled Exception", "ERROR"):
             print(marker, data.count(marker))
         raise

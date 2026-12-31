@@ -11,7 +11,7 @@ let app = NSApplication.shared
 let base = URL(fileURLWithPath: FileManager.default.currentDirectoryPath, isDirectory: true)
 let dest = base.appendingPathComponent("rd-mac-live-drop", isDirectory: true)
 let second = CommandLine.arguments.contains("--second")
-let selection = second ? ["second"] : ["bundle", "blank file.txt"]
+let selection = second || CommandLine.arguments.contains("--folder") ? ["second"] : ["bundle", "blank file.txt"]
 let finder = "com.apple.finder"
 let rustdesk = "com.carriez.rustdesk"
 
