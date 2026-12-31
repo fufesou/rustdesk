@@ -55,8 +55,8 @@ jobs:
           echo "0d29bcd8a5fc617333f4549c7c1f93d1866a4a0915c40359e0a8585bb1a5aa75  nasm-2.16.03-macosx.zip" | shasum -a 256 -c -
           unzip -q nasm-2.16.03-macosx.zip
           echo "$RUNNER_TEMP/nasm-2.16.03" >> "$GITHUB_PATH"
-      - name: Measure descriptor limits during the opt-in large folder test
-        if: contains(github.event.head_commit.message, '[review-macos]')
+      - name: Measure descriptor limits at launch and inside the AppKit drop callback
+        if: contains(github.event.head_commit.message, '[review-macos]') || contains(github.event.head_commit.message, '[review-launch]')
         working-directory: flutter
         run: |
           python3 - <<'PY'
@@ -71,11 +71,14 @@ jobs:
           packages = json.loads(Path(".dart_tool/package_config.json").read_text())["packages"]
           root = next(p["rootUri"] for p in packages if p["name"] == "desktop_drop")
           plugin = Path(unquote(urlparse(root).path)) / "macos/Classes/DesktopDropPlugin.swift"
-          trace(plugin, 'override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {',
-                r'''var limit = rlimit()
+          probe = r'''var limit = rlimit()
               if getrlimit(RLIMIT_NOFILE, &limit) == 0 {
-                  NSLog("RD_FILE_LIMIT soft=\(limit.rlim_cur) hard=\(limit.rlim_max)")
-              }''')
+                  let sample = "RD_FILE_LIMIT soft=\(limit.rlim_cur) hard=\(limit.rlim_max) pid=\(getpid()) parent=\(getppid())\n"
+                  FileHandle.standardError.write(Data(sample.utf8))
+              }'''
+          trace(Path("macos/Runner/AppDelegate.swift"), "static func main() {",
+                probe.replace("RD_FILE_LIMIT", "RD_FILE_START"))
+          trace(plugin, 'override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {', probe)
           trace(Path("lib/common.dart"), "int? submitTimeout}) {\n  dialogManager.dismissAll();",
                 "if (type == 'custom-error' && text.contains('Too many open files')) print('RD_FILE_LIMIT EMFILE');")
           PY

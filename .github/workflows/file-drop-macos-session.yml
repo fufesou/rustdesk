@@ -23,6 +23,7 @@ jobs:
         timeout-minutes: 5
         env:
           REVIEW_LIMITS: ${{ contains(github.event.head_commit.message, '[review-macos]') }}
+          REVIEW_LAUNCH: ${{ contains(github.event.head_commit.message, '[review-launch]') }}
         run: |
           lab=$(mktemp -d "$RUNNER_TEMP/mac-drop-XXXXXXXX")
           ditto -x -k "$RUNNER_TEMP/RustDesk.zip" "$lab"

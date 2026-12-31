@@ -4,6 +4,7 @@ import base64
 import os
 from pathlib import Path
 import re
+import resource
 import secrets
 import socket
 import subprocess as sp
@@ -16,6 +17,12 @@ CONFIG = Path.home() / "Library/Preferences/com.carriez.RustDesk"
 LOG = LAB / "session.log"
 PORT = "127.0.0.1:21118"
 SIZE = 2_097_201
+LAUNCH = os.environ.get("REVIEW_LAUNCH") == "true"
+LAUNCHER_LIMIT = 1531
+REVIEW_FILES = 250
+VIEWER_OUT = LAB / "viewer.out"
+VIEWER_ERR = LAB / "viewer.err"
+RUST_LOG = "info,librustdesk::ui_session_interface=debug,librustdesk::ui_cm_interface=debug"
 
 
 def configure(password):
@@ -48,7 +55,7 @@ platform = 'Mac OS'
 
 
 def logs():
-    return LOG.read_text(errors="replace") if LOG.exists() else ""
+    return "\n".join(p.read_text(errors="replace") for p in (LOG, VIEWER_OUT, VIEWER_ERR) if p.exists())
 
 
 def wait_for(label, check, seconds=45):
@@ -63,7 +70,13 @@ def wait_for(label, check, seconds=45):
 
 
 def start(*args):
-    env = dict(os.environ, RUST_LOG="info,librustdesk::ui_session_interface=debug,librustdesk::ui_cm_interface=debug")
+    if LAUNCH and not args:
+        VIEWER_OUT.touch()
+        VIEWER_ERR.touch()
+        sp.run(["/usr/bin/open", "-n", "--stdout", VIEWER_OUT, "--stderr", VIEWER_ERR,
+                "--env", "RUST_LOG=" + RUST_LOG, LAB / "RustDesk.app"], check=True, timeout=20)
+        return
+    env = dict(os.environ, RUST_LOG=RUST_LOG)
     with LOG.open("ab") as output:
         return sp.Popen([APP, *args], cwd=APP.parent, env=env, stdout=output, stderr=output)
 
@@ -89,7 +102,29 @@ def clipboard_count():
     return int(sp.check_output([LAB / "mac-drag", "--clipboard-count"], timeout=5))
 
 
+def launch_count():
+    def sample(log, stage):
+        match = re.search(r"RD_FILE_" + stage + r" soft=(\d+) hard=(\d+) pid=(\d+) parent=(\d+)", log)
+        assert match, "Missing descriptor measurement at " + stage
+        return tuple(map(int, match.groups()))
+
+    control = sample(LOG.read_text(errors="replace"), "START")
+    viewer = VIEWER_ERR.read_text(errors="replace")
+    entry = sample(viewer, "START")
+    drag = sample(viewer, "LIMIT")
+    print("Direct RustDesk subprocess soft/hard", *control[:2])
+    print("LaunchServices RustDesk entry soft/hard", *entry[:2], "parent launchd", entry[3] == 1)
+    print("Live Flutter viewer drop soft/hard", *drag[:2], "same process", drag[2] == entry[2])
+    assert control[:2] == (LAUNCHER_LIMIT, LAUNCHER_LIMIT) and control[3] == os.getpid()
+    assert entry[3] == 1 and entry[2] == drag[2] and entry[:2] != control[:2]
+    return REVIEW_FILES
+
+
 def review_count():
+    if LAUNCH:
+        return launch_count()
+    if os.environ.get("REVIEW_LIMITS") != "true":
+        return 1
     match = re.search(r"RD_FILE_LIMIT soft=(\d+) hard=(\d+)", logs())
     assert match, "The viewer did not report RLIMIT_NOFILE"
     soft, hard = map(int, match.groups())
@@ -113,7 +148,8 @@ def verify():
     wait_for("Finder promises", lambda: (dest / nested).is_file() and (dest / "blank file.txt").is_file())
     assert connected() and clipboard_count() == before
 
-    count = review_count() if os.environ.get("REVIEW_LIMITS") == "true" else 1
+    count = review_count()
+    print("Second drag folder files", count)
     second = Path("second/another.txt")
     data = b"Second drop on the same connection"
     (source / second).parent.mkdir()
@@ -123,7 +159,8 @@ def verify():
     assert not (dest / second).exists()
     sp.run([LAB / "mac-drag", "--second"], timeout=60, check=True)
     error = "RD_FILE_LIMIT EMFILE"
-    wait_for("second Finder promise", lambda: (dest / second).is_file() or error in logs())
+    wait_for("second Finder promise", lambda: error in logs() or
+             ((dest / second).is_file() and len(list((dest / "second").iterdir())) == count))
     assert connected() and clipboard_count() == before
     if error in logs():
         assert not (dest / "second").exists()
@@ -144,6 +181,11 @@ def verify():
 
 def run():
     assert not CONFIG.exists() and not listening()
+    if LAUNCH:
+        print("Runner script soft/hard", *resource.getrlimit(resource.RLIMIT_NOFILE))
+        print("Login maxfiles", sp.check_output(["launchctl", "limit", "maxfiles"], text=True).strip())
+        # Confine the sentinel to this disposable launcher and its directly spawned children.
+        resource.setrlimit(resource.RLIMIT_NOFILE, (LAUNCHER_LIMIT, LAUNCHER_LIMIT))
     password = secrets.token_hex(12)
     configure(password)
     server = start("--server")
