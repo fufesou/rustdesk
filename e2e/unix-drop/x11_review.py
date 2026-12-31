@@ -18,6 +18,8 @@ from x11_session import (
 
 MAX_FILES = 16_384 - 1  # One entry is taken by the directory.
 PROMPT_SECONDS = 33
+COPY_IDLE_SECONDS = 5 * 60
+PROMPT_MARGIN = 10
 OLD = b"original target"
 NEW = b"different source bytes"
 
@@ -104,6 +106,18 @@ def overwrite(viewer, seconds):
     print("Overwrite result: copied", delivered(), "old bytes preserved",
           target.is_file() and target.read_bytes() == OLD, "viewer error", rejection_visible(viewer))
     assert delivered(), "Confirmed overwrite failed"
+
+
+def expiry(viewer):
+    source, target = conflict(viewer)
+    start = time.monotonic()
+    wait_for("unmount during an unanswered prompt", lambda: not mounts(),
+             COPY_IDLE_SECONDS + PROMPT_MARGIN)
+    elapsed = time.monotonic() - start
+    assert abs(elapsed - COPY_IDLE_SECONDS) < PROMPT_MARGIN, elapsed
+    wait_for("viewer timeout error", lambda: rejection_visible(viewer), PROMPT_MARGIN)
+    assert source.read_bytes() == NEW and target.read_bytes() == OLD
+    print("Verified idle unmount and intact files after", round(elapsed, 1), "seconds")
 
 
 def dismiss(viewer):
@@ -248,7 +262,7 @@ if __name__ == "__main__":
     assert os.environ["GITHUB_ACTIONS"] == "true" and HOME.is_relative_to(os.environ["RUNNER_TEMP"])
     assert os.environ["DISPLAY"] == ":99" and not mounts()
     tests = {"limits": capacity, "empty": empty_folders, "disconnect": disconnect,
-             "single": empty_folders, "nested": empty_folders, "dismiss": dismiss,
+             "single": empty_folders, "nested": empty_folders, "dismiss": dismiss, "expiry": expiry,
              "replace": lambda v: overwrite(v, 0), "delayed": lambda v: overwrite(v, PROMPT_SECONDS)}
     if os.environ["SCENARIO"] in ("idle", "stalled"):
         idle_retry()

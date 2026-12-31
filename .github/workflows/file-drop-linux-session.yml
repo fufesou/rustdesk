@@ -182,7 +182,7 @@ jobs:
             cases+=(limits replace delayed single nested empty disconnect)
           fi
           if [[ "$IDLE" == true ]]; then
-            cases+=(idle stalled dismiss)
+            cases+=(idle stalled dismiss expiry)
           fi
           result=0
           for scenario in "${cases[@]}"; do
@@ -203,6 +203,8 @@ jobs:
                 DISPLAY="$VIEWER_DISPLAY" openbox >"$HOME/controller-wm.log" 2>&1 &
                 if [[ "$SCENARIO" == session ]]; then
                   timeout 175s /usr/bin/python3 -u e2e/unix-drop/x11_session.py
+                elif [[ "$SCENARIO" == expiry ]]; then
+                  timeout 390s /usr/bin/python3 -u e2e/unix-drop/x11_review.py
                 else
                   timeout 175s /usr/bin/python3 -u e2e/unix-drop/x11_review.py
                 fi
