@@ -11,7 +11,7 @@ import gi
 
 gi.require_version("Atspi", "2.0")
 from gi.repository import Atspi
-from x11 import command, show
+from x11 import Destination, command, show
 from x11_session import (
     APP, DEST, HEIGHT, HOME, WIDTH, controller, controller_drag, login, mounts, reject_drop,
     rejection_visible, report_retry, wait_for,
@@ -144,11 +144,10 @@ def click_busy_button(viewer, action):
 
 
 def dismiss(viewer):
+    dest = Destination(DEST.name)
     source, target = conflict(viewer)
-    button = prompt_button("Cancel")
-    assert button and button.do_action(0)
     start = time.monotonic()
-    wait_for("cancelled Nautilus prompt", lambda: not prompt_button(), 5)
+    dest.cancel(os.environ["SCENARIO"], prompt_button, wait_for)
     print("Nautilus cancelled the copy, mounted", bool(mounts()), "viewer error", rejection_visible(viewer))
     retry = HOME / "after-cancel.txt"
     retry.write_bytes(NEW)
@@ -165,13 +164,12 @@ def dismiss(viewer):
     wait_for("unmount after Stop", lambda: not mounts(), 3)
     assert not received.exists(), "A new copy used stale coordinates"
     print("Verified explicit cancellation after", round(time.monotonic() - start, 1), "seconds")
-    if os.environ["SCENARIO"] == "late":
-        time.sleep(3)
+    dest.observe("stop")
     controller_drag([retry], viewer)
     try:
         wait_for("post-cancel retry", lambda: received.is_file() and not mounts(), 10)
     finally:
-        report_retry(viewer, received)
+        report_retry(viewer, received, dest)
     assert source.read_bytes() == NEW and target.read_bytes() == OLD
     assert received.read_bytes() == retry.read_bytes() == NEW
     print("Verified the next drag delivered the new bytes after Stop")
@@ -290,6 +288,7 @@ if __name__ == "__main__":
     assert os.environ["GITHUB_ACTIONS"] == "true" and HOME.is_relative_to(os.environ["RUNNER_TEMP"])
     assert os.environ["DISPLAY"] == ":99" and not mounts()
     tests = {"limits": capacity, "empty": empty_folders, "disconnect": disconnect, "late": dismiss,
+             "click": dismiss, "escape": dismiss, "native": dismiss,
              "single": empty_folders, "nested": empty_folders, "dismiss": dismiss, "expiry": expiry,
              "replace": lambda v: overwrite(v, 0), "delayed": lambda v: overwrite(v, PROMPT_SECONDS)}
     if os.environ["SCENARIO"] in ("idle", "stalled"):

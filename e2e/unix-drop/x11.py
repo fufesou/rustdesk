@@ -1,4 +1,5 @@
 import ctypes as c
+import atexit
 from pathlib import Path
 import subprocess as sp
 import sys
@@ -56,8 +57,55 @@ def wait_for_empty_folder(title):
         time.sleep(0.05)
     raise RuntimeError("Nautilus has not finished loading the empty test folder")
 
+class Destination:
+    def __init__(self, name):
+        self.win = command("xdotool", "search", "--onlyvisible", "--name", name).splitlines()[-1]
+        self.pid = command("xdotool", "getwindowpid", self.win)
+        self.name = name
+
+    def windows(self):
+        return {str(int(line.split()[0], 16)): line for line in command("wmctrl", "-lpG").splitlines()
+                if line.split()[2] == self.pid}
+
+    def observe(self, stage):
+        windows = self.windows()
+        print("Window at", stage, "process", (Path("/proc") / self.pid).exists(),
+              "windows", len(windows), "original", self.win in windows,
+              "original title", self.name in windows.get(self.win, ""))
+
+    def cancel(self, scenario, lookup, wait):
+        from gi.repository import Atspi
+        modal = command("xdotool", "getactivewindow")
+        self.observe("prompt")
+        print("Separate active dialog", modal != self.win and modal in self.windows())
+        if scenario == "escape":
+            command("xdotool", "key", "Escape")
+        elif scenario == "click":
+            button = lookup("Cancel")
+            box = button.get_extents(Atspi.CoordType.WINDOW)
+            x, y = box.x + box.width // 2, box.y + box.height // 2
+            print("Native Cancel center", x, y)
+            assert modal != self.win and modal in self.windows() and x > 0 and y > 0
+            command("xdotool", "mousemove", "--window", modal, str(x), str(y), "click", "1")
+        else:
+            assert lookup("Cancel").do_action(0)
+        if scenario == "dismiss":
+            wait("cancelled Nautilus prompt", lambda: not lookup(), 5)
+        else:
+            wait("native dialog closed", lambda: modal not in self.windows(), 5)
+        self.observe("cancel")
+
+
 def show(path, manager):
-    sp.Popen([manager, "--new-window", str(path)], stdout=sp.DEVNULL, stderr=sp.DEVNULL)
+    report = Path.home() / "file-manager.log"
+    with report.open("ab") as err:
+        proc = sp.Popen([manager, "--new-window", str(path)], stdout=sp.DEVNULL, stderr=err)
+
+    @atexit.register
+    def manager_status():
+        data = report.read_text(errors="replace")
+        print("Manager exit", proc.poll(), {key: data.count(key) for key in
+              ("CRITICAL", "ERROR", "assertion", "Bail out", "WARNING", "Segmentation")})
     windows = command("xdotool", "search", "--sync", "--onlyvisible", "--name", path.name)
     win = windows.splitlines()[-1]
     command("xdotool", "windowraise", win)

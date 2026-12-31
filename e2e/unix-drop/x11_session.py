@@ -239,14 +239,13 @@ def login():
     return layout()
 
 
-def report_retry(viewer, received):
+def report_retry(viewer, received, dest):
     import re
     print("Retry delivered", received.is_file(), "mounted", bool(mounts()), "error", rejection_visible(viewer))
-    win = command("xdotool", "search", "--onlyvisible", "--name", DEST.name).splitlines()[-1]
-    print("Nautilus focused", command("xdotool", "getactivewindow") == win)
+    dest.observe("retry")
     for line in logs().splitlines():
         if re.fullmatch(r"RD_PROBE aware \d+", line):
-            print("Retry target is Nautilus", line.split()[-1] == win)
+            print("Retry target is Nautilus", line.split()[-1] == dest.win)
         elif re.fullmatch(r"RD_PROBE (start \d+ \d+|busy|read|cancelled|pointer (true|false)|dropped|finished|refused)", line):
             print(line)
         elif line.startswith("RD_PROBE error "):
