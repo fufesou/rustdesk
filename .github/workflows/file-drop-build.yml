@@ -154,6 +154,35 @@ jobs:
           path: rustdesk/
           retention-days: 1
           if-no-files-found: error
+      - name: Build a second DLL for two-machine tests alongside an installed client
+        if: contains(github.event.head_commit.message, '[pair-drop]')
+        shell: python
+        run: |
+          from pathlib import Path
+          import subprocess
+
+          def replace_once(name, old, new):
+              path = Path(name)
+              source = path.read_text(encoding="utf-8")
+              if source.count(old) != 1:
+                  raise ValueError(f"Unexpected source in {name}")
+              path.write_text(source.replace(old, new), encoding="utf-8")
+
+          # A separate app name isolates settings, IPC and the Flutter window.
+          replace_once("libs/hbb_common/src/config.rs",
+                       'APP_NAME: RwLock<String> = RwLock::new("RustDesk".to_owned())',
+                       'APP_NAME: RwLock<String> = RwLock::new("RustDeskDropTest".to_owned())')
+          replace_once("src/rendezvous_mediator.rs", "hbb_common::tcp::listen_any(port as _)",
+                       'hbb_common::tokio::net::TcpListener::bind(("127.0.0.1", port as u16))')
+          subprocess.run(["cargo", "build", "--locked", "--release", "--lib",
+                          "--features", "flutter,hwcodec,vram"], check=True)
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: contains(github.event.head_commit.message, '[pair-drop]')
+        with:
+          name: file-drop-windows-pair-dll
+          path: target/release/librustdesk.dll
+          retention-days: 1
+          if-no-files-found: error
   verify:
     needs: windows
     uses: ./.github/workflows/file-drop-app.yml
