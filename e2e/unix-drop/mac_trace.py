@@ -3,6 +3,8 @@
 from pathlib import Path
 import re
 
+EMFILE = "RD_FILE_LIMIT EMFILE"
+
 
 def instrument(trace, plugin):
     dart = plugin.parents[2] / "lib/src"
@@ -56,6 +58,12 @@ def trace_transfer(trace):
           }""")
     trace(finder, "fn perform(start: FileDropStart, reader: &mut Reader) -> ResultType<()> {",
           'eprintln!("RD_DROP finder_start");')
+    native = finder.with_suffix(".m")
+    trace(native, "#import <AppKit/AppKit.h>", "#include <stdio.h>")
+    trace(native, "error = [drop start];",
+          r'fprintf(stderr, "RD_DROP native_start ok=%d\n", error == NULL);')
+    trace(native, "self.accepted = (operation & NSDragOperationCopy) != 0;",
+          r'fprintf(stderr, "RD_DROP native_end copy=%d\n", (int)self.accepted);')
     trace(finder, "let transfer = &mut *context.cast::<Transfer>();",
           'eprintln!("RD_DROP finder_request");')
     trace(finder, "let error = unsafe { rd_finder_drop(&offer) };",
@@ -65,7 +73,8 @@ def trace_transfer(trace):
 def report(data):
     stages = ("swift_urls", "dart_channel", "target", "flutter", "allowed", "hit_canvas",
               "valid_point", "viewer_start", "offer_queued", "host_offer", "manager_offer",
-              "finder_start", "finder_request", "finder_return", "viewer_error", "dialog_error",
+              "finder_start", "native_start", "native_end", "finder_request", "finder_return",
+              "viewer_error", "dialog_error",
               "dialog_frame")
     for stage in stages:
         events = re.findall(r"RD_DROP " + stage + r"\b([^\r\n]*)", data)
@@ -76,3 +85,7 @@ def report(data):
             # Keep the original in the runner's private log. Do not publish OS paths or identifiers.
             safe = re.sub(r"\S*[/\\]\S*|\b\d{5,}\b", "<redacted>", detail.strip())
             print("Drop detail", stage, safe[:160])
+
+
+def displayed_error(data):
+    return EMFILE in data or ("RD_DROP viewer_error" in data and "RD_DROP dialog_frame" in data)

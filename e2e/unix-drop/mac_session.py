@@ -11,7 +11,7 @@ import subprocess as sp
 import sys
 import time
 
-from mac_trace import report
+from mac_trace import EMFILE, displayed_error, report
 
 LAB = Path.cwd()
 APP = LAB / "RustDesk.app/Contents/MacOS/RustDesk"
@@ -212,17 +212,18 @@ def verify():
     if RELEASE_FILES:
         launch_count()
         release_capacity()
-    error = "RD_FILE_LIMIT EMFILE"
-    wait_for("folder delivery or EMFILE", lambda: error in logs() or
+    wait_for("folder delivery or displayed error", lambda: displayed_error(logs()) or
              ((dest / second).is_file() and len(list((dest / "second").iterdir())) == count),
              seconds=FOLDER_TIMEOUT if RELEASE_FILES > REVIEW_FILES else STEP_TIMEOUT)
     assert connected() and clipboard_count() == before
     assert logs().count("handle_peer_info :") == 1, "Viewer reconnected between drops"
     check_folder(source / "second", count, data)
-    if error in logs():
+    if EMFILE in logs():
         assert not (dest / "second").exists()
         print("Observed EMFILE before delivery, intact source and live session", count)
         raise AssertionError("Viewer ran out of file descriptors before the protocol limit")
+    if "RD_DROP viewer_error" in logs():
+        raise AssertionError("The viewer reported a file drop error")
     check_folder(dest / "second", count, data)
     print("Verified macOS folder with", count, "files")
     if RELEASE_FILES:
