@@ -17,6 +17,8 @@ CONFIG = Path.home() / "Library/Preferences/com.carriez.RustDesk"
 LOG = LAB / "session.log"
 PORT = "127.0.0.1:21118"
 SIZE = 2_097_201
+STEP_TIMEOUT = 45
+FOLDER_TIMEOUT = 180
 RELEASE_FILES = int(os.environ.get("RELEASE_FILES", "0"))
 LAUNCH = RELEASE_FILES > 0 or os.environ.get("REVIEW_LAUNCH") == "true"
 LOG_DIR = Path.home() / "Library/Logs/RustDesk"
@@ -63,7 +65,7 @@ def logs():
     return "\n".join(p.read_text(errors="replace") for p in paths if p.is_file())
 
 
-def wait_for(label, check, seconds=45):
+def wait_for(label, check, seconds=STEP_TIMEOUT):
     start = time.monotonic()
     deadline = start + seconds
     while time.monotonic() < deadline:
@@ -131,7 +133,6 @@ def release_capacity():
     assert len(samples) == 1, "Expected one AppKit folder drop"
     soft, _, occupied = map(int, samples[-1])
     print("Release folder callback soft limit", soft, "occupied", occupied, "available", soft - occupied)
-    return soft - occupied
 
 
 def report_release_failure(data):
@@ -170,7 +171,7 @@ def check_folder(folder, count, data):
     files = list(folder.iterdir())
     assert {f.name for f in files} == {"another.txt", *(str(i) for i in range(count - 1))}
     assert (folder / "another.txt").read_bytes() == data
-    assert all(f.is_file() and f.stat().st_size == 0 for f in files if f.name != "another.txt")
+    assert all(f.read_bytes() == f.name.encode() for f in files if f.name != "another.txt")
 
 
 def control_drop(source, dest, before):
@@ -197,31 +198,28 @@ def verify():
     count = RELEASE_FILES or review_count()
     print("First drag folder files" if RELEASE_FILES else "Second drag folder files", count)
     second = Path("second/another.txt")
-    data = b"RustDesk Finder folder payload"
+    data = bytes(i % 251 for i in range(SIZE)) if RELEASE_FILES else b"RustDesk Finder folder payload"
     (source / second).parent.mkdir(parents=True)
     (source / second).write_bytes(data)
     for i in range(count - 1):
-        (source / "second" / str(i)).touch()
+        (source / "second" / str(i)).write_bytes(str(i).encode())
+    print("Nonempty folder files", count, "largest payload bytes", len(data))
     assert not (dest / second).exists()
     mode = "--folder" if RELEASE_FILES else "--second"
     sp.run([LAB / "mac-drag", mode], timeout=60, check=True)
     if RELEASE_FILES:
         launch_count()
-        available = release_capacity()
+        release_capacity()
     error = "RD_FILE_LIMIT EMFILE"
     wait_for("folder delivery or EMFILE", lambda: error in logs() or
-             ((dest / second).is_file() and len(list((dest / "second").iterdir())) == count))
+             ((dest / second).is_file() and len(list((dest / "second").iterdir())) == count),
+             seconds=FOLDER_TIMEOUT if RELEASE_FILES > REVIEW_FILES else STEP_TIMEOUT)
     assert connected() and clipboard_count() == before
     assert logs().count("handle_peer_info :") == 1, "Viewer reconnected between drops"
     check_folder(source / "second", count, data)
     if error in logs():
         assert not (dest / "second").exists()
         print("Observed EMFILE before delivery, intact source and live session", count)
-        if RELEASE_FILES:
-            assert count > available, "EMFILE despite sufficient descriptors at drop time"
-            assert connected() and clipboard_count() == before
-            print("Verified clean capacity rejection, no destination and unchanged clipboard", count)
-            return False
         raise AssertionError("Viewer ran out of file descriptors before the protocol limit")
     check_folder(dest / "second", count, data)
     print("Verified macOS folder with", count, "files")
@@ -230,7 +228,6 @@ def verify():
     else:
         print("Verified two Finder drops in one session with unchanged clipboard")
         print("Verified macOS Flutter, Finder, Unicode, empty directory and file,", SIZE, "bytes")
-    return True
 
 
 def run():
@@ -258,9 +255,7 @@ def run():
         wait_for("connection manager login", lambda: "conn_id: " in logs())
     assert "has_file_drop" in logs()
     wait_for("first frame", lambda: "Received first video frame" in logs())
-    if not verify():
-        assert server.poll() is None, "Server exited during rejection"
-        return
+    verify()
     assert connected(), "Session closed before the toolbar click"
     sp.run([LAB / "mac-drag", "--close"], timeout=35, check=True)
     wait_for("disconnected via toolbar", lambda: not connected(), seconds=15)
