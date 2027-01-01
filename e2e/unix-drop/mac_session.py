@@ -11,6 +11,8 @@ import subprocess as sp
 import sys
 import time
 
+from mac_trace import report
+
 LAB = Path.cwd()
 APP = LAB / "RustDesk.app/Contents/MacOS/RustDesk"
 CONFIG = Path.home() / "Library/Preferences/com.carriez.RustDesk"
@@ -267,10 +269,13 @@ if __name__ == "__main__":
     assert Path(os.environ["RUNNER_TEMP"]).resolve() in LAB.parents
     try:
         run()
+        if RELEASE_FILES:
+            report(logs())
     except Exception:
         data = logs()
         if RELEASE_FILES and VIEWER_ERR.is_file():
             report_release_failure(data)
+            report(data)
         print("Application log lines", len(data.splitlines()))
         print("Destination entries", len(list((LAB / "rd-mac-live-drop").rglob("*"))))
         for marker in ("RD_MAIN_READY", "RD_FILE_START", "RD_FILE_LIMIT", "RD_FILE_LIMIT EMFILE",

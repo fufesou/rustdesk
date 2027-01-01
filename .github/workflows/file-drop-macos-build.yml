@@ -7,6 +7,7 @@ on:
       - .github/workflows/file-drop-macos-session.yml
       - e2e/unix-drop/mac_drag.swift
       - e2e/unix-drop/mac_session.py
+      - e2e/unix-drop/mac_trace.py
       - src/**
       - flutter/**
       - libs/clipboard/src/**
@@ -85,9 +86,13 @@ jobs:
           trace(plugin, 'override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {', probe)
           emit = "print"
           if os.environ.get("RELEASE_FLAG"):
+              import sys
+              sys.path.insert(0, "../e2e/unix-drop")
+              from mac_trace import instrument
               trace(Path("lib/main.dart"), "final handledByUniLinks = await initUniLinks();",
                     "stderr.writeln('RD_MAIN_READY');")
               trace(Path("lib/common.dart"), "import 'dart:async';", "import 'dart:io' as probe;")
+              instrument(trace, plugin)
               emit = "probe.stderr.writeln"
           trace(Path("lib/common.dart"), "int? submitTimeout}) {\n  dialogManager.dismissAll();",
                 f"if (type == 'custom-error' && text.contains('Too many open files')) {emit}('RD_FILE_LIMIT EMFILE');")
