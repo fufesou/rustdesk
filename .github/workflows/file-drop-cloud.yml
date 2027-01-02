@@ -36,6 +36,11 @@ jobs:
           $bins = @(Get-ChildItem -Path target/debug/deps/drop_sources-*.exe)
           if ($bins.Count -ne 1) { throw 'Expected exactly one test binary' }
           Copy-Item -LiteralPath $bins[0].FullName -Destination drop_sources.exe
+      - name: Apply the Flutter Windows manifest to the controller probe
+        shell: cmd
+        run: |
+          call "%ProgramFiles%\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat"
+          mt.exe -manifest flutter\windows\runner\runner.exe.manifest -outputresource:drop_sources.exe;1
       - name: Check file links, directory links and junctions
         timeout-minutes: 1
         run: |
@@ -73,7 +78,7 @@ jobs:
           $failed = @()
           $provider = (Resolve-Path cloud.exe).Path
           $test = (Resolve-Path drop_sources.exe).Path
-          foreach ($mode in 'downloaded', 'online_only', 'mixed_selection', 'mixed_folder') {
+          foreach ($mode in 'downloaded', 'online_only', 'mixed_selection', 'mixed_folder', 'exposed_selection') {
             Write-Host "Testing $mode"
             $folder = New-Item -ItemType Directory -Path "$env:RUNNER_TEMP/$mode/rd-cloud-root"
             $process = Start-Process -FilePath $provider -WorkingDirectory $folder.FullName -NoNewWindow -PassThru -ArgumentList @($test, $mode)

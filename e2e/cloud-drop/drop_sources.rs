@@ -6,7 +6,9 @@ use base::{
     message_proto::{FileDropRead, FileType},
 };
 use std::{env, fs, os::windows::fs::MetadataExt, path::PathBuf};
-use winapi::um::winnt::{FILE_ATTRIBUTE_OFFLINE, FILE_ATTRIBUTE_REPARSE_POINT};
+use winapi::um::winnt::{
+    FILE_ATTRIBUTE_OFFLINE, FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS, FILE_ATTRIBUTE_REPARSE_POINT,
+};
 
 const SAMPLES: [&str; 2] = ["local.txt", "online.txt"];
 const REPETITIONS: usize = 4096;
@@ -62,35 +64,55 @@ fn sample(index: usize) -> PathBuf {
     let file = root().join(SAMPLES[index]);
     let flags = fs::symlink_metadata(&file).unwrap().file_attributes();
     println!("Sample {index}, attributes {flags:#x}");
-    assert_ne!(flags & FILE_ATTRIBUTE_REPARSE_POINT, 0);
-    assert_eq!(flags & FILE_ATTRIBUTE_OFFLINE != 0, index == 1);
+    let remote = FILE_ATTRIBUTE_OFFLINE | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS;
+    assert_eq!(flags & remote != 0, index == 1);
     file
 }
 
 #[test]
-#[ignore = "requires a hydrated OneDrive test file"]
+#[ignore = "requires a hydrated cloud file"]
 fn downloaded() {
     verify(vec![sample(0)], &SAMPLES[..1]);
 }
 
 #[test]
-#[ignore = "requires an online-only OneDrive test file"]
+#[ignore = "requires an online-only cloud file"]
 fn online_only() {
     verify(vec![sample(1)], &SAMPLES[1..]);
 }
 
 #[test]
-#[ignore = "requires two OneDrive samples with different availability"]
+#[ignore = "requires two cloud files with different availability"]
 fn mixed_selection() {
     verify(vec![sample(0), sample(1)], &SAMPLES);
 }
 
 #[test]
-#[ignore = "requires an isolated OneDrive folder containing just the two samples"]
+#[ignore = "requires a cloud folder containing just the two samples"]
 fn mixed_folder() {
     sample(0);
     sample(1);
     verify(vec![root()], &SAMPLES);
+}
+
+// Windows may hide the reparse and offline bits for compatibility. Exercise
+// the exposed case in a separate test process, without changing the machine.
+#[test]
+#[ignore = "requires the isolated Cloud Files provider"]
+fn exposed_selection() {
+    #[link(name = "ntdll")]
+    extern "system" {
+        fn RtlSetProcessPlaceholderCompatibilityMode(mode: i8) -> i8;
+    }
+    const PHCM_EXPOSE_PLACEHOLDERS: i8 = 2;
+    let previous = unsafe { RtlSetProcessPlaceholderCompatibilityMode(PHCM_EXPOSE_PLACEHOLDERS) };
+    assert!(previous >= 0);
+    let files = vec![sample(0), sample(1)];
+    for file in &files {
+        let flags = fs::symlink_metadata(file).unwrap().file_attributes();
+        assert_ne!(flags & FILE_ATTRIBUTE_REPARSE_POINT, 0);
+    }
+    verify(files, &SAMPLES);
 }
 
 #[test]
