@@ -121,14 +121,17 @@ def place_windows(a, b, origin):
 
     x, _ = origin
     left, top, width, height = s.bounds(a)
-    # Wait until the second Explorer has finished creating its file pane.
     pane = lambda: any(s.text(w) == "SHELLDLL_DefView" for w in descendants(b))
     s.wait_for("second Explorer file pane", pane, 10)
     assert s.USER.SetCursorPos(10, 10)
     topmost = wt.HWND(-1)
     assert s.USER.SetWindowPos(b, topmost, left, top, width, height, 0x40)
-    if not s.USER.SetWindowPos(a, topmost, x + DELTA // 2 - width, top, width, height, 0x40):
-        raise ct.WinError()
+    split = x + DELTA // 2
+    assert s.USER.SetWindowPos(a, topmost, split - width, top, width, height, 0x40)
+    # Activating B must never change the window under A's point.
+    ct.windll.gdi32.CreateRectRgn.restype = wt.HANDLE
+    region = ct.windll.gdi32.CreateRectRgn(split - left, 0, width, height)
+    assert region and s.USER.SetWindowRgn(b, wt.HANDLE(region), True)
     time.sleep(0.3)
     print("Host point", origin, "folder bounds", s.bounds(a), s.bounds(b))
 
@@ -149,10 +152,7 @@ def verify_windows(a, b, origin):
         point = wt.POINT(origin[0] + offset, origin[1])
         hit = s.USER.WindowFromPoint(point)
         parent = s.USER.GetAncestor(hit, 2)
-        if parent != window:
-            print("Unexpected hit", offset, s.text(hit), s.text(parent), "over A/B", parent == a, parent == b)
-            print("Explorer bounds", s.bounds(a), s.bounds(b))
-            raise AssertionError("Expected adjacent Explorer targets")
+        assert parent == window, (offset, s.text(hit), s.text(parent), parent == a, parent == b)
         while hit and s.text(hit) != "SHELLDLL_DefView":
             hit = s.USER.GetAncestor(hit, 1)
         assert hit, f"Point {offset} is outside the file pane"
