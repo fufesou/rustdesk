@@ -12,24 +12,6 @@ def prepare():
     check = "Ok(reads) => check_files(&target, &mode, reads),"
     assert example.count(check) == 1
     example = example.replace(check, 'Ok(reads) => { eprintln!("Done after {reads} reads"); Ok(()) },')
-    if os.environ.get("EMPTY_REPLACE") == "true":
-        init = """
-        use hbb_common::{env_logger, log};
-        use std::io::Write;
-        env_logger::Builder::new().filter_module("fuser::request", log::LevelFilter::Debug)
-            .format(|buf, record| {
-                let line = record.args().to_string();
-                if let Some((_, args)) = line.split_once(") ino ") {
-                    if let Some(op) = args.split_whitespace().nth(1) {
-                        writeln!(buf, "FUSE request {op}")?;
-                    }
-                }
-                Ok(())
-            }).try_init()?;
-        """
-        anchor = 'let target = PathBuf::from(args.next().context("root")?);'
-        assert example.count(anchor) == 1
-        example = example.replace(anchor, init + anchor)
     start = example.index("let names: &[&str] = match mode.as_str() {")
     end = example.index("let (left, right) = tokio::io::duplex(PIPE_SIZE);", start)
     example = (example[:start] + 'let leaf = env::var("PROBE_LEAF")?;\n'
@@ -103,7 +85,9 @@ def wait_for_prompt(manager):
 def run(manager, kind):
     from x11 import command, show
     from x11_preview import samples
+    from x11_session import mounts
 
+    assert not mounts()
     base = Path.home()
     target = base / "destination"
     source = target.with_suffix(".source")
@@ -130,20 +114,24 @@ def run(manager, kind):
             if manager == "dolphin":
                 time.sleep(1)
                 command("xdotool", "keyup", "ctrl")
-            confirm(proc, manager, target / name, (old, new, kind))
+            copied = confirm(proc, manager, target / name, (old, new, kind))
         finally:
             if proc.poll() is None:
                 proc.terminate()
     assert (source / name).read_bytes() == new
+    assert not mounts()
+    assert copied, "The drop ended early or did not copy the expected bytes"
 
 
 def confirm(proc, manager, dest, fixture):
+    from x11_session import mounts
+
     old, new, kind = fixture
     active = True
     if not kind.startswith("new"):
         prompt = wait_for_prompt(manager)
         time.sleep(5)
-        active = proc.poll() is None
+        active = proc.poll() is None and len(mounts()) == 1
         print("At confirmation", manager, kind, "active", active, "bytes", len(new), flush=True)
         assert dest.read_bytes() == old
         assert prompt.do_action(0)
@@ -158,7 +146,7 @@ def confirm(proc, manager, dest, fixture):
           "original intact", dest.is_file() and dest.read_bytes() == old)
     if kind == "empty" and not match:
         visible_errors()
-    assert active and code == 0 and match
+    return active and code == 0 and match
 
 
 if __name__ == "__main__":
