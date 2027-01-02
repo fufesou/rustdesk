@@ -133,6 +133,9 @@ jobs:
           head -n 100 "${VCPKG_ROOT}/buildtrees/ffmpeg/build-${{ matrix.job.vcpkg-triplet }}-rel-out.log" || true
         shell: bash
 
+      - name: Trace post-offer pointer movement on the disposable desktop
+        if: contains(github.event.head_commit.message, '[review-pointer]')
+        run: python e2e/inbound-drop/motion.py --instrument
       - name: Build rustdesk
         run: |
           python3 .\build.py --portable --flutter --skip-portable-pack --hwcodec ${{ matrix.job.build-args }}
@@ -186,3 +189,26 @@ jobs:
   verify:
     needs: windows
     uses: ./.github/workflows/file-drop-app.yml
+  motion:
+    if: contains(github.event.head_commit.message, '[review-pointer]')
+    needs: windows
+    runs-on: windows-2022
+    timeout-minutes: 6
+    env:
+      DROP_TARGET: motion
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          persist-credentials: false
+          sparse-checkout: e2e/inbound-drop
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: file-drop-windows
+          path: ${{ runner.temp }}/drop-app
+      - name: Compile shell drag driver
+        shell: cmd
+        run: |
+          call "%ProgramFiles%\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat"
+          cl /nologo /EHsc /std:c++17 /W4 /Fe:drag.exe e2e\inbound-drop\drag.cpp /link ole32.lib user32.lib shell32.lib uuid.lib
+      - name: Compare stationary, immediate, continuous and delayed moves
+        run: python -u e2e/inbound-drop/motion.py
