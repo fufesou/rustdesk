@@ -12,6 +12,24 @@ def prepare():
     check = "Ok(reads) => check_files(&target, &mode, reads),"
     assert example.count(check) == 1
     example = example.replace(check, 'Ok(reads) => { eprintln!("Done after {reads} reads"); Ok(()) },')
+    if os.environ.get("EMPTY_REPLACE") == "true":
+        init = """
+        use hbb_common::{env_logger, log};
+        use std::io::Write;
+        env_logger::Builder::new().filter_module("fuser::request", log::LevelFilter::Debug)
+            .format(|buf, record| {
+                let line = record.args().to_string();
+                if let Some((_, args)) = line.split_once(") ino ") {
+                    if let Some(op) = args.split_whitespace().nth(1) {
+                        writeln!(buf, "FUSE request {op}")?;
+                    }
+                }
+                Ok(())
+            }).try_init()?;
+        """
+        anchor = 'let target = PathBuf::from(args.next().context("root")?);'
+        assert example.count(anchor) == 1
+        example = example.replace(anchor, init + anchor)
     start = example.index("let names: &[&str] = match mode.as_str() {")
     end = example.index("let (left, right) = tokio::io::duplex(PIPE_SIZE);", start)
     example = (example[:start] + 'let leaf = env::var("PROBE_LEAF")?;\n'
@@ -22,18 +40,33 @@ def prepare():
     dest.write_text(example)
 
 
-def widgets(item, depth=0):
+def widgets(item, depth=0, extra=()):
     from gi.repository import Atspi
 
     if depth > 12:
         return
-    if item.get_role() in (Atspi.Role.MENU_ITEM, Atspi.Role.PUSH_BUTTON, Atspi.Role.TOGGLE_BUTTON):
+    if item.get_role() in (Atspi.Role.MENU_ITEM, Atspi.Role.PUSH_BUTTON, Atspi.Role.TOGGLE_BUTTON) + extra:
         if item.get_state_set().contains(Atspi.StateType.SHOWING):
             yield item
     for index in range(item.get_child_count()):
         child = item.get_child_at_index(index)
         if child:
-            yield from widgets(child, depth + 1)
+            yield from widgets(child, depth + 1, extra)
+
+
+def visible_errors():
+    from gi.repository import Atspi
+
+    roles = (Atspi.Role.LABEL, Atspi.Role.ALERT, Atspi.Role.DIALOG, Atspi.Role.STATUS_BAR)
+    terms = ("error", "failed", "not found", "does not exist", "no such file", "could not",
+             "cannot", "unable", "copying", "skip", "retry", "cancel", "probe.txt", "replace")
+    markers = set()
+    for obj in widgets(Atspi.get_desktop(0), extra=roles):
+        label = (obj.get_name() or "").replace("&", "").lower()
+        for term in terms:
+            if term in label:
+                markers.add((obj.get_role_name(), term))
+    print("Visible controls after failed Replace", sorted(markers), flush=True)
 
 
 def wait_for_prompt(manager):
@@ -123,6 +156,8 @@ def confirm(proc, manager, dest, fixture):
     code = proc.wait(timeout=16)
     print("Final", manager, kind, "matched", match, "return", code,
           "original intact", dest.is_file() and dest.read_bytes() == old)
+    if kind == "empty" and not match:
+        visible_errors()
     assert active and code == 0 and match
 
 
