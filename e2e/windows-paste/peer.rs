@@ -38,7 +38,22 @@ extern "system" {
         sa: usize,
     ) -> usize;
     fn SetThreadDesktop(desktop: usize) -> i32;
-    fn GetDesktopWindow() -> usize;
+    fn CreateWindowExW(
+        ex: u32,
+        class: *const u16,
+        title: *const u16,
+        style: u32,
+        x: i32,
+        y: i32,
+        w: i32,
+        h: i32,
+        parent: isize,
+        menu: usize,
+        instance: usize,
+        arg: usize,
+    ) -> usize;
+    fn GetOpenClipboardWindow() -> usize;
+    fn IsClipboardFormatAvailable(format: u32) -> i32;
     fn OpenClipboard(owner: usize) -> i32;
     fn EmptyClipboard() -> i32;
     fn SetClipboardData(format: u32, data: usize) -> usize;
@@ -52,7 +67,8 @@ extern "system" {
     fn GlobalUnlock(memory: usize) -> i32;
 }
 
-fn private_clipboard() -> ResultType<()> {
+fn private_clipboard() -> ResultType<usize> {
+    const HWND_MESSAGE: isize = -3;
     // A second desktop on WinSta0 would still share the receiver's clipboard.
     let name: Vec<_> = format!("DropTest{}\0", std::process::id())
         .encode_utf16()
@@ -71,13 +87,33 @@ fn private_clipboard() -> ResultType<()> {
         );
         let desk = CreateDesktopW(desktop.as_ptr(), 0, 0, 0, GENERIC_ALL, 0);
         ensure!(desk != 0 && SetThreadDesktop(desk) != 0, "SetThreadDesktop");
+        let class: Vec<_> = "STATIC\0".encode_utf16().collect();
+        let owner = CreateWindowExW(
+            0,
+            class.as_ptr(),
+            ptr::null(),
+            0,
+            0,
+            0,
+            0,
+            0,
+            HWND_MESSAGE,
+            0,
+            0,
+            0,
+        );
+        ensure!(
+            owner != 0,
+            "Clipboard owner: {}",
+            std::io::Error::last_os_error()
+        );
+        Ok(owner)
     }
-    Ok(())
 }
 
 // Only Explorer's file selection crosses into the private clipboard. RustDesk
 // opens the files itself when the receiving Explorer asks for the contents.
-fn select_files(root: &Path) -> ResultType<()> {
+fn select_files(root: &Path, owner: usize) -> ResultType<()> {
     let list = fs::read(root.join("selection.bin"))?;
     ensure!(
         (20..4096).contains(&list.len()),
@@ -89,10 +125,28 @@ fn select_files(root: &Path) -> ResultType<()> {
         ensure!(!out.is_null(), "GlobalLock");
         ptr::copy_nonoverlapping(list.as_ptr(), out, list.len());
         GlobalUnlock(memory);
-        ensure!(OpenClipboard(GetDesktopWindow()) != 0, "OpenClipboard");
-        ensure!(EmptyClipboard() != 0, "EmptyClipboard");
+        if OpenClipboard(owner) == 0 {
+            let error = std::io::Error::last_os_error();
+            bail!(
+                "OpenClipboard: {error}, busy={}",
+                GetOpenClipboardWindow() != 0
+            );
+        }
+        ensure!(
+            EmptyClipboard() != 0,
+            "EmptyClipboard: {}",
+            std::io::Error::last_os_error()
+        );
         let copied = SetClipboardData(CF_HDROP, memory);
         ensure!(CloseClipboard() != 0 && copied != 0, "SetClipboardData");
+        ensure!(
+            IsClipboardFormatAvailable(CF_HDROP) != 0,
+            "Private selection missing"
+        );
+        println!(
+            "Private clipboard received Explorer selection ({} descriptor bytes)",
+            list.len()
+        );
     }
     Ok(())
 }
@@ -186,7 +240,7 @@ async fn drop_file(peer: &mut FramedStream, root: &Path) -> ResultType<()> {
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> ResultType<()> {
     ensure!(env::var("GITHUB_ACTIONS")? == "true");
-    private_clipboard()?;
+    let owner = private_clipboard()?;
     let root = Path::new(&env::var("RUNNER_TEMP")?).join("rd-drop-fixture");
     let (id, rx) = get_rx_cliprdr_client("clipboard-test");
     let mut rx = rx.lock().await;
@@ -199,13 +253,16 @@ async fn main() -> ResultType<()> {
     loop {
         tokio::select! {
             command = input.next_line() => match command?.as_deref() {
-                Some("copy") => select_files(&root)?,
+                Some("copy") => select_files(&root, owner)?,
                 Some("drop") => drop_file(&mut peer, &root).await?,
                 Some("end") => break,
                 _ => bail!("Missing command"),
             },
             reply = rx.recv() => {
                 let clip = reply.context("Clipboard channel closed")?;
+                if matches!(clip, ClipboardFile::FormatList { .. }) {
+                    println!("Sending private clipboard offer");
+                }
                 if let ClipboardFile::FileContentsResponse { requested_data, .. } = &clip {
                     sent += requested_data.len();
                 }
@@ -216,6 +273,9 @@ async fn main() -> ResultType<()> {
             msg = receive(&mut peer) => {
                 let mut msg = msg?;
                 if msg.has_cliprdr() {
+                    if msg.cliprdr().has_format_data_request() {
+                        println!("Host requested file descriptors");
+                    }
                     let clip = wire::msg_2_clip(msg.take_cliprdr()).context("Unknown clipboard request")?;
                     // Explorer Ctrl+C also advertises its local selection in the reverse direction.
                     if !matches!(clip, ClipboardFile::FormatList { .. } | ClipboardFile::TryEmpty) {

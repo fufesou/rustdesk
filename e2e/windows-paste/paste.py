@@ -133,22 +133,27 @@ def command(peer, action):
     peer.stdin.flush()
 
 
+def active(peer):
+    assert peer.poll() is None, "Clipboard controller exited early"
+    return True
+
+
 def check_paste(peer, name):
     source = s.ROOT / ("source-" + name) / name
     capture_selection(source)
     before = user.GetClipboardSequenceNumber()
     command(peer, "copy")
-    s.wait_for("RustDesk file clipboard", lambda: remote_offer(before))
+    s.wait_for("RustDesk file clipboard", lambda: active(peer) and remote_offer(before))
     paste_in_explorer(s.TARGET / name)
     assert source.read_bytes() == sample(name)
 
 
 def trial(peer):
-    s.wait_for("Authenticated clipboard connection", lambda: (s.ROOT / "ready").is_file())
+    s.wait_for("Authenticated clipboard connection", lambda: active(peer) and (s.ROOT / "ready").is_file())
     check_paste(peer, "before.bin")
     before = user.GetClipboardSequenceNumber()
     command(peer, "drop")
-    s.wait_for("RustDesk drop response", lambda: (s.ROOT / "done").is_file())
+    s.wait_for("RustDesk drop response", lambda: active(peer) and (s.ROOT / "done").is_file())
     verify_bytes(s.TARGET / "drag.bin")
     assert user.GetClipboardSequenceNumber() == before, "Drop replaced the OLE clipboard"
     print("Original OLE clipboard preserved through the drop", flush=True)
