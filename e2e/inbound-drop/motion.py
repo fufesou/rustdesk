@@ -9,8 +9,7 @@ import subprocess as sp
 import sys
 import time
 
-# Both apps share one physical desktop. Send movement through the actual viewer
-# connection instead of moving the runner's cursor during the host's native drag.
+# Send movement over the session because both apps share the runner's pointer.
 MOVE = """
                 if std::env::var("DROP_TARGET").as_deref() == Ok("motion") {
                     let send = tx.clone();
@@ -34,9 +33,11 @@ MOVE = """
                                 }
                             }
                         });
-                    } else if name.starts_with("delayed") {
+                    } else if name.starts_with("delayed") || name.starts_with("after") {
+                        let ms = name.strip_prefix("after").and_then(|s| s.split_once('_'))
+                            .map(|(prefix, _)| prefix.parse::<u64>()).transpose()?.unwrap_or(8);
                         std::thread::spawn(move || {
-                            std::thread::sleep(std::time::Duration::from_millis(8));
+                            std::thread::sleep(std::time::Duration::from_millis(ms));
                             if motion(0).is_err() { log::error!("RD_MOTION failed"); }
                         });
                     }
@@ -85,8 +86,7 @@ def instrument():
 DELTA = 100
 ROUNDS = 10
 SAMPLE_SECONDS = 0.8
-CANCEL = 0x40101
-COPY = 0x40100
+CANCEL, COPY = 0x40101, 0x40100
 
 
 def drive(view, point, source):
@@ -121,8 +121,7 @@ def place_windows(a, b, origin):
 
     x, _ = origin
     left, top, width, height = s.bounds(a)
-    pane = lambda: any(s.text(w) == "SHELLDLL_DefView" for w in descendants(b))
-    s.wait_for("second Explorer file pane", pane, 10)
+    s.wait_for("second Explorer file pane", lambda: pane(b), 10)
     assert s.USER.SetCursorPos(10, 10)
     topmost = wt.HWND(-1)
     assert s.USER.SetWindowPos(b, topmost, left, top, width, height, 0x40)
@@ -136,13 +135,13 @@ def place_windows(a, b, origin):
     print("Host point", origin, "folder bounds", s.bounds(a), s.bounds(b))
 
 
-def descendants(window):
+def pane(window):
     import session as s
 
     children = []
     callback = s.CALLBACK(lambda child, _: children.append(child) or True)
     s.USER.EnumChildWindows(window, callback, 0)
-    return children
+    return any(s.text(w) == "SHELLDLL_DefView" for w in children)
 
 
 def verify_windows(a, b, origin):
@@ -252,7 +251,8 @@ def exercise(view):
     sp.Popen(["explorer.exe", "/n," + str(alt)])
     a, b = explorer(s.TARGET), s.wait_for("second Explorer", lambda: explorer(alt))
     place_windows(a, b, origin)
-    modes = ["still", "immediate", "sweep", "delayed"]
+    modes = (["still", "delayed", "after16_", "after32_", "after64_", "after128_"]
+             if os.environ.get("POINTER_TIMING") == "true" else ["still", "immediate", "sweep", "delayed"])
     results = {name: [] for name in modes}
     for number in range(ROUNDS):
         for mode in modes:
@@ -265,7 +265,7 @@ def exercise(view):
         print("SUMMARY", mode, len(group), "B sampled", hits, "mismatch", moved, "delivered", deliveries)
         if mode == "still":
             assert deliveries == ROUNDS and not moved
-        if mode == "sweep":
+        if mode == "sweep" or mode.startswith("after"):
             assert hits, "Movement never reached the host"
     assert clipboard == s.USER.GetClipboardSequenceNumber() and not list(alt.iterdir())
     assert s.logs().count("handle_peer_info :") == 1
