@@ -43,6 +43,22 @@ def prepare():
     instrument()
     if os.environ.get("OBSERVE") == "true":
         trace_operations()
+    if os.environ.get("FUSE_CASE") == "original":
+        host = Path("libs/clipboard/src/platform/unix/file_drop.rs")
+        text = host.read_text()
+        condition = "flags & libc::O_NOATIME == 0 && "
+        assert text.count(condition) == 1
+        host.write_text(text.replace(condition, ""))
+    if os.environ.get("FUSE_CASE") == "last-read":
+        host = Path("libs/clipboard/src/platform/unix/file_drop.rs")
+        text = host.read_text()
+        arg = "_: Option<u64>, reply: ReplyAttr) {"
+        assert text.count(arg) == 1
+        host.write_text(text.replace(arg, """
+            fh: Option<u64>, reply: ReplyAttr) {
+            if fh.is_some() && self.eof.remove(&ino) {
+                eprintln!("PROBE metadata after read");
+            }"""))
     example = Path("e2e/unix-drop/transfer.rs").read_text()
     # The Python harness checks destination bytes after the rename job completes.
     check = "Ok(reads) => check_files(&target, &mode, reads),"
@@ -112,12 +128,13 @@ def run(manager, kind):
     source = target.with_suffix(".source")
     target.mkdir()
     source.mkdir()
-    old, new = samples(kind, base)
-    if kind in ("empty", "newempty"):
+    ext = kind.removeprefix("new")
+    old, new = samples(ext, base)
+    if ext == "empty":
         new = b""
-    name = "probe" + {"plain": "", "png": ".png", "txt": ".txt", "empty": ".txt", "newempty": ".txt"}[kind]
+    name = "probe" + {"plain": "", "png": ".png", "txt": ".txt", "empty": ".txt"}[ext]
     win, x, y = show(target, manager)
-    if kind != "newempty":
+    if not kind.startswith("new"):
         (target / name).write_bytes(old)
     (source / name).write_bytes(new)
     time.sleep(1)
@@ -139,14 +156,14 @@ def run(manager, kind):
 
 def confirm(proc, manager, dest, fixture):
     old, new, kind = fixture
-    if kind != "newempty":
+    active = True
+    if not kind.startswith("new"):
         prompt = wait_for_prompt(manager)
         time.sleep(5)
         active = proc.poll() is None
         print("At confirmation", manager, kind, "active", active, "bytes", len(new), flush=True)
         assert dest.read_bytes() == old
         assert prompt.do_action(0)
-        assert active, "Unmounted before confirmation"
     before = time.monotonic()
     while time.monotonic() - before < 4:
         if dest.is_file() and dest.read_bytes() == new:
@@ -157,8 +174,9 @@ def confirm(proc, manager, dest, fixture):
         print("Observation only, destination matches", match, flush=True)
         (Path.home() / "observed").touch()
     code = proc.wait(timeout=16)
-    print("Final", manager, kind, "matched", match, "return", code)
-    assert code == 0 and match
+    print("Final", manager, kind, "matched", match, "return", code,
+          "original intact", dest.is_file() and dest.read_bytes() == old)
+    assert active and code == 0 and match
 
 
 if __name__ == "__main__":

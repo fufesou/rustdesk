@@ -13,9 +13,14 @@ jobs:
   preview:
     runs-on: ubuntu-24.04
     timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: ${{ fromJSON(contains(github.event.head_commit.message, '[compare-kio]') && '["original","last-read"]' || '["current"]') }}
     env:
       CARGO_PROFILE_DEV_DEBUG: '0'
       SODIUM_USE_PKG_CONFIG: '1'
+      FUSE_CASE: ${{ matrix.variant }}
       OBSERVE: ${{ contains(github.event.head_commit.message, '[observe-kio]') }}
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
@@ -47,7 +52,7 @@ jobs:
         run: |
           failed=0
           for manager in dolphin nautilus; do
-            for sample in txt plain png empty newempty; do
+            for sample in txt plain png empty newempty newtxt newplain newpng; do
               echo "Testing $manager with $sample"
               lab=$(mktemp -d "$RUNNER_TEMP/desktop-XXXXXXXX")
               env HOME="$lab" XDG_RUNTIME_DIR="$lab" XDG_SESSION_TYPE=x11 GDK_BACKEND=x11 \
