@@ -22,6 +22,8 @@ HOME = Path.home() / "rd-session-files"
 FIRST, DROPPED, LAST = "before.bin", "drag.bin", "after.bin"
 GA_ROOT = 2
 SW_MINIMIZE = 6
+MAPVK_VK_TO_VSC = 0
+KEY_PRESSED = 0x8000
 user.GetClipboardSequenceNumber.restype = p.wt.DWORD
 
 
@@ -71,6 +73,9 @@ def target_paste(name, stage, previous):
     assert p.folder_point(window)
     print("Verified RustDesk file object and no CF_HDROP for", stage)
     signal("paste-" + stage)
+    s.wait_for("Remote Ctrl in Explorer", lambda: user.GetAsyncKeyState(p.VK_CONTROL) & KEY_PRESSED, timeout=12)
+    assert p.folder_point(window), "Explorer lost focus before paste"
+    signal("ctrl-" + stage)
     p.verify_bytes(folder / name)
     assert {f.name for f in folder.iterdir()} == {name}
     print("Ctrl+V delivered", stage)
@@ -121,6 +126,13 @@ def canvas(view):
     return s.wait_for("Visible Flutter desktop", ready)
 
 
+def send_key(key, flags=0):
+    # RustDesk's Windows map mode transmits the physical scan code.
+    scan = user.MapVirtualKeyW(key, MAPVK_VK_TO_VSC)
+    assert scan
+    user.keybd_event(key, scan, flags, 0)
+
+
 def viewer_paste(view, stage):
     wait("paste-" + stage)
     point = canvas(view)
@@ -128,7 +140,13 @@ def viewer_paste(view, stage):
     user.mouse_event(p.LEFT_DOWN, 0, 0, 0, 0)
     user.mouse_event(p.LEFT_UP, 0, 0, 0, 0)
     assert user.GetForegroundWindow() == view
-    p.shortcut("V")
+    send_key(p.VK_CONTROL)
+    try:
+        wait("ctrl-" + stage)
+        send_key(ord("V"))
+        send_key(ord("V"), p.KEYUP)
+    finally:
+        send_key(p.VK_CONTROL, p.KEYUP)
     print("Sent Ctrl+V through Flutter", stage)
 
 
@@ -191,11 +209,14 @@ if __name__ == "__main__":
             (viewer if ROLE == "viewer" else target)()
             signal(ROLE + "-passed")
         except Exception as error:
+            (SYNC / "failed").touch()
             print("Stopped", type(error).__name__, [(f.name, f.lineno) for f in traceback.extract_tb(error.__traceback__)])
             if isinstance(error, (TimeoutError, AssertionError)):
                 print(str(error))
-            if isinstance(error, OSError):
-                print("Windows error", getattr(error, "winerror", None))
+            if getattr(error, "winerror", None):
+                print("Windows error", error.winerror)
+            print("Foreground class", s.text(user.GetForegroundWindow()))
+            for marker in ("[grab] Run", "handling cliprdr msg", "file_transfer_enabled: true"):
+                print(marker, s.logs().count(marker))
             s.diagnostics()
-            (SYNC / "failed").touch()
             raise SystemExit(1)
