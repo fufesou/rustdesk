@@ -206,6 +206,7 @@ jobs:
           IDLE: ${{ contains(github.event.head_commit.message, '[review-idle]') }}
           DIALOG: ${{ contains(github.event.head_commit.message, '[review-dialog]') }}
           SKIP: ${{ contains(github.event.head_commit.message, '[review-skip]') }}
+          DOLPHIN: ${{ contains(github.event.head_commit.message, '[review-dolphin]') }}
         run: |
           cases=(session)
           if [[ "$PREVIEW" == true ]]; then cases+=(preview-{plain,png,txt}-{5,33}); fi
@@ -214,6 +215,12 @@ jobs:
           fi
           if [[ "$DIALOG" == true ]]; then cases+=(dialog); fi
           if [[ "$SKIP" == true ]]; then cases+=(skip); fi
+          if [[ "$DOLPHIN" == true ]]; then
+            sudo apt-get install -y -qq --no-install-recommends dolphin kio kio-extras libqt5svg5
+            uname -r
+            dpkg-query -W dolphin libkf5kiofilewidgets5
+            cases+=(dolphin)
+          fi
           if [[ "$REVIEW" == true ]]; then
             cases+=(limits replace delayed single nested empty disconnect)
           fi
@@ -245,7 +252,7 @@ jobs:
                   timeout 150s /usr/bin/python3 -u e2e/unix-drop/x11_preview.py
                 elif [[ "$SCENARIO" == nofile-* ]]; then
                   timeout 215s /usr/bin/python3 -u e2e/unix-drop/x11_limits.py
-                elif [[ "$SCENARIO" == skip || "$SCENARIO" == dialog ]]; then
+                elif [[ "$SCENARIO" == skip || "$SCENARIO" == dialog || "$SCENARIO" == dolphin ]]; then
                   timeout 420s /usr/bin/python3 -u e2e/unix-drop/x11_followup.py
                 elif [[ "$SCENARIO" == expiry ]]; then
                   timeout 390s /usr/bin/python3 -u e2e/unix-drop/x11_review.py

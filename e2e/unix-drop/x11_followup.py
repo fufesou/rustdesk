@@ -162,8 +162,44 @@ def skip():
     assert all(p.read_bytes() == data for p, data in files.items())
 
 
+def dolphin():
+    from x11 import command
+
+    password = secrets.token_hex(12)
+    viewer = login(password)
+    size = 600_000
+    samples = [("first", bytes(i % 251 for i in range(size))), ("next.txt", NEW)]
+    for name, data in samples:
+        source, target = HOME / name, DEST / name
+        source.write_bytes(data)
+        assert not mounts() and not target.exists() and not rejection_visible(viewer)
+        command("xdotool", "keydown", "ctrl")
+        try:
+            controller_drag([source], viewer)
+            wait_for("Dolphin copy", lambda: target.is_file() and target.read_bytes() == data, 15)
+        finally:
+            command("xdotool", "keyup", "ctrl")
+        copied = time.monotonic()
+        assert source.read_bytes() == data
+        print("Dolphin copied", len(data), "bytes in the Flutter session", flush=True)
+        try:
+            wait_for("unmount after a completed copy", lambda: not mounts(), 5)
+        except RuntimeError:
+            print("Still mounted after copying", len(mounts()), flush=True)
+            second_viewer(viewer, password)
+            wait_for("idle cleanup", lambda: not mounts(), COPY_IDLE_SECONDS + PROMPT_MARGIN)
+            wait_for("viewer timeout error", lambda: rejection_visible(viewer), PROMPT_MARGIN)
+            assert target.read_bytes() == data
+            print("Visible error after a correct copy in", round(time.monotonic() - copied, 2),
+                  "seconds, mounts", len(mounts()), flush=True)
+            raise
+        print("Mount released after", round(time.monotonic() - copied, 2), "seconds")
+    assert not rejection_visible(viewer) and logs().count("handle_peer_info :") == 1
+    print("Verified two consecutive drops in the same Flutter session with Dolphin")
+
+
 if __name__ == "__main__":
     assert os.environ["GITHUB_ACTIONS"] == "true" and HOME.is_relative_to(os.environ["RUNNER_TEMP"])
     assert os.environ["DISPLAY"] == ":99" and not mounts()
-    {"dialog": dialog, "skip": skip}[os.environ["SCENARIO"]]()
+    {"dialog": dialog, "skip": skip, "dolphin": dolphin}[os.environ["SCENARIO"]]()
     assert not mounts()

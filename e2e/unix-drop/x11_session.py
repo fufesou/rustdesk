@@ -107,7 +107,8 @@ def layout():
     # The two drags must not compete for the same XdndSelection or pointer.
     display = Gdk.Display.open(os.environ["VIEWER_DISPLAY"])
     assert display is not None and display != Gdk.Display.get_default()
-    target, _, _ = show(DEST, "nautilus")
+    manager = "dolphin" if os.environ.get("SCENARIO") == "dolphin" else "nautilus"
+    target, _, _ = show(DEST, manager)
     viewer = controller("xdotool", "search", "--sync", "--onlyvisible", "--name",
                         r"127\.0\.0\.1").splitlines()[-1]
     position(target, 10)
