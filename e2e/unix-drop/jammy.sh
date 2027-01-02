@@ -72,7 +72,7 @@ TEST
 
 boot_guest() {
     # No network, shared directories or runner credentials in the guest.
-    sudo -u "$(id -un)" -g kvm timeout 15m qemu-system-x86_64 \
+    sudo -n runuser -u "$(id -un)" -g kvm -- timeout 15m qemu-system-x86_64 \
         -enable-kvm -m 3072 -smp 2 -nic none -display none -monitor none -serial stdio -no-reboot \
         -kernel "$lab/kernel" -initrd "$lab/initrd" \
         -drive "file=$lab/guest.img,format=raw,if=virtio,snapshot=on" \
