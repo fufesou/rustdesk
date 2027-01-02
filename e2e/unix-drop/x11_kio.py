@@ -6,59 +6,7 @@ import sys
 import time
 
 
-def trace_operations():
-    # Observation only. Defer unmount until the harness has seen the copy.
-    host = Path("libs/clipboard/src/platform/unix/file_drop.rs")
-    text = host.read_text()
-    expired = "let finished = accepted && pending.is_empty();"
-    assert text.count(expired) == 1
-    text = text.replace(expired, """
-        let candidate = accepted && pending.is_empty();
-        let finished = candidate && Path::new(&std::env::var("HOME").unwrap()).join("observed").exists();
-    """)
-    extra = """    fn open(&mut self, req: &Request<'_>, ino: u64, flags: i32, reply: fuser::ReplyOpen) {
-        let tid = req.pid();
-        let who = std::fs::read_to_string(format!("/proc/{tid}/comm")).unwrap_or_default();
-        eprintln!("PROBE open ino={ino} tid={tid} who={:?} flags={flags:#x}", who.trim());
-        reply.opened(0, 0);
-    }
-
-"""
-    text = text.replace("    fn read(\n", extra + "    fn read(\n")
-    for method, detail in (("getattr", "fh={fh:?}"), ("read", "off={offset} size={size} flags={flags:#x}"),
-                           ("release", "flags={flags:#x}")):
-        idx = text.index(f"    fn {method}(")
-        end = text.index(") {", idx) + 3
-        sig = text[idx:end].replace("_: &Request", "req: &Request")
-        if method == "getattr":
-            sig = sig.replace("_: Option<u64>", "fh: Option<u64>")
-        tag = f'\n        eprintln!("PROBE {method} ino={{ino}} tid={{}} {detail}", req.pid());'
-        text = text[:idx] + sig + tag + text[end:]
-    host.write_text(text)
-
-
 def prepare():
-    from x11_preview import instrument
-
-    instrument()
-    if os.environ.get("OBSERVE") == "true":
-        trace_operations()
-    if os.environ.get("FUSE_CASE") == "original":
-        host = Path("libs/clipboard/src/platform/unix/file_drop.rs")
-        text = host.read_text()
-        condition = "flags & libc::O_NOATIME == 0 && "
-        assert text.count(condition) == 1
-        host.write_text(text.replace(condition, ""))
-    if os.environ.get("FUSE_CASE") == "last-read":
-        host = Path("libs/clipboard/src/platform/unix/file_drop.rs")
-        text = host.read_text()
-        arg = "_: Option<u64>, reply: ReplyAttr) {"
-        assert text.count(arg) == 1
-        host.write_text(text.replace(arg, """
-            fh: Option<u64>, reply: ReplyAttr) {
-            if fh.is_some() && self.eof.remove(&ino) {
-                eprintln!("PROBE metadata after read");
-            }"""))
     example = Path("e2e/unix-drop/transfer.rs").read_text()
     # The Python harness checks destination bytes after the rename job completes.
     check = "Ok(reads) => check_files(&target, &mode, reads),"
@@ -132,7 +80,9 @@ def run(manager, kind):
     old, new = samples(ext, base)
     if ext == "empty":
         new = b""
-    name = "probe" + {"plain": "", "png": ".png", "txt": ".txt", "empty": ".txt"}[ext]
+    if ext == "large":
+        new = bytes(range(251)) * 8193
+    name = "probe" + {"plain": "", "png": ".png", "txt": ".txt", "empty": ".txt", "large": ""}[ext]
     win, x, y = show(target, manager)
     if not kind.startswith("new"):
         (target / name).write_bytes(old)
@@ -170,9 +120,6 @@ def confirm(proc, manager, dest, fixture):
             break
         time.sleep(0.1)
     match = dest.is_file() and dest.read_bytes() == new
-    if os.environ.get("OBSERVE") == "true":
-        print("Observation only, destination matches", match, flush=True)
-        (Path.home() / "observed").touch()
     code = proc.wait(timeout=16)
     print("Final", manager, kind, "matched", match, "return", code,
           "original intact", dest.is_file() and dest.read_bytes() == old)
