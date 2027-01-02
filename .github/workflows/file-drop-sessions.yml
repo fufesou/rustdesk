@@ -1,0 +1,27 @@
+name: Explorer clipboard across two Windows sessions
+on:
+  push:
+    branches: [e2e/flutter-unix-file-drop]
+    paths:
+      - .github/workflows/file-drop-sessions.yml
+      - e2e/windows-sessions/**
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  desktops:
+    if: github.repository == 'fufesou/rustdesk'
+    runs-on: windows-2022
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          persist-credentials: false
+          sparse-checkout: e2e/windows-sessions
+      - name: Verify two local Explorer desktops
+        shell: powershell
+        env:
+          TEST_HOSTING: ${{ runner.environment }}
+        run: .\e2e\windows-sessions\desktop.ps1
