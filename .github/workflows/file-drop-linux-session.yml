@@ -7,6 +7,7 @@ on:
       - e2e/unix-drop/x11_session.py
       - e2e/unix-drop/x11_limits.py
       - e2e/unix-drop/x11_review.py
+      - e2e/unix-drop/x11_preview.py
       - e2e/unix-drop/x11_followup.py
       - e2e/unix-drop/idle_review.rs
       - e2e/unix-drop/x11.py
@@ -37,6 +38,7 @@ jobs:
       CARGO_INCREMENTAL: '0'
       SODIUM_USE_PKG_CONFIG: '1'
       FEATURES: flutter,linux-pkg-config,unix-file-copy-paste
+      PREVIEW: ${{ contains(github.event.head_commit.message, '[review-preview]') }}
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
         with:
@@ -81,6 +83,7 @@ jobs:
           git -C "$sdk" apply "$PWD/.github/patches/flutter_3.24.4_dropdown_menu_enableFilter.diff"
           (cd flutter && flutter pub get --enforce-lockfile)
           pkg-config --exists libyuv vpx aom opus libsodium
+          if [[ "$PREVIEW" == true ]]; then python3 e2e/unix-drop/x11_preview.py --instrument; fi
           cargo build --locked -p rustdesk --lib --features "$FEATURES"
           (cd flutter && flutter build linux --debug --no-pub)
           # Only the test binary drives the isolated outer display.
@@ -197,6 +200,7 @@ jobs:
           SKIP: ${{ contains(github.event.head_commit.message, '[review-skip]') }}
         run: |
           cases=(session)
+          if [[ "$PREVIEW" == true ]]; then cases+=(preview-{plain,png,txt}-{5,33}); fi
           if [[ "$LIMITS" == true ]]; then
             cases+=(nofile-default nofile-970 nofile-spare4 nofile-spare2 nofile-spare1 nofile-spare0 nofile-1024)
           fi
@@ -229,6 +233,8 @@ jobs:
                 DISPLAY="$VIEWER_DISPLAY" openbox >"$HOME/controller-wm.log" 2>&1 &
                 if [[ "$SCENARIO" == session ]]; then
                   timeout 175s /usr/bin/python3 -u e2e/unix-drop/x11_session.py
+                elif [[ "$SCENARIO" == preview-* ]]; then
+                  timeout 150s /usr/bin/python3 -u e2e/unix-drop/x11_preview.py
                 elif [[ "$SCENARIO" == nofile-* ]]; then
                   timeout 215s /usr/bin/python3 -u e2e/unix-drop/x11_limits.py
                 elif [[ "$SCENARIO" == skip || "$SCENARIO" == dialog ]]; then
