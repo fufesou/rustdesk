@@ -16,6 +16,7 @@ jobs:
     env:
       CARGO_PROFILE_DEV_DEBUG: '0'
       SODIUM_USE_PKG_CONFIG: '1'
+      OBSERVE: ${{ contains(github.event.head_commit.message, '[observe-kio]') }}
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
         with:
@@ -28,7 +29,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends libxkbcommon-dev libwayland-dev libsodium-dev \
-            dbus-x11 fuse3 xauth xdotool xvfb x11-utils nautilus python3-gi \
+            dbus-x11 fuse3 xauth xdotool xvfb x11-utils nautilus python3-gi libgdk-pixbuf2.0-bin \
             gir1.2-atspi-2.0 at-spi2-core gir1.2-gtk-3.0 dolphin kio-extras \
             kio libqt5svg5 openbox
           dpkg-query -W dolphin libkf5kiofilewidgets5 nautilus

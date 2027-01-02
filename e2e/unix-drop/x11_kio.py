@@ -6,29 +6,43 @@ import sys
 import time
 
 
-def try_empty_reads():
+def trace_operations():
+    # Observation only. Defer unmount until the harness has seen the copy.
     host = Path("libs/clipboard/src/platform/unix/file_drop.rs")
     text = host.read_text()
-    opening = """    fn open(&mut self, _: &Request<'_>, ino: u64, _: i32, reply: fuser::ReplyOpen) {
-        let empty = self.node(ino).is_some_and(|n| n.size == Some(0));
-        let mode = if empty { fuser::consts::FOPEN_DIRECT_IO } else { 0 };
-        reply.opened(0, mode);
+    expired = "let finished = accepted && pending.is_empty();"
+    assert text.count(expired) == 1
+    text = text.replace(expired, """
+        let candidate = accepted && pending.is_empty();
+        let finished = candidate && Path::new(&std::env::var("HOME").unwrap()).join("observed").exists();
+    """)
+    extra = """    fn open(&mut self, req: &Request<'_>, ino: u64, flags: i32, reply: fuser::ReplyOpen) {
+        let tid = req.pid();
+        let who = std::fs::read_to_string(format!("/proc/{tid}/comm")).unwrap_or_default();
+        eprintln!("PROBE open ino={ino} tid={tid} who={:?} flags={flags:#x}", who.trim());
+        reply.opened(0, 0);
     }
 
 """
-    marker = "    fn read(\n"
-    complete = "        if flags & libc::O_NOATIME == 0 && offset + u64::from(length) == total {\n            self.eof.insert(ino);\n        }\n"
-    close = " || self.node(ino).is_some_and(|n| n.size == Some(0))"
-    assert all(text.count(s) == 1 for s in (marker, complete, close))
-    text = text.replace(marker, opening + marker).replace(close, "").replace(complete, "")
-    host.write_text(text.replace("        if length == 0 {", complete + "        if length == 0 {"))
+    text = text.replace("    fn read(\n", extra + "    fn read(\n")
+    for method, detail in (("getattr", "fh={fh:?}"), ("read", "off={offset} size={size} flags={flags:#x}"),
+                           ("release", "flags={flags:#x}")):
+        idx = text.index(f"    fn {method}(")
+        end = text.index(") {", idx) + 3
+        sig = text[idx:end].replace("_: &Request", "req: &Request")
+        if method == "getattr":
+            sig = sig.replace("_: Option<u64>", "fh: Option<u64>")
+        tag = f'\n        eprintln!("PROBE {method} ino={{ino}} tid={{}} {detail}", req.pid());'
+        text = text[:idx] + sig + tag + text[end:]
+    host.write_text(text)
 
 
 def prepare():
     from x11_preview import instrument
 
     instrument()
-    try_empty_reads()
+    if os.environ.get("OBSERVE") == "true":
+        trace_operations()
     example = Path("e2e/unix-drop/transfer.rs").read_text()
     # The Python harness checks destination bytes after the rename job completes.
     check = "Ok(reads) => check_files(&target, &mode, reads),"
@@ -125,25 +139,26 @@ def run(manager, kind):
 
 def confirm(proc, manager, dest, fixture):
     old, new, kind = fixture
-    if kind == "newempty":
-        assert proc.wait(timeout=15) == 0 and dest.read_bytes() == new
-        print("Final", manager, kind, "matched", True)
-        return
-    prompt = wait_for_prompt(manager)
-    time.sleep(5)
-    active = proc.poll() is None
-    print("At confirmation", manager, kind, "active", active, "bytes", len(new), flush=True)
-    assert dest.read_bytes() == old
-    assert prompt.do_action(0)
-    code = proc.wait(timeout=16)
+    if kind != "newempty":
+        prompt = wait_for_prompt(manager)
+        time.sleep(5)
+        active = proc.poll() is None
+        print("At confirmation", manager, kind, "active", active, "bytes", len(new), flush=True)
+        assert dest.read_bytes() == old
+        assert prompt.do_action(0)
+        assert active, "Unmounted before confirmation"
     before = time.monotonic()
     while time.monotonic() - before < 4:
         if dest.is_file() and dest.read_bytes() == new:
             break
         time.sleep(0.1)
     match = dest.is_file() and dest.read_bytes() == new
+    if os.environ.get("OBSERVE") == "true":
+        print("Observation only, destination matches", match, flush=True)
+        (Path.home() / "observed").touch()
+    code = proc.wait(timeout=16)
     print("Final", manager, kind, "matched", match, "return", code)
-    assert active and code == 0 and match
+    assert code == 0 and match
 
 
 if __name__ == "__main__":
