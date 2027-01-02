@@ -1731,6 +1731,7 @@ class InputModel {
 
   void onPointerPanZoomStart(PointerPanZoomStartEvent e) {
     _lastScale = 1.0;
+    if (isIOS) _trackpadLastDelta = Offset.zero;
     _stopFling = true;
     if (isViewOnly) return;
     if (isViewCamera) return;
@@ -1741,8 +1742,20 @@ class InputModel {
 
   // https://docs.flutter.dev/release/breaking-changes/trackpad-gestures
   void onPointerPanZoomUpdate(PointerPanZoomUpdateEvent e) {
-    if (isViewOnly) return;
     if (isViewCamera) return;
+    if (isIOS && e.scale != _lastScale) {
+      final canvas = parent.target!.canvasModel;
+      const localPeers = {kPeerPlatformMacOS, kPeerPlatformLinux};
+      final localOnly =
+          isViewOnly || !keyboardPerm || peerPlatform == kPeerPlatformAndroid;
+      if (!canvas.locked && (localOnly || localPeers.contains(peerPlatform))) {
+        final view = WidgetsBinding.instance.platformDispatcher.views.first;
+        final inset = MediaQueryData.fromView(view).padding.topLeft;
+        canvas.updateScale(e.scale / _lastScale, e.localPosition - inset);
+      }
+      if (localOnly) _lastScale = e.scale;
+    }
+    if (isViewOnly) return;
     if (peerPlatform != kPeerPlatformAndroid) {
       final scale = ((e.scale - _lastScale) * 1000).toInt();
       _lastScale = e.scale;
@@ -1865,6 +1878,7 @@ class InputModel {
   }
 
   void onPointerPanZoomEnd(PointerPanZoomEndEvent e) {
+    if (isIOS && isViewOnly) return;
     if (isViewCamera) return;
     if (peerPlatform == kPeerPlatformAndroid) {
       handlePointerEvent('touch', kMouseEventTypePanEnd, e.position);

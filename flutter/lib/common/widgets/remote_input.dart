@@ -120,10 +120,40 @@ class _RawTouchGestureDetectorRegionState
 
   @override
   Widget build(BuildContext context) {
+    final afterMouse =
+        isIOS && !widget.isCamera && inputModel.isPhysicalMouse.value;
     return RawGestureDetector(
-      child: widget.child,
-      gestures: makeGestures(context),
+      child: afterMouse
+          ? Listener(onPointerDown: _onTouchDown, child: widget.child)
+          : widget.child,
+      gestures: makeGestures(context, afterMouse),
     );
+  }
+
+  // A swipe can win before the tap recognizer reports its starting position.
+  void _onTouchDown(PointerDownEvent e) {
+    if (!kTouchBasedDeviceKinds.contains(e.kind)) return;
+    onTapDown(TapDownDetails(
+        kind: e.kind,
+        globalPosition: e.position,
+        localPosition: e.localPosition));
+  }
+
+  void _onTouchTapUp(TapUpDetails d) {
+    // The raw listener keeps the mouse active for a duplicate iOS touch.
+    if (inputModel.isPhysicalMouse.value) return;
+    final last = _lastTapDownGlobalPosition;
+    if (last != null && (d.globalPosition - last).distance > kTouchSlop) return;
+    onTapUp(d);
+    onTap();
+  }
+
+  void _onTouchDoubleTap() {
+    if (!inputModel.isPhysicalMouse.value) onDoubleTap();
+  }
+
+  void _onTouchDragStart(DragStartDetails d) {
+    if (!inputModel.isPhysicalMouse.value) onHoldDragStart(d);
   }
 
   bool isNotTouchBasedDevice() {
@@ -531,30 +561,34 @@ class _RawTouchGestureDetectorRegionState
           }
         };
 
-  makeGestures(BuildContext context) {
-    return <Type, GestureRecognizerFactory>{
+  makeGestures(BuildContext context, bool afterMouse) {
+    final devices = afterMouse ? kTouchBasedDeviceKinds : null;
+    final gestures = <Type, GestureRecognizerFactory>{
       // Official
       TapGestureRecognizer:
           GestureRecognizerFactoryWithHandlers<TapGestureRecognizer>(
               () => TapGestureRecognizer(), (instance) {
         instance
-          ..onTapDown = onTapDown
-          ..onTapUp = onTapUp
-          ..onTap = onTap;
+          ..supportedDevices = devices
+          ..onTapDown = afterMouse ? null : onTapDown
+          ..onTapUp = afterMouse ? _onTouchTapUp : onTapUp
+          ..onTap = afterMouse ? null : onTap;
       }),
       DoubleTapGestureRecognizer:
           GestureRecognizerFactoryWithHandlers<DoubleTapGestureRecognizer>(
               () => DoubleTapGestureRecognizer(), (instance) {
         instance
+          ..supportedDevices = devices
           ..onDoubleTapDown = onDoubleTapDown
-          ..onDoubleTap = onDoubleTap;
+          ..onDoubleTap = afterMouse ? _onTouchDoubleTap : onDoubleTap;
       }),
       LongPressGestureRecognizer:
           GestureRecognizerFactoryWithHandlers<LongPressGestureRecognizer>(
               () => LongPressGestureRecognizer(), (instance) {
         instance
+          ..supportedDevices = devices
           ..onLongPressDown = onLongPressDown
-          ..onLongPressUp = onLongPressUp
+          ..onLongPressUp = afterMouse ? null : onLongPressUp
           ..onLongPress = onLongPress
           ..onLongPressMoveUpdate = onLongPressMoveUpdate;
       }),
@@ -563,7 +597,9 @@ class _RawTouchGestureDetectorRegionState
           GestureRecognizerFactoryWithHandlers<HoldTapMoveGestureRecognizer>(
               () => HoldTapMoveGestureRecognizer(),
               (instance) => instance
-                ..onHoldDragStart = onHoldDragStart
+                ..supportedDevices = devices
+                ..onHoldDragStart =
+                    afterMouse ? _onTouchDragStart : onHoldDragStart
                 ..onHoldDragUpdate = onHoldDragUpdate
                 ..onHoldDragCancel = onHoldDragEnd
                 ..onHoldDragEnd = onHoldDragEnd),
@@ -580,15 +616,29 @@ class _RawTouchGestureDetectorRegionState
         instance.onOneFingerPanStart =
             (DragStartDetails d) => onOneFingerPanStart(context, d);
         instance
+          ..supportedDevices =
+              isIOS && !widget.isCamera ? kTouchBasedDeviceKinds : null
           ..onOneFingerPanUpdate = onOneFingerPanUpdate
           ..onOneFingerPanEnd = onOneFingerPanEnd
           ..onOneFingerPanCancel = onOneFingerPanCancel
           ..onTwoFingerScaleStart = onTwoFingerScaleStart
           ..onTwoFingerScaleUpdate = onTwoFingerScaleUpdate
-          ..onTwoFingerScaleEnd = onTwoFingerScaleEnd
+          ..onTwoFingerScaleEnd =
+              afterMouse ? (_) => _scale = 1 : onTwoFingerScaleEnd
           ..onThreeFingerVerticalDragUpdate = onThreeFingerVerticalDragUpdate;
       }),
     };
+    if (afterMouse) {
+      // Avoid early Android presses and right clicks from duplicate touches.
+      if (ffiModel.isPeerMobile) gestures.remove(LongPressGestureRecognizer);
+      gestures.remove(DoubleFinerTapGestureRecognizer);
+      // Mouse Mode needs both recognizers to distinguish a double tap from a drag.
+      if (handleTouch) {
+        gestures.remove(DoubleTapGestureRecognizer);
+        gestures.remove(HoldTapMoveGestureRecognizer);
+      }
+    }
+    return gestures;
   }
 }
 

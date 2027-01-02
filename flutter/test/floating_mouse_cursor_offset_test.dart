@@ -8,6 +8,7 @@ import 'package:flutter_hbb/mobile/widgets/floating_mouse.dart';
 import 'package:flutter_hbb/models/input_model.dart';
 import 'package:flutter_hbb/models/model.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:get/get.dart' show RxBool;
 import 'package:provider/provider.dart';
 
 class _FfiModel extends Fake implements FfiModel {
@@ -35,6 +36,9 @@ class _Canvas extends Fake implements CanvasModel {
 class _Input extends Fake implements InputModel {
   final mouseOffsets = <Offset>[];
   final clicks = <(String, MouseButtons)>[];
+
+  @override
+  final isPhysicalMouse = RxBool(false);
 
   @override
   bool get keyboardPerm => true;
