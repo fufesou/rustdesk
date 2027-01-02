@@ -6,10 +6,29 @@ import sys
 import time
 
 
+def try_empty_reads():
+    host = Path("libs/clipboard/src/platform/unix/file_drop.rs")
+    text = host.read_text()
+    opening = """    fn open(&mut self, _: &Request<'_>, ino: u64, _: i32, reply: fuser::ReplyOpen) {
+        let empty = self.node(ino).is_some_and(|n| n.size == Some(0));
+        let mode = if empty { fuser::consts::FOPEN_DIRECT_IO } else { 0 };
+        reply.opened(0, mode);
+    }
+
+"""
+    marker = "    fn read(\n"
+    complete = "        if flags & libc::O_NOATIME == 0 && offset + u64::from(length) == total {\n            self.eof.insert(ino);\n        }\n"
+    close = " || self.node(ino).is_some_and(|n| n.size == Some(0))"
+    assert all(text.count(s) == 1 for s in (marker, complete, close))
+    text = text.replace(marker, opening + marker).replace(close, "").replace(complete, "")
+    host.write_text(text.replace("        if length == 0 {", complete + "        if length == 0 {"))
+
+
 def prepare():
     from x11_preview import instrument
 
     instrument()
+    try_empty_reads()
     example = Path("e2e/unix-drop/transfer.rs").read_text()
     # The Python harness checks destination bytes after the rename job completes.
     check = "Ok(reads) => check_files(&target, &mode, reads),"
@@ -65,6 +84,8 @@ def wait_for_prompt(manager):
                     break
         time.sleep(0.1)
     print("Available controls", sorted(labels)[:40])
+    windows = sp.check_output(["xwininfo", "-root", "-tree"], text=True).splitlines()
+    print("Dolphin windows", [line.strip() for line in windows if 'dolphin' in line.lower()][:10])
     raise AssertionError("No overwrite prompt")
 
 
@@ -78,31 +99,51 @@ def run(manager, kind):
     target.mkdir()
     source.mkdir()
     old, new = samples(kind, base)
-    if kind == "empty":
+    if kind in ("empty", "newempty"):
         new = b""
-    name = "probe" + {"plain": "", "png": ".png", "txt": ".txt", "empty": ".txt"}[kind]
+    name = "probe" + {"plain": "", "png": ".png", "txt": ".txt", "empty": ".txt", "newempty": ".txt"}[kind]
     win, x, y = show(target, manager)
-    (target / name).write_bytes(old)
+    if kind != "newempty":
+        (target / name).write_bytes(old)
     (source / name).write_bytes(new)
     time.sleep(1)
     command("xdotool", "mousemove", str(x), str(y))
+    if manager == "dolphin":
+        command("xdotool", "keydown", "ctrl")
     args = ["target/debug/examples/preview_drop", str(x), str(y), str(target), "probe"]
-    proc = sp.Popen(args, env=dict(os.environ, PROBE_LEAF=name))
+    with sp.Popen(args, env=dict(os.environ, PROBE_LEAF=name)) as proc:
+        try:
+            if manager == "dolphin":
+                time.sleep(1)
+                command("xdotool", "keyup", "ctrl")
+            confirm(proc, manager, target / name, (old, new, kind))
+        finally:
+            if proc.poll() is None:
+                proc.terminate()
+    assert (source / name).read_bytes() == new
+
+
+def confirm(proc, manager, dest, fixture):
+    old, new, kind = fixture
+    if kind == "newempty":
+        assert proc.wait(timeout=15) == 0 and dest.read_bytes() == new
+        print("Final", manager, kind, "matched", True)
+        return
     prompt = wait_for_prompt(manager)
     time.sleep(5)
     active = proc.poll() is None
     print("At confirmation", manager, kind, "active", active, "bytes", len(new), flush=True)
-    assert (target / name).read_bytes() == old
+    assert dest.read_bytes() == old
     assert prompt.do_action(0)
     code = proc.wait(timeout=16)
     before = time.monotonic()
     while time.monotonic() - before < 4:
-        if (target / name).is_file() and (target / name).read_bytes() == new:
+        if dest.is_file() and dest.read_bytes() == new:
             break
         time.sleep(0.1)
-    match = (target / name).is_file() and (target / name).read_bytes() == new
+    match = dest.is_file() and dest.read_bytes() == new
     print("Final", manager, kind, "matched", match, "return", code)
-    assert active and code == 0 and match and (source / name).read_bytes() == new
+    assert active and code == 0 and match
 
 
 if __name__ == "__main__":

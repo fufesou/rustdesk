@@ -46,7 +46,7 @@ jobs:
         run: |
           failed=0
           for manager in dolphin nautilus; do
-            for sample in txt plain png empty; do
+            for sample in txt plain png empty newempty; do
               echo "Testing $manager with $sample"
               lab=$(mktemp -d "$RUNNER_TEMP/desktop-XXXXXXXX")
               env HOME="$lab" XDG_RUNTIME_DIR="$lab" XDG_SESSION_TYPE=x11 GDK_BACKEND=x11 \
