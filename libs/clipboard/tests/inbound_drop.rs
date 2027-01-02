@@ -4,7 +4,7 @@ use base::{
     file_drop::{packet, Offer},
     message_proto::{file_drop::Union, message, FileDrop, Message},
 };
-use clipboard::platform::windows::file_drop::Target;
+use clipboard::platform::file_drop::Target;
 use hbb_common::{
     protobuf::Message as _,
     tcp::FramedStream,

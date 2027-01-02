@@ -58,7 +58,10 @@ jobs:
                               window_text(child, true), IsChild(window, child), IsChild(GetForegroundWindow(), child));
                       }
                       if child == view ||""")
-          if os.environ["BUILD"] == "master":
+          if os.environ["BUILD"] == "windows":
+              # The pinned Windows-only commit predates the shared drop module.
+              src = src.replace("platform::file_drop::Target", "platform::windows::file_drop::Target")
+          elif os.environ["BUILD"] == "master":
               # The original master has no file drop protocol. Exercise only Explorer placement.
               src = "use hbb_common::tokio::{self,time::{sleep,Duration}};\n" + src[src.index("use std::{fs"):]
               src = src[:src.index("async fn loopback")] + src[src.index("#[tokio::test]"):]
