@@ -122,8 +122,11 @@ def place_windows(a, b, origin):
     x, _ = origin
     left, top, width, height = s.bounds(a)
     assert s.USER.SetWindowPos(b, 0, left, top, width, height, 0x40)
-    assert s.USER.SetWindowPos(a, 0, x + DELTA // 2 - width, top, width, height, 0x40)
+    # The two Explorer windows overlap. Keep A above B when the drag source exits.
+    topmost = -1
+    assert s.USER.SetWindowPos(a, topmost, x + DELTA // 2 - width, top, width, height, 0x40)
     time.sleep(0.3)
+    print("Host point", origin, "folder bounds", s.bounds(a), s.bounds(b))
 
 
 def verify_windows(a, b, origin):
@@ -133,6 +136,9 @@ def verify_windows(a, b, origin):
         point = wt.POINT(origin[0] + offset, origin[1])
         hit = s.USER.WindowFromPoint(point)
         assert s.USER.GetAncestor(hit, 2) == window, "Expected adjacent Explorer targets"
+        while hit and s.text(hit) != "SHELLDLL_DefView":
+            hit = s.USER.GetAncestor(hit, 1)
+        assert hit, "The drop point is outside the file pane"
 
 
 def events():
@@ -141,15 +147,46 @@ def events():
     return re.findall(r"RD_MOTION (done|error File drop cancelled|error|failed)", s.logs())
 
 
+def error_visible(view):
+    import session as s
+
+    # Count Flutter's error-icon color in memory, just as in x11_session.py.
+    x, y, width, height = s.bounds(view)
+    top, height = y + height // 3, height // 3
+    gdi = ct.windll.gdi32
+    s.USER.GetDC.restype = gdi.CreateCompatibleDC.restype = gdi.CreateCompatibleBitmap.restype = wt.HANDLE
+    screen = wt.HANDLE(s.USER.GetDC(0))
+    dc = wt.HANDLE(gdi.CreateCompatibleDC(screen))
+    image = wt.HANDLE(gdi.CreateCompatibleBitmap(screen, width, height))
+    gdi.SelectObject.restype = wt.HANDLE
+    old = wt.HANDLE(gdi.SelectObject(dc, image))
+    try:
+        assert gdi.BitBlt(dc, 0, 0, width, height, screen, x, top, 0xCC0020)
+        buf = ct.create_string_buffer(width * height * 4)
+        assert gdi.GetBitmapBits(image, len(buf), buf) == len(buf)
+        return buf.raw.count(bytes.fromhex("5f4fe0")) >= 25
+    finally:
+        gdi.SelectObject(dc, old)
+        gdi.DeleteObject(image)
+        gdi.DeleteDC(dc)
+        s.USER.ReleaseDC(0, screen)
+
+
 def dismiss(view):
     import session as s
 
-    s.USER.SetForegroundWindow(view)
-    assert s.USER.GetForegroundWindow() == view
-    key = 0x1B
+    s.wait_for("visible cancellation", lambda: error_visible(view), 5)
+    x, y, width, height = s.bounds(view)
+    assert s.USER.SetCursorPos(x + width // 2, y + height // 2)
+    s.USER.mouse_event(2, 0, 0, 0, 0)
+    s.USER.mouse_event(4, 0, 0, 0, 0)
+    s.wait_for("active viewer", lambda: s.USER.GetForegroundWindow() == view, 3)
+    # custom-error has an OK button (Enter), no Cancel action for Escape.
+    key = 0x0D
     s.USER.keybd_event(key, 0, 0, 0)
     s.USER.keybd_event(key, 0, 2, 0)
-    time.sleep(0.4)
+    s.wait_for("dismissed cancellation", lambda: not error_visible(view), 5)
+    print("Confirmed and dismissed visible cancellation")
 
 
 def trial(label, viewer, folders):

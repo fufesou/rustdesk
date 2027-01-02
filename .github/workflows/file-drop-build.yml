@@ -23,6 +23,7 @@ env:
 
 jobs:
   bridge:
+    if: "!contains(github.event.head_commit.message, '[replay-pointer]')"
     uses: ./.github/workflows/bridge.yml
   windows:
     needs: bridge
@@ -190,7 +191,9 @@ jobs:
     needs: windows
     uses: ./.github/workflows/file-drop-app.yml
   motion:
-    if: contains(github.event.head_commit.message, '[review-pointer]')
+    if: >-
+      !cancelled() && (contains(github.event.head_commit.message, '[replay-pointer]') ||
+      (needs.windows.result == 'success' && contains(github.event.head_commit.message, '[review-pointer]')))
     needs: windows
     runs-on: windows-2022
     timeout-minutes: 6
@@ -201,9 +204,25 @@ jobs:
         with:
           persist-credentials: false
           sparse-checkout: e2e/inbound-drop
+      - name: Locate the instrumented pointer build pinned in the test commit
+        if: contains(github.event.head_commit.message, '[replay-pointer]')
+        id: replay
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          SOURCE=$(git log -1 --format='%(trailers:key=Motion-Build,valueonly)')
+          [[ "$SOURCE" =~ ^[0-9a-f]{40}$ ]]
+          runs="repos/$GITHUB_REPOSITORY/actions/workflows/file-drop-build.yml/runs"
+          id=$(gh api "$runs?head_sha=$SOURCE&event=push" --jq '.workflow_runs[] | select(.head_branch == "e2e/flutter-unix-file-drop" and (.head_commit.message | contains("[review-pointer]"))) | .id')
+          [[ "$id" =~ ^[0-9]+$ ]]
+          echo "Reusing instrumented run $id at $SOURCE"
+          echo "id=$id" >> "$GITHUB_OUTPUT"
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
           name: file-drop-windows
+          github-token: ${{ github.token }}
+          run-id: ${{ steps.replay.outputs.id || github.run_id }}
           path: ${{ runner.temp }}/drop-app
       - name: Compile shell drag driver
         shell: cmd
