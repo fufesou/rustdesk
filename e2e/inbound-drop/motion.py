@@ -123,8 +123,9 @@ def place_windows(a, b, origin):
     left, top, width, height = s.bounds(a)
     assert s.USER.SetWindowPos(b, 0, left, top, width, height, 0x40)
     # The two Explorer windows overlap. Keep A above B when the drag source exits.
-    topmost = -1
-    assert s.USER.SetWindowPos(a, topmost, x + DELTA // 2 - width, top, width, height, 0x40)
+    topmost = wt.HWND(-1)
+    if not s.USER.SetWindowPos(a, topmost, x + DELTA // 2 - width, top, width, height, 0x40):
+        raise ct.WinError()
     time.sleep(0.3)
     print("Host point", origin, "folder bounds", s.bounds(a), s.bounds(b))
 
@@ -138,7 +139,7 @@ def verify_windows(a, b, origin):
         assert s.USER.GetAncestor(hit, 2) == window, "Expected adjacent Explorer targets"
         while hit and s.text(hit) != "SHELLDLL_DefView":
             hit = s.USER.GetAncestor(hit, 1)
-        assert hit, "The drop point is outside the file pane"
+        assert hit, f"Point {offset} is outside the file pane"
 
 
 def events():
