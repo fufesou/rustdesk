@@ -1,0 +1,44 @@
+name: File drop on Ubuntu 22.04 with Linux 5.15
+on:
+  push:
+    branches: [e2e/flutter-unix-file-drop]
+    paths:
+      - .github/workflows/file-drop-jammy.yml
+      - e2e/unix-drop/jammy.sh
+      - e2e/unix-drop/x11_kio.py
+      - libs/clipboard/src/platform/unix/file_drop.rs
+
+permissions:
+  contents: read
+
+jobs:
+  nautilus:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 35
+    env:
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      SODIUM_USE_PKG_CONFIG: '1'
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          persist-credentials: false
+          submodules: recursive
+      - uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9
+        with:
+          toolchain: '1.85.1'
+      - name: Install the compiler dependencies and QEMU
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libxkbcommon-dev libwayland-dev \
+            libsodium-dev qemu-system-x86
+          ls -l /dev/kvm
+      - uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32
+        with:
+          prefix-key: drop-jammy
+          cache-on-failure: true
+      - name: Build the same native offer and receiver for Jammy
+        run: |
+          /usr/bin/python3 e2e/unix-drop/x11_kio.py --prepare
+          cargo build --locked -p clipboard --features unix-file-copy-paste --example preview_drop
+      - name: Verify two Nautilus drops in an isolated kernel
+        run: bash e2e/unix-drop/jammy.sh
