@@ -1,0 +1,83 @@
+name: File drop Windows cloud sources
+on:
+  push:
+    branches: [e2e/flutter-unix-file-drop]
+    paths:
+      - .github/workflows/file-drop-cloud.yml
+      - e2e/cloud-drop/**
+      - libs/base/src/file_drop.rs
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          persist-credentials: false
+          submodules: recursive
+      - uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9
+        with:
+          toolchain: '1.85.1'
+      - name: Build the Cloud Files provider
+        shell: cmd
+        run: |
+          call "%ProgramFiles%\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat"
+          cl /EHsc /std:c++17 /W4 /D_WIN32_WINNT=0x0A00 /Fe:cloud.exe e2e\cloud-drop\provider.cpp /link CldApi.lib
+      - name: Compile the real controller offer and read path
+        run: |
+          New-Item -ItemType Directory -Path libs/base/tests
+          Copy-Item -LiteralPath e2e/cloud-drop/drop_sources.rs -Destination libs/base/tests
+          cargo test --locked -p base --test drop_sources --no-run
+          if ($LASTEXITCODE) { throw 'Build failed' }
+          $bins = @(Get-ChildItem -Path target/debug/deps/drop_sources-*.exe)
+          if ($bins.Count -ne 1) { throw 'Expected exactly one test binary' }
+          Copy-Item -LiteralPath $bins[0].FullName -Destination drop_sources.exe
+      - name: Check file links, directory links and junctions
+        timeout-minutes: 1
+        run: |
+          $test = (Resolve-Path drop_sources.exe).Path
+          Set-Location (New-Item -ItemType Directory -Path "$env:RUNNER_TEMP/rd-drop-test-links")
+          $folder = New-Item -ItemType Directory -Path target
+          $file = New-Item -ItemType File -Path target/control.txt
+          New-Item -ItemType SymbolicLink -Path file-link -Target $file.FullName
+          New-Item -ItemType SymbolicLink -Path directory-link -Target $folder.FullName
+          New-Item -ItemType Junction -Path junction -Target $folder.FullName
+          & $test --ignored --exact links --nocapture
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: cloud-probe
+          path: |
+            cloud.exe
+            drop_sources.exe
+          retention-days: 1
+          if-no-files-found: error
+
+  placeholders:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-11-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 8
+    steps:
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: cloud-probe
+      - name: Check hydrated, online-only, mixed selection and whole folder
+        run: |
+          $failed = @()
+          $provider = (Resolve-Path cloud.exe).Path
+          $test = (Resolve-Path drop_sources.exe).Path
+          foreach ($mode in 'downloaded', 'online_only', 'mixed_selection', 'mixed_folder') {
+            Write-Host "Testing $mode"
+            $folder = New-Item -ItemType Directory -Path "$env:RUNNER_TEMP/$mode/rd-cloud-root"
+            $process = Start-Process -FilePath $provider -WorkingDirectory $folder.FullName -NoNewWindow -PassThru -ArgumentList @($test, $mode)
+            if (!$process.WaitForExit(55000)) { $process.Kill($true); throw "Timed out in $mode" }
+            if ($process.ExitCode) { $failed += $mode }
+          }
+          if ($failed) { throw "Rejected or incomplete drops: $failed" }
