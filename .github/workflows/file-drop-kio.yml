@@ -1,0 +1,60 @@
+name: File drop X11 file manager previews
+on:
+  push:
+    branches: [e2e/flutter-unix-file-drop]
+    paths:
+      - .github/workflows/file-drop-kio.yml
+      - e2e/unix-drop/x11_kio.py
+
+permissions:
+  contents: read
+
+jobs:
+  preview:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      SODIUM_USE_PKG_CONFIG: '1'
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          persist-credentials: false
+          submodules: recursive
+      - uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9
+        with:
+          toolchain: '1.85.1'
+      - name: Install file managers in the disposable desktop
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libxkbcommon-dev libwayland-dev libsodium-dev \
+            dbus-x11 fuse3 xauth xdotool xvfb x11-utils nautilus python3-gi \
+            gir1.2-atspi-2.0 at-spi2-core gir1.2-gtk-3.0 dolphin kio-extras \
+            kio libqt5svg5 openbox
+          dpkg-query -W dolphin libkf5kiofilewidgets5 nautilus
+          test -r /dev/fuse && test -w /dev/fuse
+      - uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32
+        with:
+          prefix-key: drop-kio
+          cache-on-failure: true
+      - name: Build the native file offer and Xdnd receiver
+        run: |
+          /usr/bin/python3 e2e/unix-drop/x11_kio.py --prepare
+          cargo build --locked -p clipboard --features unix-file-copy-paste --example preview_drop
+      - name: Check the overwrite prompt and final bytes
+        timeout-minutes: 8
+        run: |
+          failed=0
+          for manager in dolphin nautilus; do
+            for sample in txt plain png empty; do
+              echo "Testing $manager with $sample"
+              lab=$(mktemp -d "$RUNNER_TEMP/desktop-XXXXXXXX")
+              env HOME="$lab" XDG_RUNTIME_DIR="$lab" XDG_SESSION_TYPE=x11 GDK_BACKEND=x11 \
+                LC_ALL=C.UTF-8 QT_QPA_PLATFORM=xcb QT_LINUX_ACCESSIBILITY_ALWAYS_ON=1 \
+                timeout 50s xvfb-run -a dbus-run-session -- bash -ec '
+                  openbox >/dev/null 2>&1 &
+                  /usr/bin/python3 -u e2e/unix-drop/x11_kio.py "$@"
+                ' check "$manager" "$sample" || failed=1
+            done
+          done
+          exit "$failed"
