@@ -100,7 +100,14 @@ jobs:
               compositor.roundtrip().unwrap();
               assert!(std::path::Path::new("/dev/fuse").exists());
               assert_eq!(base::platform::linux::get_display_server(), "wayland");
-              assert!(Connection::supports_file_drop());
+              let mut elapsed = Vec::new();
+              for _ in 0..25 {
+                  let before = std::time::Instant::now();
+                  assert!(Connection::supports_file_drop());
+                  elapsed.push(before.elapsed().as_micros());
+              }
+              elapsed.sort_unstable();
+              println!("Mutter capability check in microseconds, 25 samples {elapsed:?}");
           }
 
           #[cfg(test)]
@@ -130,7 +137,7 @@ jobs:
             --setenv=XDG_SESSION_TYPE=wayland --working-directory="$PWD" \
             /usr/bin/env HOME="$lab" XDG_RUNTIME_DIR="$lab" GSETTINGS_BACKEND=memory LIBGL_ALWAYS_SOFTWARE=1 \
             timeout 55s dbus-run-session -- mutter --headless --wayland --no-x11 --sm-disable --virtual-monitor 1280x720 -- \
-            /usr/bin/env -u XDG_SESSION_TYPE "$DROP_TEST" "$case_name" --exact \
+            /usr/bin/env -u XDG_SESSION_TYPE "$DROP_TEST" "$case_name" --exact --nocapture \
             | tee "$lab/check.log"
           grep -F "test $case_name ... ok" "$lab/check.log"
       - name: Copy a folder and file into native Wayland Nautilus
@@ -153,6 +160,7 @@ jobs:
           INPUT: ${{ contains(github.event.head_commit.message, '[review-input]') }}
         run: |
           scenarios=(viewer permissions)
+          if [[ "$PREVIEW" == true ]]; then scenarios+=(preview); fi
           if [[ "$INPUT" == true ]]; then scenarios+=(input); fi
           if [[ "$MOTION" == true ]]; then
             scenarios+=(motion)

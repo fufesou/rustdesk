@@ -234,7 +234,7 @@ def session(dest):
     import x11_session as viewer
     from x11 import command
     launch("wm", "openbox", env=os.environ)
-    via_viewer = os.environ["SCENARIO"] in ("viewer", "gesture")
+    via_viewer = os.environ["SCENARIO"] in ("viewer", "gesture", "preview")
     password = secrets.token_hex(12) if via_viewer else None
     viewer.configure(password)
     os.environ["WAYLAND_DEBUG"] = "client"
@@ -259,7 +259,7 @@ def session(dest):
     assert client.poll() is None and app.poll() is None
     print("Verified login, Wayland drop capability and first frame")
     point = drop_point(viewer, command)
-    if os.environ["SCENARIO"] == "gesture":
+    if os.environ["SCENARIO"] in ("gesture", "preview"):
         from wayland_gesture import exercise
         return exercise(point, dest, folder_center)
     drag = viewer.drag([source / "bundle", source / "hello world.txt"], point)

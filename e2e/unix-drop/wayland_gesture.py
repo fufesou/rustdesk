@@ -1,6 +1,8 @@
-"""Drive a real GTK drag and move the controller pointer only after releasing it."""
+"""Exercise post-release pointer motion and Replace with real GTK drags."""
 
+import os
 import re
+import time
 
 import x11_session as viewer
 from wayland import ROOT
@@ -61,7 +63,43 @@ def locate(point, dest, folder_center):
     return icon, blank
 
 
+def preview(point, dest):
+    from x11_preview import samples
+    from x11_review import prompt_button
+
+    for kind, suffix, delay in (("plain", "", 5), ("png", ".png", 33)):
+        source = ROOT / ("rd-preview" + suffix)
+        target = dest / source.name
+        old, new = samples(kind, ROOT)
+        target.write_bytes(old)
+        source.write_bytes(new)
+        log_start = len(viewer.logs())
+        trace = ROOT / "files"
+        start = trace.stat().st_size
+        window = viewer.drag([source], point)
+        window.destroy()
+        viewer.wait_for("Wayland Replace prompt", prompt_button, 15)
+        time.sleep(delay)
+        before = viewer.logs()[log_start:]
+        assert b".drop()" in trace.read_bytes()[start:]
+        print("Wayland before Replace", kind, delay, "seconds, reads", before.count("RD_VIEW Read"),
+              "mounts", len(viewer.mounts()), "Done", before.count("RD_VIEW Done"))
+        assert target.read_bytes() == old and len(viewer.mounts()) == 1
+        assert "RD_VIEW Done" not in before and "RD_VIEW Read" in before
+        button = prompt_button()
+        assert button and button.do_action(0)
+        viewer.wait_for("Wayland copy", lambda: target.is_file() and target.read_bytes() == new
+                        and not viewer.mounts() and "RD_VIEW Done" in viewer.logs()[log_start:], 15)
+        after = viewer.logs()[log_start:]
+        assert after.count("RD_VIEW Done") == 1 and "RD_VIEW Error" not in after
+        assert source.read_bytes() == new
+        print("Verified Wayland Replace", kind, len(new), "bytes, reads", after.count("RD_VIEW Read"))
+    assert viewer.logs().count("handle_peer_info :") == 1
+
+
 def exercise(point, dest, folder_center):
+    if os.environ["SCENARIO"] == "preview":
+        return preview(point, dest)
     alternate = dest / "Alternate"
     alternate.mkdir()
     icon, blank = locate(point, dest, folder_center)
