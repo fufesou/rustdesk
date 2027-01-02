@@ -75,7 +75,6 @@ function Initialize-RunnerTest($root, $sid) {
     if ($LASTEXITCODE) { throw 'Cannot provision the rendezvous directory' }
     Set-Content -LiteralPath "$sync\github-actions" -Value $env:GITHUB_ACTIONS -Encoding ascii
     Copy-Item -LiteralPath "$env:RUNNER_TEMP\drop-app" -Destination "$root\drop-app" -Recurse
-    Copy-Item -LiteralPath '.\drag.exe' -Destination $root
     foreach ($helper in 'windows-sessions\paired.py', 'windows-paste\paste.py', 'inbound-drop\session.py') {
         $path = Join-Path "$root\e2e" $helper
         New-Item -ItemType Directory -Path (Split-Path $path) | Out-Null

@@ -22,6 +22,11 @@ HOME = Path.home() / "rd-session-files"
 FIRST, DROPPED, LAST = "before.bin", "drag.bin", "after.bin"
 GA_ROOT = 2
 SW_MINIMIZE = 6
+SW_RESTORE = 9
+SWP_SHOWWINDOW = 0x40
+SOURCE_MARGIN = 32
+DRAG_STEPS = 20
+MOTION_INTERVAL = 0.03
 MAPVK_VK_TO_VSC = 0
 KEY_PRESSED = 0x8000
 user.GetClipboardSequenceNumber.restype = p.wt.DWORD
@@ -96,6 +101,7 @@ def target():
         before = user.GetClipboardSequenceNumber()
         signal("drop-ready")
         p.verify_bytes(folder / DROPPED)
+        s.report_pointer("Target after Explorer drop")
         assert before == user.GetClipboardSequenceNumber()
         assert {f.name for f in folder.iterdir()} == {FIRST, DROPPED}
         print("Drop reached the intended Explorer window, target clipboard unchanged")
@@ -156,16 +162,61 @@ def viewer_copy(name, stage):
     signal("copied-" + stage)
 
 
+def source_item(window):
+    script = """
+    $ErrorActionPreference = 'Stop'
+    Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes,WindowsBase
+    $root = [System.Windows.Automation.AutomationElement]::FromHandle([intptr][int]$env:DROP_WINDOW)
+    $items = [System.Windows.Automation.PropertyCondition]::new(
+        [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
+        [System.Windows.Automation.ControlType]::ListItem)
+    $scope = [System.Windows.Automation.TreeScope]::Descendants
+    $file = $root.FindAll($scope, $items) | Where-Object { $_.Current.Name -in 'drag', 'drag.bin' }
+    if (@($file).Count -ne 1) { throw 'Expected a single Explorer source' }
+    $point = $file.GetClickablePoint()
+    [int]$point.X
+    [int]$point.Y
+    """
+    coords = subprocess.check_output(
+        ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script],
+        creationflags=subprocess.CREATE_NO_WINDOW, env=dict(os.environ, DROP_WINDOW=str(window)), timeout=12)
+    return p.wt.POINT(*map(int, coords.split()))
+
+
+def drag_from_explorer(window, view, dest):
+    # Each desktop has its own pointer. Release on the viewer and leave it there.
+    start = source_item(window)
+    assert user.GetAncestor(user.WindowFromPoint(start), GA_ROOT) == window
+    assert user.GetAncestor(user.WindowFromPoint(dest), GA_ROOT) == view
+    assert s.text(user.WindowFromPoint(dest)) == "FLUTTERVIEW"
+    print("Explorer drag", start.x, start.y, "to Flutter", dest.x, dest.y)
+    assert user.SetCursorPos(start.x, start.y)
+    user.mouse_event(p.LEFT_DOWN, 0, 0, 0, 0)
+    try:
+        for step in range(1, DRAG_STEPS + 1):
+            time.sleep(MOTION_INTERVAL)
+            x = start.x + (dest.x - start.x) * step // DRAG_STEPS
+            y = start.y + (dest.y - start.y) * step // DRAG_STEPS
+            assert user.SetCursorPos(x, y)
+        s.report_pointer("Viewer release")
+    finally:
+        user.mouse_event(p.LEFT_UP, 0, 0, 0, 0)
+
+
 def viewer_drop(view):
     wait("drop-ready")
     point = canvas(view)
-    path = HOME / DROPPED
+    path = HOME / "source-drop" / DROPPED
+    path.parent.mkdir()
     path.write_bytes(p.sample(DROPPED))
     assert user.IsClipboardFormatAvailable(p.CF_HDROP)
     before = user.GetClipboardSequenceNumber()
-    subprocess.run([ROOT / "drag.exe", path, str(point.x), str(point.y), "copy", str(view)],
-                   timeout=15, check=True)
+    window = p.explorer(path.parent)
+    user.ShowWindow(window, SW_RESTORE)
+    assert user.SetWindowPos(window, 0, 0, 0, point.x - SOURCE_MARGIN, user.GetSystemMetrics(1), SWP_SHOWWINDOW)
+    drag_from_explorer(window, view, point)
     wait("drop-verified")
+    user.ShowWindow(window, SW_MINIMIZE)
     assert user.GetClipboardSequenceNumber() == before and user.IsClipboardFormatAvailable(p.CF_HDROP)
     assert path.read_bytes() == p.sample(DROPPED)
     print("Viewer clipboard and local drop source unchanged")

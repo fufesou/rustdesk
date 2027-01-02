@@ -29,11 +29,6 @@ jobs:
           github-token: ${{ github.token }}
           run-id: ${{ inputs.build-run }}
           path: ${{ runner.temp }}/drop-app
-      - name: Compile the Explorer drag driver
-        shell: cmd
-        run: |
-          call "%ProgramFiles%\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat"
-          cl /nologo /EHsc /std:c++17 /W4 /Fe:drag.exe e2e\inbound-drop\drag.cpp /link ole32.lib user32.lib shell32.lib uuid.lib
       - name: Paste and drop between two local Explorer desktops using Flutter
         shell: powershell
         env:
