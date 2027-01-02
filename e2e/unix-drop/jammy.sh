@@ -40,7 +40,9 @@ IMAGE
 
 stage_test() {
     mkdir "$root"
-    docker export drop-jammy | sudo tar --numeric-owner -x -C "$root"
+    # With the container marker systemd ignores systemd.unit on the VM command line.
+    docker export drop-jammy | sudo tar --numeric-owner --exclude=.dockerenv -x -C "$root"
+    [[ ! -e "$root/.dockerenv" ]]
     local app="$root/opt/drop"
     sudo install -D target/debug/examples/preview_drop "$app/target/debug/examples/preview_drop"
     sudo install -d "$app/e2e/unix-drop"
@@ -77,7 +79,7 @@ boot_guest() {
         -kernel "$lab/kernel" -initrd "$lab/initrd" \
         -drive "file=$lab/guest.img,format=raw,if=virtio,snapshot=on" \
         -append 'root=/dev/vda rw console=ttyS0 quiet systemd.unit=drop-test.service' \
-        | tr -d '\r' | tee "$lab/serial.log"
+        | stdbuf -oL tr -d '\r' | tee "$lab/serial.log"
     grep -Fx 'Guest drop failures=0' "$lab/serial.log"
 }
 
