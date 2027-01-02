@@ -97,9 +97,7 @@ fn mixed_folder() {
 
 // Windows may hide the reparse and offline bits for compatibility. Exercise
 // the exposed case in a separate test process, without changing the machine.
-#[test]
-#[ignore = "requires the isolated Cloud Files provider"]
-fn exposed_selection() {
+fn expose_placeholders() {
     #[link(name = "ntdll")]
     extern "system" {
         fn RtlSetProcessPlaceholderCompatibilityMode(mode: i8) -> i8;
@@ -107,12 +105,27 @@ fn exposed_selection() {
     const PHCM_EXPOSE_PLACEHOLDERS: i8 = 2;
     let previous = unsafe { RtlSetProcessPlaceholderCompatibilityMode(PHCM_EXPOSE_PLACEHOLDERS) };
     assert!(previous >= 0);
+}
+
+#[test]
+#[ignore = "requires the isolated Cloud Files provider"]
+fn exposed_selection() {
+    expose_placeholders();
     let files = vec![sample(0), sample(1)];
     for file in &files {
         let flags = fs::symlink_metadata(file).unwrap().file_attributes();
         assert_ne!(flags & FILE_ATTRIBUTE_REPARSE_POINT, 0);
     }
     verify(files, &SAMPLES);
+}
+
+#[test]
+#[ignore = "requires the isolated Cloud Files provider"]
+fn exposed_folder() {
+    expose_placeholders();
+    let flags = fs::symlink_metadata(root()).unwrap().file_attributes();
+    assert_ne!(flags & FILE_ATTRIBUTE_REPARSE_POINT, 0);
+    mixed_folder();
 }
 
 #[test]

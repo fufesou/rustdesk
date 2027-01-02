@@ -78,7 +78,7 @@ jobs:
           $failed = @()
           $provider = (Resolve-Path cloud.exe).Path
           $test = (Resolve-Path drop_sources.exe).Path
-          foreach ($mode in 'downloaded', 'online_only', 'mixed_selection', 'mixed_folder', 'exposed_selection') {
+          foreach ($mode in 'downloaded', 'online_only', 'mixed_selection', 'mixed_folder', 'exposed_selection', 'exposed_folder') {
             Write-Host "Testing $mode"
             $folder = New-Item -ItemType Directory -Path "$env:RUNNER_TEMP/$mode/rd-cloud-root"
             $process = Start-Process -FilePath $provider -WorkingDirectory $folder.FullName -NoNewWindow -PassThru -ArgumentList @($test, $mode)
