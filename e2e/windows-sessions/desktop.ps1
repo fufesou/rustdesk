@@ -64,6 +64,58 @@ function Set-RunnerIsolation($name) {
     }
 }
 
+function Initialize-RunnerTest($root, $sid) {
+    $owner = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+    New-Item -ItemType Directory -Path $root | Out-Null
+    icacls.exe $root /inheritance:r /grant:r "*S-1-5-18:(OI)(CI)F" "*${owner}:(OI)(CI)F" "*${sid}:(OI)(CI)RX" | Out-Null
+    if ($LASTEXITCODE) { throw 'Cannot isolate the test directory' }
+    $sync = Join-Path $root 'exchange'
+    New-Item -ItemType Directory -Path $sync | Out-Null
+    icacls.exe $sync /grant "*${sid}:(OI)(CI)M" | Out-Null
+    if ($LASTEXITCODE) { throw 'Cannot provision the rendezvous directory' }
+    Set-Content -LiteralPath "$sync\github-actions" -Value $env:GITHUB_ACTIONS -Encoding ascii
+    Copy-Item -LiteralPath "$env:RUNNER_TEMP\drop-app" -Destination "$root\drop-app" -Recurse
+    Copy-Item -LiteralPath '.\drag.exe' -Destination $root
+    foreach ($helper in 'windows-sessions\paired.py', 'windows-paste\paste.py', 'inbound-drop\session.py') {
+        $path = Join-Path "$root\e2e" $helper
+        New-Item -ItemType Directory -Path (Split-Path $path) | Out-Null
+        Copy-Item -LiteralPath ".\e2e\$helper" -Destination $path
+    }
+}
+
+function Invoke-RunnerTest($root, $account, $client) {
+    $python = (Get-Command python.exe).Source
+    $argsBase = '-B -u "' + $root + '\e2e\windows-sessions\paired.py" '
+    $sync = Join-Path $root 'exchange'
+    $action = New-ScheduledTaskAction -Execute $python -Argument ($argsBase + 'viewer') -WorkingDirectory $root
+    $principal = New-ScheduledTaskPrincipal -UserId "$env:COMPUTERNAME\$account" -LogonType Interactive -RunLevel Limited
+    Register-ScheduledTask -TaskName $account -Action $action -Principal $principal | Out-Null
+    try {
+        $target = Start-Process -FilePath $python -ArgumentList ($argsBase + 'target') -WorkingDirectory $root -WindowStyle Hidden -PassThru
+        Start-ScheduledTask -TaskName $account
+        $end = [DateTime]::UtcNow.AddSeconds(180)
+        do {
+            [System.Windows.Forms.Application]::DoEvents()
+            Start-Sleep -Milliseconds 200
+            if ($client.Connected -ne 1) { throw 'The local desktop disconnected' }
+            if ([DateTime]::UtcNow -ge $end) { throw 'The paired test timed out' }
+        } while (!$target.HasExited -or (Get-ScheduledTask -TaskName $account).State -eq 'Running')
+        $result = (Get-ScheduledTaskInfo -TaskName $account).LastTaskResult
+        if ($target.ExitCode -or $result -or !(Test-Path "$sync\viewer-passed") -or !(Test-Path "$sync\target-passed")) {
+            throw "Paired test failed, target=$($target.ExitCode) viewer=$result"
+        }
+    } finally {
+        if ($target -and !$target.HasExited) { $target.Kill() }
+        Stop-ScheduledTask -TaskName $account
+        Unregister-ScheduledTask -TaskName $account -Confirm:$false
+        foreach ($role in 'target', 'viewer') {
+            if (Test-Path "$sync\$role.log") {
+                Get-Content -LiteralPath "$sync\$role.log" -Encoding UTF8 | ForEach-Object { Write-Host "[$role] $_" }
+            }
+        }
+    }
+}
+
 $account = 'DropTest' + [guid]::NewGuid().ToString('N').Substring(0, 8)
 $secret = [guid]::NewGuid().ToString('N') + '!tY9'
 $ts = 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server'
@@ -89,6 +141,9 @@ try {
     $viewer = Connect-RunnerDisplay $client $account $secret
     if ($viewer -eq (Get-Process -Id $PID).SessionId) { throw 'Expected a separate desktop' }
     Write-Host 'Two distinct interactive sessions with Explorer'
+    $root = Join-Path $env:SystemDrive $account
+    Initialize-RunnerTest $root $testUser.SID.Value
+    Invoke-RunnerTest $root $account $client
 } finally {
     if ($client -and $client.Connected -eq 1) { $client.Disconnect() }
     if ($form) { $form.Dispose() }
