@@ -25,6 +25,7 @@ jobs:
         with:
           persist-credentials: false
           submodules: recursive
+          fetch-depth: 8
       - uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9
         with:
           toolchain: '1.85.1'
@@ -48,20 +49,37 @@ jobs:
           cargo build --locked -p clipboard --features unix-file-copy-paste --example preview_drop
       - name: Check bytes, overwrite prompts, completion and unmounts
         timeout-minutes: 28
+        env:
+          COMPARE: ${{ contains(github.event.head_commit.message, '[review-baseline]') }}
         run: |
-          failed=0
-          samples=(new600000 new10000000 new20000000 newlarge newtxt newplain newpng newempty txt plain png large)
-          if [[ "$EMPTY_REPLACE" == true ]]; then samples+=(empty); fi
-          for manager in dolphin nautilus; do
-            for sample in "${samples[@]}"; do
-              echo "Testing $manager with $sample"
-              lab=$(mktemp -d "$RUNNER_TEMP/desktop-XXXXXXXX")
-              env HOME="$lab" XDG_RUNTIME_DIR="$lab" XDG_SESSION_TYPE=x11 GDK_BACKEND=x11 \
-                LC_ALL=C.UTF-8 QT_QPA_PLATFORM=xcb QT_LINUX_ACCESSIBILITY_ALWAYS_ON=1 \
-                timeout 380s xvfb-run -a dbus-run-session -- bash -ec '
-                  openbox >/dev/null 2>&1 &
-                  /usr/bin/python3 -u e2e/unix-drop/x11_kio.py "$@"
-                ' check "$manager" "$sample" || failed=1
+          check_drops() {
+            local manager sample lab failed=0
+            for manager in "$@"; do
+              for sample in "${samples[@]}"; do
+                echo "Testing $manager with $sample"
+                lab=$(mktemp -d "$RUNNER_TEMP/desktop-XXXXXXXX")
+                env HOME="$lab" XDG_RUNTIME_DIR="$lab" XDG_SESSION_TYPE=x11 GDK_BACKEND=x11 \
+                  LC_ALL=C.UTF-8 QT_QPA_PLATFORM=xcb QT_LINUX_ACCESSIBILITY_ALWAYS_ON=1 \
+                  timeout 380s xvfb-run -a dbus-run-session -- bash -ec '
+                    openbox >/dev/null 2>&1 &
+                    /usr/bin/python3 -u e2e/unix-drop/x11_kio.py "$@"
+                  ' check "$manager" "$sample" || failed=1
+              done
             done
-          done
-          exit "$failed"
+            return "$failed"
+          }
+          samples=(new600000 new10000000 new20000000 newlarge)
+          if [[ "$COMPARE" == true ]]; then
+            echo "Current receiver"
+            check_drops dolphin
+            baseline=2c5f5e8b412819643275c48450b1f5a791990193
+            git diff HEAD "$baseline" -- libs/clipboard/src/platform/unix/file_drop.rs | git apply
+            git diff --exit-code "$baseline" -- libs/base/src libs/clipboard/src
+            cargo build --locked -p clipboard --features unix-file-copy-paste --example preview_drop
+            echo "Reviewed receiver $baseline on the same kernel"
+            check_drops dolphin
+          else
+            samples+=(newtxt newplain newpng newempty txt plain png large)
+            if [[ "$EMPTY_REPLACE" == true ]]; then samples+=(empty); fi
+            check_drops dolphin nautilus
+          fi
