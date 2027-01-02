@@ -167,9 +167,10 @@ def dolphin():
 
     password = secrets.token_hex(12)
     viewer = login(password)
-    size = 600_000
-    samples = [("first", bytes(i % 251 for i in range(size))), ("next.txt", NEW)]
-    for name, data in samples:
+    pattern = bytes(range(251))
+    samples = [(f"sample-{size}", (pattern * (size // len(pattern) + 1))[:size])
+               for size in (600_000, 10_000_000, 20_000_000)]
+    for name, data in [*samples, ("next.txt", NEW)]:
         source, target = HOME / name, DEST / name
         source.write_bytes(data)
         assert not mounts() and not target.exists() and not rejection_visible(viewer)
@@ -195,7 +196,7 @@ def dolphin():
             raise
         print("Mount released after", round(time.monotonic() - copied, 2), "seconds")
     assert not rejection_visible(viewer) and logs().count("handle_peer_info :") == 1
-    print("Verified two consecutive drops in the same Flutter session with Dolphin")
+    print("Verified four consecutive drops in the same Flutter session with Dolphin")
 
 
 if __name__ == "__main__":

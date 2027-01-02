@@ -197,7 +197,7 @@ jobs:
           bundle=flutter/build/linux/x64/release/bundle
           test -x "$bundle/rustdesk"
           sha256sum "$bundle/rustdesk" "$bundle/lib/librustdesk.so"
-      - name: Drag from GTK into a Flutter remote session and verify Nautilus files
+      - name: Drop from GTK into a Flutter remote session and verify the destination files
         if: "!cancelled() && steps.compile.outcome == 'success'"
         timeout-minutes: ${{ steps.release.outcome == 'success' && 32 || 19 }}
         env:
