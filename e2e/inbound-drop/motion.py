@@ -198,7 +198,7 @@ def dismiss(view):
     s.USER.mouse_event(2, 0, 0, 0, 0)
     s.USER.mouse_event(4, 0, 0, 0, 0)
     s.wait_for("active viewer", lambda: s.USER.GetForegroundWindow() == view, 3)
-    # custom-error has an OK button (Enter), no Cancel action for Escape.
+    assert s.USER.SetCursorPos(10, 10)  # Leave the loopback viewer before dismissing its modal.
     key = 0x0D
     s.USER.keybd_event(key, 0, 0, 0)
     s.USER.keybd_event(key, 0, 2, 0)
