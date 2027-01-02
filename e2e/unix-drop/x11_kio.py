@@ -8,10 +8,17 @@ import time
 
 def prepare():
     example = Path("e2e/unix-drop/transfer.rs").read_text()
+    # Let the real five-minute receiver timeout win over the example's own deadline.
+    assert example.count("const TIMEOUT_MS: u64 = 45_000;") == 1
+    example = example.replace("const TIMEOUT_MS: u64 = 45_000;", "const TIMEOUT_MS: u64 = 330_000;")
     # The Python harness checks destination bytes after the rename job completes.
     check = "Ok(reads) => check_files(&target, &mode, reads),"
     assert example.count(check) == 1
-    example = example.replace(check, 'Ok(reads) => { eprintln!("Done after {reads} reads"); Ok(()) },')
+    example = example.replace(check, '''Ok(reads) => {
+            ensure!(!clipboard::platform::file_drop::drop_in_progress(), "Desktop still busy");
+            eprintln!("Done after {reads} reads, ready for another drop");
+            Ok(())
+        },''')
     start = example.index("let names: &[&str] = match mode.as_str() {")
     end = example.index("let (left, right) = tokio::io::duplex(PIPE_SIZE);", start)
     example = (example[:start] + 'let leaf = env::var("PROBE_LEAF")?;\n'
@@ -95,6 +102,11 @@ def run(manager, kind):
     source.mkdir()
     ext = kind.removeprefix("new")
     old, new = samples(ext, base)
+    if ext.isdecimal():
+        size = int(ext)
+        pattern = bytes(range(251))
+        new = (pattern * (size // len(pattern) + 1))[:size]
+        ext = "plain"
     if ext == "empty":
         new = b""
     if ext == "large":
@@ -141,10 +153,16 @@ def confirm(proc, manager, dest, fixture):
             break
         time.sleep(0.1)
     match = dest.is_file() and dest.read_bytes() == new
-    code = proc.wait(timeout=16)
+    try:
+        code = proc.wait(timeout=4)
+    except sp.TimeoutExpired:
+        print("Waiting for completion", manager, kind, "bytes", len(new), "matched", match,
+              "mounts", len(mounts()), flush=True)
+        code = proc.wait(timeout=340)
     print("Final", manager, kind, "matched", match, "return", code,
+          "mounts", len(mounts()), "seconds", round(time.monotonic() - before, 2),
           "original intact", dest.is_file() and dest.read_bytes() == old)
-    if kind == "empty" and not match:
+    if not kind.startswith("new") and not match:
         visible_errors()
     return active and code == 0 and match
 
