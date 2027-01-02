@@ -18,10 +18,13 @@ CF_HDROP = 15
 VK_CONTROL = 0x11
 KEYUP = 2
 SW_MAXIMIZE = 3
+GA_PARENT = 1
 LEFT_DOWN, LEFT_UP = 2, 4
 QUERY_IMAGE = 0x1000
 user.GetClipboardOwner.restype = wt.HWND
 user.GetForegroundWindow.restype = wt.HWND
+user.GetAncestor.argtypes = [wt.HWND, wt.UINT]
+user.GetAncestor.restype = wt.HWND
 kernel.OpenProcess.restype = wt.HANDLE
 kernel.QueryFullProcessImageNameW.argtypes = [wt.HANDLE, wt.DWORD, wt.LPWSTR, ct.POINTER(wt.DWORD)]
 kernel.CloseHandle.argtypes = [wt.HANDLE]
@@ -39,18 +42,34 @@ def shortcut(key):
         user.keybd_event(code, 0, flags, 0)
 
 
+def folder_point(handle):
+    if user.GetForegroundWindow() != handle or not user.IsZoomed(handle):
+        return None
+    x, y, w, h = s.bounds(handle)
+    point = wt.POINT(x + w // 2, y + h * 2 // 3)
+    child = user.WindowFromPoint(point)
+    in_view = False
+    while child and child != handle:
+        in_view |= s.text(child) == "SHELLDLL_DefView"
+        child = user.GetAncestor(child, GA_PARENT)
+    return point if in_view and child == handle else None
+
+
 def explorer(folder):
-    subprocess.Popen(["explorer.exe", "/n," + str(folder)])
-    handle = s.wait_for("Explorer window", lambda: next(
-        (w for w in s.windows() if s.text(w) == "CabinetWClass" and folder.name in s.text(w, True)), None))
+    def find_window():
+        return next((w for w in s.windows()
+                     if s.text(w) == "CabinetWClass" and folder.name in s.text(w, True)), None)
+
+    if not find_window():
+        subprocess.Popen(["explorer.exe", "/n," + str(folder)])
+    handle = s.wait_for("Explorer window", find_window)
     user.ShowWindow(handle, SW_MAXIMIZE)
     user.SetForegroundWindow(handle)
-    s.wait_for("Explorer in foreground", lambda: user.GetForegroundWindow() == handle)
-    x, y, w, h = s.bounds(handle)
-    assert user.SetCursorPos(x + w // 2, y + h * 2 // 3)
+    point = s.wait_for("Visible Explorer folder view", lambda: folder_point(handle))
+    assert user.SetCursorPos(point.x, point.y)
     user.mouse_event(LEFT_DOWN, 0, 0, 0, 0)
     user.mouse_event(LEFT_UP, 0, 0, 0, 0)
-    assert user.GetForegroundWindow() == handle
+    assert folder_point(handle), "Explorer lost the folder view"
     return handle
 
 
@@ -96,10 +115,11 @@ def verify_bytes(path):
 
 def paste_in_explorer(path):
     assert not path.exists()
-    explorer(path.parent)
+    folder = explorer(path.parent)
     assert remote_offer(None), "Expected virtual file formats, not local paths"
     assert clipboard_owner().samefile(s.APP), "RustDesk must own the receiving clipboard"
     print("RustDesk OLE file offer, no CF_HDROP. Pressing Explorer Ctrl+V", flush=True)
+    assert folder_point(folder)
     shortcut("V")
     verify_bytes(path)
 

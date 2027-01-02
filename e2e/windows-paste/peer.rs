@@ -237,13 +237,22 @@ async fn drop_file(peer: &mut FramedStream, root: &Path) -> ResultType<()> {
     }
 }
 
+async fn send_clip(peer: &mut FramedStream, clip: ClipboardFile) -> ResultType<usize> {
+    let size = match &clip {
+        ClipboardFile::Files { .. } => return Ok(0),
+        ClipboardFile::FileContentsResponse { requested_data, .. } => requested_data.len(),
+        _ => 0,
+    };
+    peer.send(&wire::clip_2_msg(clip)).await?;
+    Ok(size)
+}
+
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> ResultType<()> {
     ensure!(env::var("GITHUB_ACTIONS")? == "true");
     let owner = private_clipboard()?;
     let root = Path::new(&env::var("RUNNER_TEMP")?).join("rd-drop-fixture");
     let (id, rx) = get_rx_cliprdr_client("clipboard-test");
-    let mut rx = rx.lock().await;
     let mut context = create_cliprdr_context(true, false, 30)?;
     let mut peer = login().await?;
     let mut input = tokio::io::BufReader::new(tokio::io::stdin()).lines();
@@ -258,24 +267,12 @@ async fn main() -> ResultType<()> {
                 Some("end") => break,
                 _ => bail!("Missing command"),
             },
-            reply = rx.recv() => {
-                let clip = reply.context("Clipboard channel closed")?;
-                if matches!(clip, ClipboardFile::FormatList { .. }) {
-                    println!("Sending private clipboard offer");
-                }
-                if let ClipboardFile::FileContentsResponse { requested_data, .. } = &clip {
-                    sent += requested_data.len();
-                }
-                if !matches!(clip, ClipboardFile::Files { .. }) {
-                    peer.send(&wire::clip_2_msg(clip)).await?;
-                }
+            reply = async { rx.lock().await.recv().await } => {
+                sent += send_clip(&mut peer, reply.context("Clipboard channel closed")?).await?;
             },
             msg = receive(&mut peer) => {
                 let mut msg = msg?;
                 if msg.has_cliprdr() {
-                    if msg.cliprdr().has_format_data_request() {
-                        println!("Host requested file descriptors");
-                    }
                     let clip = wire::msg_2_clip(msg.take_cliprdr()).context("Unknown clipboard request")?;
                     // Explorer Ctrl+C also advertises its local selection in the reverse direction.
                     if !matches!(clip, ClipboardFile::FormatList { .. } | ClipboardFile::TryEmpty) {
