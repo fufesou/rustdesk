@@ -4,23 +4,27 @@ on:
     branches: [e2e/flutter-unix-file-drop]
     paths:
       - .github/workflows/file-drop-paste.yml
+      - .github/workflows/file-drop-sessions.yml
       - e2e/windows-paste/**
+      - e2e/windows-sessions/**
 
 permissions:
   contents: read
   actions: read
 
 jobs:
-  paste:
-    runs-on: windows-2022
-    timeout-minutes: 24
-    env:
-      DROP_TARGET: current
+  artifact:
+    if: github.repository == 'fufesou/rustdesk'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      run: ${{ steps.build.outputs.run }}
+      version: ${{ steps.build.outputs.version }}
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
         with:
           persist-credentials: false
-          submodules: recursive
+          sparse-checkout: e2e/windows-paste
           fetch-depth: 100
       - name: Find the matching Flutter build on this E2E branch
         id: build
@@ -33,15 +37,34 @@ jobs:
             --jq '[.workflow_runs[] | select(.head_commit.message | test("\\[(replay-pointer|review-pointer)\\]") | not)][0] | [.id, .head_sha] | @tsv')
           read -r run sha <<< "$row"
           [[ "$run" =~ ^[0-9]+$ && "$sha" =~ ^[0-9a-f]{40}$ ]]
-          git diff --exit-code --stat "$sha" HEAD -- src flutter libs Cargo.toml Cargo.lock
+          git diff --exit-code --stat "$sha" HEAD -- src flutter libs Cargo.toml Cargo.lock build.rs build.py
           echo "Testing file-drop-windows from run $run at $sha"
           echo "run=$run" >> "$GITHUB_OUTPUT"
-          echo "DROP_VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)" >> "$GITHUB_ENV"
+          echo "version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)" >> "$GITHUB_OUTPUT"
+
+  flutter:
+    needs: artifact
+    uses: ./.github/workflows/file-drop-sessions.yml
+    with:
+      build-run: ${{ needs.artifact.outputs.run }}
+
+  paste:
+    needs: artifact
+    runs-on: windows-2022
+    timeout-minutes: 24
+    env:
+      DROP_TARGET: current
+      DROP_VERSION: ${{ needs.artifact.outputs.version }}
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          persist-credentials: false
+          submodules: recursive
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
           name: file-drop-windows
           github-token: ${{ github.token }}
-          run-id: ${{ steps.build.outputs.run }}
+          run-id: ${{ needs.artifact.outputs.run }}
           path: ${{ runner.temp }}/drop-app
       - uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9
         with:

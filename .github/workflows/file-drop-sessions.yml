@@ -1,10 +1,10 @@
 name: Explorer clipboard across two Windows sessions
 on:
-  push:
-    branches: [e2e/flutter-unix-file-drop]
-    paths:
-      - .github/workflows/file-drop-sessions.yml
-      - e2e/windows-sessions/**
+  workflow_call:
+    inputs:
+      build-run:
+        required: true
+        type: string
 
 permissions:
   contents: read
@@ -27,8 +27,7 @@ jobs:
         with:
           name: file-drop-windows
           github-token: ${{ github.token }}
-          # Baseline application built from dfb286fdc, before the re-export removal.
-          run-id: '53258289511'
+          run-id: ${{ inputs.build-run }}
           path: ${{ runner.temp }}/drop-app
       - name: Compile the Explorer drag driver
         shell: cmd
