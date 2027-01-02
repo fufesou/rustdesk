@@ -92,12 +92,12 @@ CANCEL, COPY = 0x40101, 0x40100
 def drive(view, point, source):
     import session as s
 
+    assert s.USER.SetCursorPos(10, 10)  # Start sampling clear of the previous trial.
     proc = sp.Popen(["drag.exe", source, *map(str, point), "copy", str(view)])
-    points = set()
+    points, p = set(), wt.POINT()
     deadline = time.monotonic() + 15
     until = None
     while time.monotonic() < deadline:
-        p = wt.POINT()
         assert s.USER.GetCursorPos(ct.byref(p))
         points.add((p.x, p.y))
         if until is not None and time.monotonic() > until:
@@ -264,7 +264,7 @@ def exercise(view):
         hits, moved, deliveries = (sum(values) for values in zip(*group))
         print("SUMMARY", mode, len(group), "B sampled", hits, "mismatch", moved, "delivered", deliveries)
         if mode == "still":
-            assert deliveries == ROUNDS and not moved
+            assert deliveries == ROUNDS and not moved and not hits
         if mode == "sweep" or mode.startswith("after"):
             assert hits, "Movement never reached the host"
     assert clipboard == s.USER.GetClipboardSequenceNumber() and not list(alt.iterdir())
