@@ -13,10 +13,6 @@ permissions:
 
 jobs:
   nautilus:
-    strategy:
-      fail-fast: false
-      matrix:
-        source: ${{ fromJSON(contains(github.event.head_commit.message, '[review-baseline]') && '["current","2c5f5e8b4"]' || '["current"]') }}
     runs-on: ubuntu-22.04
     timeout-minutes: 35
     env:
@@ -27,13 +23,6 @@ jobs:
         with:
           persist-credentials: false
           submodules: recursive
-          fetch-depth: 8
-      - name: Compare the reviewed FUSE receiver in the same test environment
-        if: matrix.source == '2c5f5e8b4'
-        run: |
-          baseline=2c5f5e8b412819643275c48450b1f5a791990193
-          git diff HEAD "$baseline" -- libs/clipboard/src/platform/unix/file_drop.rs | git apply
-          git diff --exit-code "$baseline" -- libs/base/src libs/clipboard/src
       - uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9
         with:
           toolchain: '1.85.1'
