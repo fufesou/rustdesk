@@ -1,0 +1,56 @@
+name: File drop and Explorer paste
+on:
+  push:
+    branches: [e2e/flutter-unix-file-drop]
+    paths:
+      - .github/workflows/file-drop-paste.yml
+      - e2e/windows-paste/**
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  paste:
+    runs-on: windows-2022
+    timeout-minutes: 24
+    env:
+      DROP_TARGET: current
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          persist-credentials: false
+          submodules: recursive
+          fetch-depth: 100
+      - name: Find the matching Flutter build on this E2E branch
+        id: build
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          runs="repos/$GITHUB_REPOSITORY/actions/workflows/file-drop-build.yml/runs"
+          row=$(gh api "$runs?branch=$GITHUB_REF_NAME&event=push&status=success&per_page=30" \
+            --jq '[.workflow_runs[] | select(.head_commit.message | test("\\[(replay-pointer|review-pointer)\\]") | not)][0] | [.id, .head_sha] | @tsv')
+          read -r run sha <<< "$row"
+          [[ "$run" =~ ^[0-9]+$ && "$sha" =~ ^[0-9a-f]{40}$ ]]
+          git diff --exit-code --stat "$sha" HEAD -- src flutter libs Cargo.toml Cargo.lock
+          echo "Testing file-drop-windows from run $run at $sha"
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+          echo "DROP_VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)" >> "$GITHUB_ENV"
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: file-drop-windows
+          github-token: ${{ github.token }}
+          run-id: ${{ steps.build.outputs.run }}
+          path: ${{ runner.temp }}/drop-app
+      - uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9
+        with:
+          toolchain: '1.85.1'
+      - name: Compile the controller with the real Windows clipboard implementation
+        run: |
+          New-Item -Type Directory -Path libs/clipboard/examples -Force | Out-Null
+          Copy-Item e2e/windows-paste/peer.rs libs/clipboard/examples/paste.rs
+          cargo build --locked -p clipboard --example paste
+      - name: Paste in Explorer before and after an inbound drop
+        timeout-minutes: 3
+        run: python -u e2e/windows-paste/paste.py target/debug/examples/paste.exe
